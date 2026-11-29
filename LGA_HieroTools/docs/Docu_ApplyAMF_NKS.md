@@ -14,18 +14,35 @@ Con 2 o mas clips seleccionados trabaja sobre esos; con uno o ninguno, sobre los
 | `.csp` | `OCIOFileTransform`, y nada mas | fijo: ACEScg, con `interpolation=linear` |
 | `.amf` | uno por cada `lookTransform` con `applied="false"` | del propio `.amf`; si no declara, ACES2065-1 |
 | `.cdl` | `OCIOCDLTransform` | del `<cdlWorkingSpace>` del `.amf`; sin `.amf`, el default del nodo (`scene_linear`) |
+| CDL embebido en el `.amf` (sin `.cdl`) | `OCIOCDLTransform` con `read_from_file` apagado | del `<cdlWorkingSpace>` del `.amf` |
 | `.clf` | `OCIOFileTransform` | ACES2065-1 (un LMT `.clf` entra y sale en AP0) |
 | `.cube` | `OCIOFileTransform` | del nombre del archivo; sin pista, ACEScct |
 
 ## Prioridad entre formatos
 
 0. **Un `.csp` le gana a todo.** Si `Look_Files` trae un `.csp` (LUT de Cinespace), el plan es ese archivo solo, en un `OCIOFileTransform` con working space `ACEScg` e `interpolation=linear`, y no se busca ningun `.amf`, `.cdl`, `.clf` ni `.cube` (`pick_csp` + `csp_spec`, al principio de `_build_effect_plan_sin_cache`). Los dos valores son fijos por decision de Lega: los shows que mandan el look como `.csp` lo arman para correr en ACEScg, y el nombre del archivo no se usa para deducir nada. Con varios `.csp` se elige como con los `.cube` (version mas alta, ultimo alfabetico, avisado en el RESUMEN). El resto de esta lista vale solo cuando NO hay `.csp`.
-1. **El `.amf` manda.** Si hay uno, el plan sale de el: orden, `applied`, working space y archivos. El `.cdl` es el hermano del `.amf` elegido. Un `.cube` en la carpeta que el `.amf` NO nombra se ignora (apilarlo aplicaria el look dos veces).
+1. **El `.amf` manda.** Si hay uno, el plan sale de el: orden, `applied`, working space y archivos. El `.cdl` es el hermano del `.amf` elegido y, si no llego, el CDL sale de los valores embebidos en el `.amf` (ver abajo). Un `.cube` en la carpeta que el `.amf` NO nombra se ignora (apilarlo aplicaria el look dos veces).
 2. **Un `.cube` que el `.amf` nombra** en su `<file>` entra por el camino del `.amf`, con ACES2065-1 (el espacio de la cadena del `.amf`), no por la regla del nombre de abajo. Si el `.amf` nombra un `.cube` que no esta en la carpeta, se usa el que elige `pick_cube`.
 3. **Sin ningun `.amf`**, plan de respaldo (`_fallback_plan`): el `.cdl` suelto (si hay) mas **UN** LMT, que es el `.clf` y, si no hay, el `.cube`.
    - Con `.cdl` y `.cube` se aplican **los dos** (decision de Lega): son dos eslabones distintos, grade y LMT.
    - **Nunca `.clf` y `.cube` juntos**: son los dos el LMT del shot y aplicar ambos dobla el look. Gana el `.clf` y el `.cube` queda avisado en el log y en el RESUMEN.
 4. Si el `.amf` no declara ningun `lookTransform`, se cae al mismo plan de respaldo.
+
+## CDL embebido en el `.amf`
+
+Un AMF v2 lleva el grade entero adentro del `<lookTransform>` del CDL: `<cdl:SOPNode>` (Slope, Offset, Power) y `<cdl:SatNode>` (Saturation), junto al `<cdlWorkingSpace>`. El `.cdl` suelto es una copia de lo mismo redondeada a 4 decimales. Hay shows que mandan solo el `.amf` (dailies Sony Venice, 2026-11): sin esto la tool no creaba el CDL y el motivo quedaba solo en el log.
+
+`_cdl_spec` decide de donde sale el CDL:
+
+1. **Hay `.cdl` hermano**: se usa el archivo, como siempre. Si el `.amf` tambien trae valores y alguno difiere en mas de 0.0005 (`_CDL_TOLERANCIA`) de la correccion de ese `cccid` (`read_cdl_file_values`, `cdl_values_differ`), se usa igual el `.cdl` y el cartel lo dice: son dos grades distintos y hay que mirar contra el EditRef cual vale. Si el `.cdl` no se puede leer, se usan los valores del `.amf`, con nota.
+2. **Sin hermano, con valores en el `.amf`**: se usan los valores (`_spec_cdl_embebido`). Un `.cdl` suelto —el UNICO de la carpeta, que sin valores se acepta como antes— gana solo si coincide con el `.amf`; si no coincide puede ser el de otro plate, que es el error que evita resolver el `.cdl` por el `.amf`.
+3. **Sin hermano ni valores**: el `.cdl` suelto si es uno solo; con varios o ninguno, el CDL no se crea y el motivo sube al cartel (`plan_avisos`). Lo mismo con un LUT que el `.amf` nombra y no esta.
+
+El efecto embebido queda con `read_from_file` apagado, slope/offset/power/saturation en sus knobs y **`file` apuntando al `.amf`**: el nodo no lo lee, pero `_apunta_al_look` reconoce como nuestro a todo efecto cuyo `file` esta bajo `Look_Files`, asi el toggle lo borra y una segunda corrida lo ve como "ya estaba" en vez de duplicarlo. Sin archivo que cargar, el nodo no tiene como quedar en error: `_cdl_knobs_coinciden` relee los knobs y, si alguno no tomo su valor, el efecto cuenta como error y sube al cartel (un CDL en identidad que parece aplicado seria el peor final). Ojo al releer: un knob de color en su default con los tres canales iguales devuelve un numero suelto y no una lista.
+
+Las notas (el CDL salio del `.amf`, `.cdl` y `.amf` no coinciden) viajan en `spec["nota"]` y se muestran solo si el efecto se crea en esa corrida; van en el mismo cartel que los fallos (`Also note:`) o, sin fallos, en uno de info. Sin `SatNode` la saturacion es 1; con mas de un `SOPNode` se usa el primero; un valor que no es numero (o es NaN) descarta los valores embebidos.
+
+Medido en NKS 17 (instancia aparte, un plate real de un show que llego solo con el `.amf`): efecto con `read_from_file=False`, los valores del `.amf`, working space `ACES - ACEScct` y `hasError=False`; la segunda corrida lo saltea, el toggle por `main()` lo crea y lo borra sin tocar el clip, y el visor cambia con el efecto prendido (diferencia media 23/765 en 1066 puntos, el rojo baja mas, como pide el offset rojo negativo de ese grade). El match contra el EditRef (0.0029 de error medio en Rec.709) se midio en la version de Nuke, mismos valores y mismo working space.
 
 ## Varios `.cube`
 
@@ -109,7 +126,7 @@ Lo ajeno tampoco hace saltear lo nuestro: un `OCIOFileTransform` (o `OCIOCDLTran
 
 ## Toggle
 
-El toggle ya funciona con el `.cube`: `AMF_EFFECT_TYPES` incluye `OCIOFileTransform`, y `_apunta_al_look` reconoce cualquier efecto cuyo `file` este bajo `.../Look_Files/`, sea `.cube`, `.clf` o `.cdl`. Un `OCIOFileTransform` que alguien puso a mano con un archivo de otra carpeta no se borra.
+El toggle ya funciona con el `.cube`: `AMF_EFFECT_TYPES` incluye `OCIOFileTransform`, y `_apunta_al_look` reconoce cualquier efecto cuyo `file` este bajo `.../Look_Files/`, sea `.cube`, `.clf`, `.cdl` o el `.amf` de un CDL embebido. Un `OCIOFileTransform` que alguien puso a mano con un archivo de otra carpeta no se borra.
 
 ## Pruebas: dos trampas del banco
 
@@ -119,14 +136,19 @@ El toggle ya funciona con el `.cube`: `AMF_EFFECT_TYPES` incluye `OCIOFileTransf
 ## Referencias tecnicas
 
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Edit_Panel_py\LGA_NKS_ApplyAMF.py`
-  - `build_effect_plan` / `_build_effect_plan_sin_cache`: plan segun el `.amf`; `_fallback_plan`: plan sin `.amf` (`.cdl` + `.clf` o `.cube`).
+  - `build_effect_plan` / `_build_effect_plan_sin_cache`: plan segun el `.amf`; `_fallback_plan`: plan sin `.amf` (`.cdl` + `.clf` o `.cube`); `plan_avisos` (`_PLAN_AVISOS`): lo que el plan dejo sin crear, para el cartel.
+  - `_read_look_transform`, `read_amf`: lectura del `.amf`; `_read_embedded_cdl`, `_floats`: los valores del CDL embebido; `read_cdl_file_values`, `read_cccid`, `cdl_values_differ` (`_CDL_TOLERANCIA`), `_fmt_cdl`: el `.cdl` y la comparacion.
+  - `_cdl_spec`, `_spec_cdl_embebido`, `sibling_look_file`, `_agregar`: de donde sale el eslabon CDL (hermano, embebido o suelto).
+  - `_cdl_knobs_coinciden`: relectura de los knobs del CDL embebido en `configure_effect_node`.
   - `pick_cube`, `parse_lut_name`, `cube_working_space`, `cube_spec`: el `.cube` como look (`CUBE_DEFAULT_SPACE`, `_CUBE_SPACE_HINTS`).
   - `motivo_archivo_inutil`, `_motivo_cube_invalido`: validacion previa del archivo.
   - `match_colorspace_option`, `configure_effect_node`: resolucion del nombre corto contra el enum del knob.
   - `_node_has_error`, `_estado_error`, `_log_contexto_color`, `apply_effect`: el estado de error del nodo y el color management de la sesion, solo para el log.
   - `subtracks_para_la_cadena`, `scan_clip_effects` (campo `sub`), `find_existing_effect`: donde va la cadena y que cuenta como "ya lo tiene".
-  - `_anotar_fallo`, `_avisar_fallos`: el cartel unico del final; `_AVISOS_CORRIDA`: avisos que no abren cartel (van al log y al RESUMEN).
+  - `_anotar_fallo`, `_anotar_nota`, `_lineas_notas`, `_avisar_fallos`: el cartel unico del final (fallos y notas); `_AVISOS_CORRIDA`: avisos que no abren cartel (van al log y al RESUMEN).
+  - `process_track_item`: por clip, el plan, sus avisos, la validacion previa y la creacion; junta las notas de los efectos creados.
   - `collect_amf_effects`, `_apunta_al_look`, `remove_amf_effects`: el lado de borrado del toggle.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Edit_Panel.py` — el boton y su tooltip (`apply_amf`).
-- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\tests\test_apply_amf_nks.py` — tests unitarios (`hiero` stubbeado): validacion de `.cube`, `pick_cube`, working space, `match_colorspace_option` con opciones con TAB y `subtracks_para_la_cadena`.
+- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\tests\test_apply_amf_nks.py` — tests unitarios (`hiero` stubbeado): validacion de `.cube`, `pick_cube`, working space, `match_colorspace_option` con opciones con TAB, `subtracks_para_la_cadena` y el CDL embebido (prioridad entre `.cdl` y `.amf`, relectura de knobs).
+- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Shared\LGA_NKS_MessageBox.py` — `show_info` / `show_warning` del cartel final (`from LGA_NKS_Shared.LGA_NKS_MessageBox import ...`).
 - Contraparte en Nuke: `C:\Users\leg4-pc\.nuke\LGA_ToolPack-B\py\LGA_ApplyAMF.py` y su `docs\Docu_ApplyAMF.md`.

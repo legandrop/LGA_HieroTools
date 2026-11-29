@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ApplyAMF v0.95 | Lega
+  LGA_NKS_ApplyAMF v0.96 | Lega
 
   Pone y saca los soft effects de color de un shot, siguiendo lo que
   declara el .amf que viene con el shot.
@@ -48,7 +48,8 @@ ____________________________________________________________________
       .clf a cargar, que entra y sale en ACES2065-1.
 
   Efectos que sabe crear:
-    OCIOCDLTransform  <- el .cdl del shot (grade)
+    OCIOCDLTransform  <- el .cdl del shot (grade) o, si no llego, los
+                         valores del CDL embebidos en el .amf
     OCIOFileTransform <- el LMT: el .clf o el .cube que nombra el .amf
 
   Si no hay .amf en la carpeta se cae a un plan fijo: el .cdl suelto (si
@@ -83,6 +84,17 @@ ____________________________________________________________________
   (ver pick_amf_for_plate). El aviso de 'hay mas de uno de esa extension'
   quedo solo para el plan de respaldo, donde no hay .amf que consultar.
 
+  v0.96: Si el .amf pide un CDL y no llego el .cdl, el OCIOCDLTransform se
+         arma con los valores embebidos en el .amf (slope, offset, power,
+         saturation; read_from_file apagado), en el working space del .amf,
+         y se releen los knobs para confirmar que tomaron el valor. El knob
+         file queda apuntando al .amf (el nodo no lo lee) para que el toggle
+         y el 'ya estaba' lo reconozcan como propio. Un cartel avisa que el
+         CDL salio del .amf y que hay que chequearlo contra el EditRef. Con
+         .cdl hermano y valores distintos se usa el .cdl y se avisa; un .cdl
+         ilegible cae a los valores del .amf; un .cdl suelto que no coincide
+         con el .amf (puede ser de otro plate) pierde contra el .amf. Sin
+         .cdl ni valores, el motivo sube al cartel en vez de quedar en el log.
   v0.95: Un .csp en Look_Files tiene prioridad sobre todo lo demas: si
          existe, el plan es ese .csp solo, en un OCIOFileTransform con
          interpolation linear y working space ACEScg fijos, y no se busca
@@ -193,6 +205,7 @@ ____________________________________________________________________
 
 """
 
+import math
 import os
 import re
 import sys
@@ -527,6 +540,12 @@ _PLAN_CACHE = {}
 _CUBE_CACHE = {}
 _VALIDACION_CACHE = {}
 
+# Avisos para el CARTEL que salen al armar el plan (por ejemplo, "el .amf pide un
+# CDL y no hay ni .cdl ni valores"). El plan se cachea por (carpeta, plate), asi
+# que sus avisos se guardan con la misma clave: process_track_item los anota en
+# `fallos` para el shot de cada clip, aunque el plan haya salido del cache.
+_PLAN_AVISOS = {}
+
 # Avisos de la corrida que NO son un fallo (por ejemplo, "habia varios .cube y se
 # eligio uno"). Van al log y al RESUMEN; no abren un cartel: son decisiones
 # deterministas de la tool, no algo que el usuario tenga que resolver ahora.
@@ -545,6 +564,7 @@ def reset_caches():
     _PLAN_CACHE.clear()
     _CUBE_CACHE.clear()
     _VALIDACION_CACHE.clear()
+    _PLAN_AVISOS.clear()
     del _AVISOS_CORRIDA[:]
 
 
@@ -978,6 +998,124 @@ def _target_space_from_description(description):
     return description.split(" to ")[-1].strip() or None
 
 
+def _floats(text, cantidad):
+    """'1.0 0.9 0.8' -> (1.0, 0.9, 0.8), o None si no son `cantidad` numeros.
+
+    NaN e infinito no cuentan como numeros: un CDL con eso no es un grade.
+    """
+    try:
+        valores = tuple(float(v) for v in (text or "").split())
+    except ValueError:
+        return None
+    if any(math.isnan(v) or math.isinf(v) for v in valores):
+        return None
+    return valores if len(valores) == cantidad else None
+
+
+def _read_embedded_cdl(element):
+    """Los valores del CDL que el .amf trae ADENTRO del <lookTransform>.
+
+    El AMF v2 lleva el grade entero embebido (<cdl:SOPNode> y <cdl:SatNode>),
+    asi que el .cdl suelto es una COPIA de lo mismo, redondeada a 4 decimales
+    (medido en un show real: 1.04151 en el .amf, 1.0415 en el .cdl). Cuando el .cdl no
+    llega, estos valores alcanzan para armar el efecto.
+
+    Devuelve {slope, offset, power, saturation} o None si falta o no se puede
+    leer alguno. La saturacion es opcional en el estandar: sin SatNode (o con
+    el tag vacio) vale 1. Si el elemento trae mas de un SOPNode se usa el
+    PRIMERO, que es el que leen los lectores de CDL, y queda en el log.
+
+    Tambien lee un <ColorCorrection> de un .cdl (ver read_cdl_file_values): los
+    tags son los mismos.
+    """
+    crudos = {}
+    repetidos = set()
+    for child in element.iter():
+        tag = _local_tag(child).lower()
+        if tag in ("slope", "offset", "power", "saturation"):
+            if tag in crudos:
+                repetidos.add(tag)
+                continue
+            crudos[tag] = (child.text or "").strip()
+    if repetidos:
+        debug_print(
+            "  [AVISO] El CDL trae mas de un %s: se usa el primero."
+            % ", ".join(sorted(repetidos))
+        )
+    if not crudos.get("saturation"):
+        crudos.pop("saturation", None)
+
+    valores = {}
+    for clave in ("slope", "offset", "power"):
+        terna = _floats(crudos.get(clave), 3)
+        if terna is None:
+            debug_print(
+                "  [WARN] El CDL no trae un %s valido: %r" % (clave, crudos.get(clave))
+            )
+            return None
+        valores[clave] = terna
+
+    if "saturation" in crudos:
+        sat = _floats(crudos["saturation"], 1)
+        if sat is None:
+            debug_print(
+                "  [WARN] El CDL no trae una saturation valida: %r" % crudos["saturation"]
+            )
+            return None
+        valores["saturation"] = sat[0]
+    else:
+        valores["saturation"] = 1.0
+    return valores
+
+
+def read_cdl_file_values(cdl_path, cccid=None):
+    """Los valores de un <ColorCorrection> de un .cdl, mismo formato que arriba.
+
+    Con `cccid`, el de ese id: es el que va a cargar el efecto, asi que la
+    comparacion con el .amf tiene que ser contra ese y no contra el primero.
+    Sin `cccid` (o si no aparece), el primero. None si no se puede leer.
+    """
+    try:
+        root = ET.parse(cdl_path).getroot()
+    except Exception as e:
+        debug_print("  [WARN] No se pudo parsear el .cdl: %s" % e)
+        return None
+    correcciones = [
+        element for element in root.iter() if _local_tag(element) == "ColorCorrection"
+    ]
+    if not correcciones:
+        return None
+    if cccid:
+        for element in correcciones:
+            if element.get("id") == cccid:
+                return _read_embedded_cdl(element)
+    return _read_embedded_cdl(correcciones[0])
+
+
+# Tolerancia para comparar el .cdl con el CDL embebido. El .cdl viene redondeado
+# a 4 decimales (error maximo 0.00005); una diferencia de 0.0005 ya es otro grade.
+_CDL_TOLERANCIA = 5e-4
+
+
+def cdl_values_differ(a, b):
+    """True si dos juegos de valores de CDL no son el mismo grade."""
+    for clave in ("slope", "offset", "power"):
+        for va, vb in zip(a[clave], b[clave]):
+            if abs(va - vb) > _CDL_TOLERANCIA:
+                return True
+    return abs(a["saturation"] - b["saturation"]) > _CDL_TOLERANCIA
+
+
+def _fmt_cdl(valores):
+    """Texto corto de un CDL para el log."""
+    return "slope=%s offset=%s power=%s sat=%s" % (
+        " ".join("%g" % v for v in valores["slope"]),
+        " ".join("%g" % v for v in valores["offset"]),
+        " ".join("%g" % v for v in valores["power"]),
+        "%g" % valores["saturation"],
+    )
+
+
 def _read_look_transform(element):
     """Interpreta un <lookTransform> del .amf.
 
@@ -991,6 +1129,7 @@ def _read_look_transform(element):
         "working_space": None,
         "file": None,
         "has_cdl": False,
+        "cdl_values": None,
     }
 
     for child in element.iter():
@@ -1003,6 +1142,9 @@ def _read_look_transform(element):
             info["file"] = text
         elif tag in ("SOPNode", "SatNode", "SATNode", "cdlWorkingSpace"):
             info["has_cdl"] = True
+
+    if info["has_cdl"]:
+        info["cdl_values"] = _read_embedded_cdl(element)
 
     # El working space del CDL: se prefiere el transformId, que es estructurado.
     for child in element.iter():
@@ -1049,13 +1191,193 @@ def build_effect_plan(look_dir, plate=None):
     clave = (look_dir, plate)
     if clave in _PLAN_CACHE:
         return _PLAN_CACHE[clave]
-    plan = _build_effect_plan_sin_cache(look_dir, plate)
+    avisos = []
+    plan = _build_effect_plan_sin_cache(look_dir, plate, avisos)
     _PLAN_CACHE[clave] = plan
+    _PLAN_AVISOS[clave] = avisos
     return plan
 
 
-def _build_effect_plan_sin_cache(look_dir, plate):
-    """El trabajo real de build_effect_plan. Ver el cache alla."""
+def plan_avisos(look_dir, plate=None):
+    """Los avisos para el cartel que dejo el plan de (carpeta, plate)."""
+    return list(_PLAN_AVISOS.get((look_dir, plate), ()))
+
+
+def _agregar(lista, texto):
+    """Suma un texto para el usuario sin repetirlo."""
+    if texto not in lista:
+        lista.append(texto)
+
+
+def _cdl_spec(index, look_dir, amf_path, info, avisos):
+    """El eslabon CDL de un <lookTransform>, o None si no se puede armar.
+
+    Prioridad:
+      1. El .cdl hermano del .amf, como siempre. Si el .amf tambien trae los
+         valores y no dicen lo mismo, se usa el .cdl y se avisa. Si el .cdl no se
+         puede leer, se usan los valores del .amf (mismo grade, con aviso).
+      2. Sin hermano, los valores embebidos en el .amf. Un .cdl suelto (el
+         UNICO de la carpeta, que antes se aceptaba) solo gana si coincide con
+         esos valores: si no coincide puede ser el de otro plate, que es
+         justamente el error que evita resolver el .cdl por el .amf.
+      3. Sin hermano y sin valores, el .cdl suelto si es uno solo (como antes).
+      4. Nada: no se crea el CDL y el motivo va a `avisos` (sube al cartel).
+
+    La nota para el usuario (el CDL salio del .amf, o .cdl y .amf no coinciden)
+    viaja en spec["nota"]: se muestra solo si el efecto se llega a crear.
+    """
+    espacio = info["working_space"] or AMF_WORKING_SPACE
+    embebido = info.get("cdl_values")
+    nombre_amf = os.path.basename(amf_path)
+    cdl_path = sibling_look_file(amf_path, ".cdl")
+
+    if cdl_path:
+        cccid = read_cccid(cdl_path)
+        del_archivo = read_cdl_file_values(cdl_path, cccid)
+        if del_archivo is None and embebido:
+            # Un .cdl que no se puede leer deja al efecto sin grade; los valores
+            # del .amf son el mismo grade y si se pueden usar.
+            debug_print(
+                "    %d. [AVISO] %s no se puede leer: se usan los valores del .amf."
+                % (index, os.path.basename(cdl_path))
+            )
+            return _spec_cdl_embebido(
+                index, amf_path, info, embebido, espacio,
+                "%s could not be read, so the CDL was taken from the values inside "
+                "%s (working space %s). Check the result against the EditRef."
+                % (os.path.basename(cdl_path), nombre_amf, espacio),
+            )
+        nota = None
+        debug_print(
+            "    %d. [APLICAR] CDL -> %s (working space: %s)"
+            % (index, os.path.basename(cdl_path), info["working_space"] or "sin declarar")
+        )
+        if embebido and del_archivo and cdl_values_differ(embebido, del_archivo):
+            debug_print("       [AVISO] El .cdl y el CDL del .amf NO coinciden:")
+            debug_print("         .cdl : %s" % _fmt_cdl(del_archivo))
+            debug_print("         .amf : %s" % _fmt_cdl(embebido))
+            # Es una nota y no un fallo: la cadena quedo bien armada con el .cdl,
+            # lo que hay es una duda sobre cual de los dos vale.
+            nota = (
+                "%s and the CDL inside %s have different values. The .cdl was used: "
+                "check the result against the EditRef."
+                % (os.path.basename(cdl_path), nombre_amf)
+            )
+        return {
+            "type": "OCIOCDLTransform",
+            "file": cdl_path,
+            "cccid": cccid,
+            "working_space": espacio,
+            "nota": nota,
+        }
+
+    # Sin hermano. Un .cdl suelto se acepta solo si es el UNICO de la carpeta:
+    # con varios no se puede saber cual es el de este plate.
+    sueltos = [p for p in _archivos_de(look_dir) if p.lower().endswith(CDL_EXTENSION)]
+
+    if embebido:
+        if len(sueltos) == 1:
+            suelto = sueltos[0]
+            valores_suelto = read_cdl_file_values(suelto, read_cccid(suelto))
+            if valores_suelto and not cdl_values_differ(embebido, valores_suelto):
+                debug_print(
+                    "    %d. [APLICAR] CDL -> %s (el unico .cdl de la carpeta, coincide "
+                    "con el .amf; working space: %s)"
+                    % (index, os.path.basename(suelto), info["working_space"] or "sin declarar")
+                )
+                return {
+                    "type": "OCIOCDLTransform",
+                    "file": suelto,
+                    "cccid": read_cccid(suelto),
+                    "working_space": espacio,
+                    "nota": None,
+                }
+            debug_print(
+                "    %d. [AVISO] El unico .cdl de la carpeta (%s) no coincide con el "
+                ".amf: puede ser de otro plate, se usan los valores del .amf."
+                % (index, os.path.basename(suelto))
+            )
+            return _spec_cdl_embebido(
+                index, amf_path, info, embebido, espacio,
+                "%s has no .cdl of its own and %s does not match it, so the CDL was "
+                "taken from the values inside the .amf (working space %s). Check the "
+                "result against the EditRef." % (nombre_amf, os.path.basename(suelto), espacio),
+            )
+        return _spec_cdl_embebido(
+            index, amf_path, info, embebido, espacio,
+            "No .cdl file came with %s, so the CDL was taken from the values inside "
+            "the .amf (working space %s). Check the result against the EditRef."
+            % (nombre_amf, espacio),
+        )
+
+    if len(sueltos) == 1:
+        cdl_path = sueltos[0]
+        debug_print(
+            "    %d. [AVISO] El .amf no tiene un .cdl hermano ni valores embebidos; "
+            "se usa el unico de la carpeta: %s" % (index, os.path.basename(cdl_path))
+        )
+        return {
+            "type": "OCIOCDLTransform",
+            "file": cdl_path,
+            "cccid": read_cccid(cdl_path),
+            "working_space": espacio,
+            "nota": None,
+        }
+
+    if sueltos:
+        debug_print(
+            "    %d. [ERROR] El .amf no tiene un .cdl hermano ni valores embebidos, y "
+            "hay %d .cdl en la carpeta: no se puede saber cual es el de este plate"
+            % (index, len(sueltos))
+        )
+        _agregar(
+            avisos,
+            "%s asks for a CDL, has no .cdl of its own and does not carry the CDL "
+            "values, and %s has %d .cdl files: the CDL was NOT created"
+            % (nombre_amf, LOOK_DIR_NAME, len(sueltos)),
+        )
+        return None
+
+    debug_print(
+        "    %d. [ERROR] El .amf pide un CDL, no hay .cdl en la carpeta y no trae "
+        "valores embebidos" % index
+    )
+    _agregar(
+        avisos,
+        "%s asks for a CDL, but there is no .cdl file and the .amf does not carry "
+        "the CDL values: the CDL was NOT created" % nombre_amf,
+    )
+    return None
+
+
+def _spec_cdl_embebido(index, amf_path, info, embebido, espacio, nota):
+    """El eslabon CDL armado con los valores del .amf, sin archivo de CDL.
+
+    "file" es el .amf: el efecto no lo lee (read_from_file queda apagado), pero
+    el knob file apuntando a Look_Files es lo que hace que _apunta_al_look lo
+    reconozca como NUESTRO, asi el toggle lo borra y una segunda corrida no lo
+    duplica. Tambien le dice al artista de donde salio el grade.
+    """
+    debug_print(
+        "    %d. [APLICAR] CDL embebido en el .amf (working space: %s)"
+        % (index, info["working_space"] or "sin declarar")
+    )
+    debug_print("         %s" % _fmt_cdl(embebido))
+    return {
+        "type": "OCIOCDLTransform",
+        "file": amf_path,
+        "cdl_values": embebido,
+        "cccid": None,
+        "working_space": espacio,
+        "nota": nota,
+    }
+
+
+def _build_effect_plan_sin_cache(look_dir, plate, avisos):
+    """El trabajo real de build_effect_plan. Ver el cache alla.
+
+    `avisos` junta los textos para el cartel de lo que quedo sin crear.
+    """
     # Un .csp le gana a todo: si esta, es el look del shot y no se mira nada mas.
     csp_path = pick_csp(look_dir)
     if csp_path:
@@ -1090,47 +1412,12 @@ def _build_effect_plan_sin_cache(look_dir, plate):
 
         if info["has_cdl"]:
             # El grade es el del .amf elegido, no 'el primer .cdl'. Con varios
-            # plates en la carpeta esa diferencia es el grade de otra toma.
-            cdl_path = sibling_look_file(amf_path, ".cdl")
-            if not cdl_path:
-                # Sin hermano se acepta un .cdl suelto SOLO si hay uno solo en
-                # la carpeta: ahi el nombre no sigue la convencion pero no hay
-                # ambiguedad. Con varios y ninguno hermano, elegir "el primero"
-                # es volver a mezclar el grade de otra toma, que es justo lo que
-                # este cambio arregla. Se prefiere avisar y no crear el CDL.
-                sueltos = [
-                    p for p in _archivos_de(look_dir) if p.lower().endswith(".cdl")
-                ]
-                if len(sueltos) == 1:
-                    cdl_path = sueltos[0]
-                    debug_print(
-                        f"    {index}. [AVISO] El .amf no tiene un .cdl hermano; "
-                        f"se usa el unico de la carpeta: {os.path.basename(cdl_path)}"
-                    )
-                elif sueltos:
-                    debug_print(
-                        f"    {index}. [ERROR] El .amf no tiene un .cdl hermano y hay "
-                        f"{len(sueltos)} .cdl en la carpeta: no se puede saber cual es "
-                        f"el de este plate"
-                    )
-                    # Sin continue, abajo se avisaria "no hay .cdl en la
-                    # carpeta", que es mentira: hay, y ese es el problema.
-                    continue
-            if not cdl_path:
-                debug_print(f"    {index}. [ERROR] El .amf pide un CDL y no hay .cdl en la carpeta")
-                continue
-            debug_print(
-                f"    {index}. [APLICAR] CDL -> {os.path.basename(cdl_path)} "
-                f"(working space: {info['working_space'] or 'sin declarar'})"
-            )
-            plan.append(
-                {
-                    "type": "OCIOCDLTransform",
-                    "file": cdl_path,
-                    "cccid": read_cccid(cdl_path),
-                    "working_space": info["working_space"] or AMF_WORKING_SPACE,
-                }
-            )
+            # plates en la carpeta esa diferencia es el grade de otra toma. La
+            # prioridad entre .cdl hermano, valores embebidos y .cdl suelto esta
+            # en _cdl_spec.
+            spec = _cdl_spec(index, look_dir, amf_path, info, avisos)
+            if spec:
+                plan.append(spec)
             continue
 
         if info["file"]:
@@ -1149,6 +1436,11 @@ def _build_effect_plan_sin_cache(look_dir, plate):
                     lmt_path = find_look_file(look_dir, extension_lmt)
                 if not lmt_path:
                     debug_print(f"    {index}. [ERROR] Tampoco hay otro archivo de esa extension")
+                    _agregar(
+                        avisos,
+                        "%s names '%s', which is not in %s: that LUT was NOT created"
+                        % (os.path.basename(amf_path), info["file"], LOOK_DIR_NAME),
+                    )
                     continue
             lmt_path = re.sub(r"[\\/]+", "/", lmt_path)
             espacio_lmt = info["working_space"] or AMF_WORKING_SPACE
@@ -1581,6 +1873,44 @@ def match_colorspace_option(node, knob_name, wanted):
     return None
 
 
+def _cdl_knobs_coinciden(node, valores):
+    """True si slope, offset, power y saturation del nodo son los del CDL."""
+    # Un knob de color en su default con los tres canales iguales devuelve UN
+    # numero y no una lista (medido en Nuke 17: slope sin tocar lee 1.0). Se
+    # expande a tres para comparar.
+    def _terna(knob):
+        valor = knob.value()
+        if isinstance(valor, (int, float)):
+            return (float(valor),) * 3
+        return tuple(valor)
+
+    try:
+        leidos = {
+            "slope": _terna(node["slope"]),
+            "offset": _terna(node["offset"]),
+            "power": _terna(node["power"]),
+            "saturation": float(node["saturation"].value()),
+            "read_from_file": bool(node["read_from_file"].value()),
+        }
+    except Exception as e:
+        debug_print("    [ERROR] No se pudieron releer los knobs del CDL: %s" % e)
+        return False
+    if leidos["read_from_file"]:
+        debug_print("    [ERROR] read_from_file quedo prendido.")
+        return False
+    for clave in ("slope", "offset", "power"):
+        if len(leidos[clave]) != 3 or any(
+            abs(a - b) > 1e-6 for a, b in zip(leidos[clave], valores[clave])
+        ):
+            debug_print("    [ERROR] %s quedo en %r" % (clave, leidos[clave]))
+            return False
+    if abs(leidos["saturation"] - valores["saturation"]) > 1e-6:
+        debug_print("    [ERROR] saturation quedo en %r" % leidos["saturation"])
+        return False
+    debug_print("    [OK] Los knobs del CDL tienen los valores del .amf.")
+    return True
+
+
 def configure_effect_node(node, spec):
     """Carga el archivo de look y los parametros del .amf en el nodo.
 
@@ -1595,7 +1925,29 @@ def configure_effect_node(node, spec):
     ok = True
     motivo = None
 
-    if effect_type == "OCIOCDLTransform":
+    if effect_type == "OCIOCDLTransform" and spec.get("cdl_values"):
+        # CDL embebido en el .amf: los valores van a mano en los knobs.
+        # read_from_file en False es lo que hace que el nodo use slope, offset,
+        # power y saturation y no un archivo. El knob file queda apuntando al
+        # .amf (no se lee) para que el efecto cuente como nuestro, ver
+        # _spec_cdl_embebido.
+        valores = spec["cdl_values"]
+        cargado = _set_knob(node, "read_from_file", False)
+        cargado = _set_knob(node, "file", spec["file"]) and cargado
+        cargado = _set_knob(node, "slope", list(valores["slope"])) and cargado
+        cargado = _set_knob(node, "offset", list(valores["offset"])) and cargado
+        cargado = _set_knob(node, "power", list(valores["power"])) and cargado
+        cargado = _set_knob(node, "saturation", valores["saturation"]) and cargado
+        # Sin archivo que cargar el nodo no tiene como quedar en error: si un
+        # setValue fallo o el knob no tomo el valor, el efecto es una identidad
+        # que parece un CDL. Se relee cada knob y, si no coincide, sube al cartel.
+        if cargado:
+            cargado = _cdl_knobs_coinciden(node, valores)
+        if not cargado:
+            debug_print("    [ERROR] El efecto no quedo con los valores del CDL del .amf.")
+            motivo = "the CDL effect could not take the CDL values from the .amf"
+            ok = False
+    elif effect_type == "OCIOCDLTransform":
         # read_from_file va PRIMERO: con el knob en False, file y cccid quedan
         # deshabilitados y el nodo ignora el archivo.
         ok &= _set_knob(node, "read_from_file", True)
@@ -1962,16 +2314,55 @@ def _anotar_fallo(fallos, shot, motivo):
         fallos[shot] = "%s; %s" % (anteriores, motivo)
 
 
-def _avisar_fallos(fallos, total_clips):
+def _anotar_nota(notas, shot, nota):
+    """Registra una nota informativa del shot, sin repetirla."""
+    if not nota:
+        return
+    lista = notas.setdefault(shot, [])
+    if nota not in lista:
+        lista.append(nota)
+
+
+def _lineas_notas(notas):
+    """Las notas agrupadas por shot, listas para el cartel."""
+    lineas = []
+    MAX = 12
+    for shot in sorted(notas)[:MAX]:
+        for nota in notas[shot]:
+            lineas.append("    %s  -  %s" % (shot, nota))
+    if len(notas) > MAX:
+        lineas.append("    ... and %d more shots" % (len(notas) - MAX))
+    return lineas
+
+
+def _avisar_fallos(fallos, total_clips, notas=None):
     """UN cartel al final con los shots que no se pudieron resolver.
 
     Uno solo y por shot, no por clip: con una seleccion de veinte clips de
     cinco shots, veinte carteles -o veinte lineas repetidas- no se leen.
+
+    Las `notas` (shot -> lista) son informacion y no fallos: el CDL salio de los
+    valores del .amf. Con fallos van en el mismo cartel, debajo; sin fallos,
+    solas en un cartel de info. Nunca dos carteles seguidos.
     """
-    if not fallos:
+    notas = notas or {}
+    if not fallos and not notas:
         return
 
     # El texto va en ingles, como todo lo visible del pack.
+    if not fallos:
+        lineas = ["Apply AMF applied the look, with a note:", ""]
+        lineas.extend(_lineas_notas(notas))
+        mensaje = "\n".join(lineas)
+        debug_print("\n[NOTA AL USUARIO]\n" + mensaje)
+        try:
+            from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info
+
+            show_info(hiero.ui.mainWindow(), "Apply AMF", mensaje)
+        except Exception as e:
+            debug_print("[WARN] No se pudo mostrar el cartel: %s" % e)
+        return
+
     plural = "s" if len(fallos) > 1 else ""
     lineas = [
         "Apply AMF could not apply everything on %d shot%s:" % (len(fallos), plural),
@@ -1987,6 +2378,10 @@ def _avisar_fallos(fallos, total_clips):
         "The look files live in <shot>/%s/%s (.csp, .amf, .cdl, .clf and .cube)."
         % (INPUT_DIR_NAME, LOOK_DIR_NAME)
     )
+    if notas:
+        lineas.append("")
+        lineas.append("Also note:")
+        lineas.extend(_lineas_notas(notas))
 
     mensaje = "\n".join(lineas)
     debug_print("\n[AVISO AL USUARIO]\n" + mensaje)
@@ -1998,10 +2393,14 @@ def _avisar_fallos(fallos, total_clips):
         debug_print("[WARN] No se pudo mostrar el cartel: %s" % e)
 
 
-def process_track_item(track_item, fallos):
+def process_track_item(track_item, fallos, notas=None):
     """Resuelve el look del clip y le crea los efectos que le falten.
 
     Devuelve un dict con cuantos quedaron creados, salteados y con error.
+
+    `notas` (shot -> lista de textos) junta la informacion para el usuario que
+    no es un fallo: el CDL salio de los valores del .amf, o el .cdl y el .amf
+    no dicen lo mismo.
 
     Los motivos por los que un clip no se pudo resolver se anotan en
     `fallos`, indexados por SHOT y no por clip: un mismo shot suele tener
@@ -2048,7 +2447,18 @@ def process_track_item(track_item, fallos):
         return resumen
 
     debug_print("  [PLAN SEGUN EL AMF]")
-    plan = build_effect_plan(look_dir, plate_from_path(media_path))
+    plate = plate_from_path(media_path)
+    plan = build_effect_plan(look_dir, plate)
+    # Lo que el plan dejo sin crear (un CDL sin .cdl ni valores, un LUT que no
+    # esta) va al cartel del shot. Sale de plan_avisos y no de build_effect_plan
+    # porque el plan se cachea: el segundo clip del mismo plate no lo rearma.
+    avisos_plan = plan_avisos(look_dir, plate)
+    for aviso in avisos_plan:
+        _anotar_fallo(fallos, shot, aviso)
+    if not plan and avisos_plan:
+        debug_print("  [ERROR] No quedo ningun efecto por aplicar en este clip.")
+        resumen["error"] += 1
+        return resumen
     if not plan:
         debug_print("  [ERROR] No quedo ningun efecto por aplicar en este clip.")
         # Un plan vacio tiene dos causas -el .amf no deja nada pendiente, o no hay
@@ -2111,7 +2521,12 @@ def process_track_item(track_item, fallos):
     ids_pendientes = set(id(sp) for sp in pendientes)
     for spec in plan_valido:
         sub = libres.pop(0) if id(spec) in ids_pendientes else None
-        resumen[apply_effect(track_item, spec, efectos_existentes, sub, fallos, shot)] += 1
+        estado = apply_effect(track_item, spec, efectos_existentes, sub, fallos, shot)
+        resumen[estado] += 1
+        # La nota (el CDL salio del .amf, .cdl y .amf no coinciden) se muestra
+        # solo si el efecto se creo en esta corrida: si ya estaba, ya se aviso.
+        if estado == "creado" and spec.get("nota") and notas is not None:
+            _anotar_nota(notas, shot, spec["nota"])
 
     debug_print("")
     debug_print(
@@ -2340,6 +2755,8 @@ def _main_interno():
     total = {"creado": 0, "salteado": 0, "error": 0}
     # shot -> motivo. Se llena en process_track_item y se avisa UNA vez al final.
     fallos = {}
+    # shot -> lista de notas informativas (el CDL salio del .amf). Mismo cartel.
+    notas = {}
     _log_contexto_color(project)
 
     if project:
@@ -2347,7 +2764,7 @@ def _main_interno():
     try:
         for track_item in track_items:
             try:
-                for clave, cantidad in process_track_item(track_item, fallos).items():
+                for clave, cantidad in process_track_item(track_item, fallos, notas).items():
                     total[clave] += cantidad
             except Exception as e:
                 debug_print(f"[ERROR] Fallo procesando '{_safe_name(track_item)}': {e}")
@@ -2369,7 +2786,7 @@ def _main_interno():
 
     # El cartel va DESPUES del endUndo y del resumen: primero se termina el
     # trabajo sobre el timeline, despues se le habla al usuario.
-    _avisar_fallos(fallos, len(track_items))
+    _avisar_fallos(fallos, len(track_items), notas)
 
     # Salir sin haber hecho NADA y sin nada que avisar es el peor final: el
     # boton parece roto. Pasa cuando todos los clips ya tenian su cadena, o

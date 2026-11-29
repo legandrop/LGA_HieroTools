@@ -272,7 +272,9 @@ indicators.
 - **Apply AMF**
   Adds or removes the shot's CDL/CLF/.cube effects on selected EXRs, or on EXRs
   under the playhead when fewer than two clips are selected. A .csp LUT in
-  Look_Files takes priority and is applied alone (linear, ACEScg). Effects you added
+  Look_Files takes priority and is applied alone (linear, ACEScg). If the .amf comes
+  without its .cdl, the CDL is built from the values inside the .amf and a note asks
+  you to check it against the EditRef. Effects you added
   to the clip are kept; the look goes on top of them. Shortcut: `Shift+L`.
 - **Import shot**  
   Imports shots into the project: plates and references into the shot bin and onto their tracks.

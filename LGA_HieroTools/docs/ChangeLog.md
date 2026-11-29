@@ -1,4 +1,6 @@
 v4.029:
+Apply AMF: los planos que llegan solo con el .amf quedaban sin CDL, porque la tool buscaba solo el .cdl suelto y el grade viene igual adentro del .amf (`<cdl:SOPNode>` y `<cdl:SatNode>`). Ahora, sin .cdl hermano, el OCIOCDLTransform se arma con esos valores (`read_from_file` apagado, working space del `<cdlWorkingSpace>`), se releen los knobs para confirmar que tomaron el valor y un cartel avisa que el CDL salió del .amf y hay que chequearlo contra el EditRef. Con .cdl distinto del .amf se usa el .cdl y se avisa; un .cdl ilegible cae a los valores del .amf; un .cdl suelto que no coincide pierde contra el .amf; sin nada, el motivo sube al cartel. El `file` del efecto apunta al .amf para que el toggle lo reconozca. Probado en NKS 17. `LGA_NKS_ApplyAMF v0.96`. [Apply AMF - CDL embebido en el .amf]
+
 ClipColor: Fix Colors ocupa una celda de la grilla con el mismo tamaño y estilo que los botones de color. [Compactar el botón Fix Colors]
 
 ClipColor: Fix Clip Colors recorre los tracks de video y corrige cada BinItem con los colores del panel en un único Undo. [Corregir colores de la secuencia]

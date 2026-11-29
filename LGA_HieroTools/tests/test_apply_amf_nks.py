@@ -14,7 +14,11 @@ Lo que tiene que seguir siendo cierto:
     estaba) ni partida por un efecto del artista;
   - un efecto AJENO (fuera de Look_Files) no hace saltear el nuestro;
   - Node.hasError() en True no saca el efecto ni lo cuenta como error: marca
-    efectos sanos cuando el working space no esta en el config de nuke.root().
+    efectos sanos cuando el working space no esta en el config de nuke.root();
+  - si el .amf pide un CDL y no hay .cdl, el CDL sale de los valores embebidos
+    en el .amf (con nota); un .cdl hermano distinto gana con nota, uno ilegible
+    cae a los valores del .amf, uno suelto solo gana si coincide, y sin nada el
+    motivo sube al cartel. Los knobs se releen: uno que no toma el valor es error.
 
 El modulo importa `hiero`: se carga con stubs, sin abrir el host.
 """
@@ -371,6 +375,147 @@ class ApplyAmfNksTest(unittest.TestCase):
         self.assertEqual(self.m.apply_effect(item, spec, [], 0, fallos, "PROJA_101_0010"), "creado")
         self.assertEqual(item.track.quitados, [])
         self.assertEqual(fallos, {})
+
+    # ------------------------------------------------ CDL embebido en el .amf
+    AMF_CON_CDL = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<aces:acesMetadataFile xmlns:aces="urn:ampas:aces:amf:v2.0" '
+        'xmlns:cdl="urn:ASC:CDL:v1.01" version="2.0"><aces:pipeline>\n'
+        '<aces:lookTransform applied="true"><aces:description>RGC</aces:description>'
+        "<aces:transformId>urn:x:LMT.Academy.ReferenceGamutCompress</aces:transformId>"
+        "</aces:lookTransform>\n"
+        '<aces:lookTransform applied="false"><aces:cdlWorkingSpace><aces:toCdlWorkingSpace>'
+        "<aces:description>ACES2065-1 to ACEScct</aces:description>"
+        "<aces:transformId>urn:ampas:aces:transformId:v1.5:ACEScsc.Academy.ACES_to_ACEScct.a1.0.3"
+        "</aces:transformId></aces:toCdlWorkingSpace></aces:cdlWorkingSpace>"
+        "%s</aces:lookTransform>\n</aces:pipeline></aces:acesMetadataFile>\n"
+    )
+    SOP_SAT = (
+        "<cdl:SOPNode><cdl:Slope>1.05123 1.0012 0.9021</cdl:Slope>"
+        "<cdl:Offset>-0.0512 -0.02134 0.01023</cdl:Offset>"
+        "<cdl:Power>0.97815 1.00342 1.02117</cdl:Power></cdl:SOPNode>"
+        "<cdl:SatNode><cdl:Saturation>0.87264</cdl:Saturation></cdl:SatNode>"
+    )
+
+    def cdl(self, nombre, slope="1.0512 1.0012 0.9021", texto=None):
+        if texto is None:
+            texto = (
+                '<ColorDecisionList xmlns="urn:ASC:CDL:v1.01"><ColorDecision>'
+                '<ColorCorrection id="PROJA_0010_APLATE_V001"><SOPNode>'
+                "<Slope>%s</Slope><Offset>-0.0512 -0.0213 0.0102</Offset>"
+                "<Power>0.9782 1.0034 1.0212</Power></SOPNode>"
+                "<SatNode><Saturation>0.8726</Saturation></SatNode>"
+                "</ColorCorrection></ColorDecision></ColorDecisionList>\n" % slope
+            )
+        return self.write(nombre, texto)
+
+    def plan_cdl(self, cuerpo=None):
+        self.write("PROJA_0010_aPlate_v001.amf", self.AMF_CON_CDL % (self.SOP_SAT if cuerpo is None else cuerpo))
+        look = self.tmp.replace("\\", "/")
+        return self.m.build_effect_plan(look, "aplate"), self.m.plan_avisos(look, "aplate")
+
+    def test_sin_cdl_usa_los_valores_del_amf(self):
+        plan, avisos = self.plan_cdl()
+        self.assertEqual(avisos, [])
+        self.assertEqual(len(plan), 1)
+        spec = plan[0]
+        self.assertEqual(spec["type"], "OCIOCDLTransform")
+        self.assertTrue(spec["file"].endswith(".amf"))  # lo marca como nuestro
+        self.assertEqual(spec["working_space"], "ACEScct")
+        self.assertEqual(spec["cdl_values"]["slope"], (1.05123, 1.0012, 0.9021))
+        self.assertEqual(spec["cdl_values"]["saturation"], 0.87264)
+        self.assertIn("EditRef", spec["nota"])
+        self.assertTrue(self.m._apunta_al_look({"file": "T:/S/_input/Look_Files/x.amf"}))
+
+    def test_cdl_hermano_igual_no_avisa_y_distinto_avisa(self):
+        self.cdl("PROJA_0010_aPlate_v001.cdl")
+        plan, _ = self.plan_cdl()
+        self.assertTrue(plan[0]["file"].endswith(".cdl"))
+        self.assertIsNone(plan[0]["nota"])
+        self.m.reset_caches()
+        self.cdl("PROJA_0010_aPlate_v001.cdl", slope="1.2 1.0012 0.9021")
+        plan, _ = self.plan_cdl()
+        self.assertTrue(plan[0]["file"].endswith(".cdl"))
+        self.assertNotIn("cdl_values", plan[0])
+        self.assertIn("different values", plan[0]["nota"])
+
+    def test_cdl_ilegible_cae_a_los_valores_del_amf(self):
+        self.cdl("PROJA_0010_aPlate_v001.cdl", texto="no es xml\n")
+        plan, avisos = self.plan_cdl()
+        self.assertTrue(plan[0]["file"].endswith(".amf"))
+        self.assertIn("could not be read", plan[0]["nota"])
+        self.assertEqual(avisos, [])
+
+    def test_sin_cdl_ni_valores_sube_al_cartel(self):
+        plan, avisos = self.plan_cdl(cuerpo="")
+        self.assertEqual(plan, [])
+        self.assertEqual(len(avisos), 1)
+        self.assertIn("NOT created", avisos[0])
+
+    def test_cdl_suelto_solo_gana_si_coincide_con_el_amf(self):
+        self.cdl("otro_nombre.cdl")
+        plan, _ = self.plan_cdl()
+        self.assertTrue(plan[0]["file"].endswith("otro_nombre.cdl"))
+        os.remove(os.path.join(self.tmp, "otro_nombre.cdl"))
+        self.m.reset_caches()
+        self.cdl("otro_plate.cdl", slope="1.2 1.0012 0.9021")
+        plan, _ = self.plan_cdl()
+        self.assertTrue(plan[0]["file"].endswith(".amf"))
+        self.assertIn("does not match", plan[0]["nota"])
+
+    def test_read_embedded_cdl_saturacion_opcional_y_nan(self):
+        sin_sat = self.SOP_SAT.split("<cdl:SatNode>")[0]
+        plan, _ = self.plan_cdl(cuerpo=sin_sat)
+        self.assertEqual(plan[0]["cdl_values"]["saturation"], 1.0)
+        self.m.reset_caches()
+        plan, avisos = self.plan_cdl(cuerpo=self.SOP_SAT.replace("0.9021", "nan"))
+        self.assertEqual(plan, [])
+        self.assertEqual(len(avisos), 1)
+
+    def test_configure_cdl_embebido_relee_los_knobs(self):
+        class Knob:
+            def __init__(self, value=None, values=()):
+                self._value, self._values = value, list(values)
+
+            def setValue(self, value):
+                self._value = value
+
+            def value(self):
+                return self._value
+
+            def values(self):
+                return self._values
+
+        class Node:
+            def __init__(self, pisa_slope=False):
+                # Un knob de color en su default devuelve un numero suelto.
+                self._knobs = {
+                    "read_from_file": Knob(True), "file": Knob(""), "slope": Knob(1.0),
+                    "offset": Knob(0.0), "power": Knob(1.0), "saturation": Knob(1.0),
+                    "working_space": Knob(values=ACES12),
+                }
+                if pisa_slope:
+                    self._knobs["slope"].setValue = lambda v: None
+
+            def __getitem__(self, name):
+                return self._knobs[name]
+
+        valores = {
+            "slope": (1.05123, 1.0012, 0.9021), "offset": (-0.0512, -0.02134, 0.01023),
+            "power": (0.97815, 1.00342, 1.02117), "saturation": 0.87264,
+        }
+        spec = {
+            "type": "OCIOCDLTransform", "file": "T:/S/_input/Look_Files/x.amf",
+            "cdl_values": valores, "cccid": None, "working_space": "ACEScct",
+        }
+        node = Node()
+        self.assertEqual(self.m.configure_effect_node(node, spec), (True, None))
+        self.assertFalse(node["read_from_file"].value())
+        self.assertEqual(node["working_space"].value(), "ACES - ACEScct")
+        # Un knob que no toma el valor queda en identidad: tiene que ser error.
+        ok, motivo = self.m.configure_effect_node(Node(pisa_slope=True), spec)
+        self.assertFalse(ok)
+        self.assertIn("CDL values", motivo)
 
 
 if __name__ == "__main__":
