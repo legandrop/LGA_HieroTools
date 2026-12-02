@@ -13,17 +13,17 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.029
-- [improved] `Create Shot` crea las carpetas de cada task con el mismo nombre que usan PipeSync y FileManager S3 (`Comp`, `DMP`, `3D/1_matchmove`...), y en DMP y las tasks 3D solo crea `1_projects`, `2_review` y `3_publish`; si el shot ya tenía la carpeta escrita en minúscula, la sigue usando.
-- [fixed] `Apply AMF` aplica bien los planos con dos correcciones de color (dos `.cdl`): antes repetía la primera, y cuando falta un archivo que pide el `.amf` ya no aplica dos veces el LUT del show, sino que te avisa cuál falta.
-- [improved] El cartel final de `Apply AMF` se lee de un vistazo: cada shot con sus problemas debajo, y cada archivo que falta destacado con su nombre y qué hacer.
-- [fixed] `Apply AMF` ya aplica el grade de los planos que llegan solo con el `.amf`, sin el `.cdl`: lo toma de adentro del `.amf` y te avisa que lo chequees contra el EditRef.
-- [new] En `ClipColor`, `Fix Colors` corrige de una vez los colores de plates, referencias de edición y versiones cero de toda la secuencia activa.
+- [improved] Create Shot nombra las carpetas de cada task igual que PipeSync y FileManager S3, y en DMP y en las tasks de 3D crea solo las tres carpetas de trabajo, review y publish; si el shot ya tenía la carpeta escrita en minúscula, la sigue usando.
+- [fixed] Apply AMF aplica bien los planos que traen dos correcciones de color: antes repetía la primera. Y si falta un archivo de color del plano, ya no aplica dos veces el LUT del show: te avisa cuál falta.
+- [improved] El cartel final de Apply AMF se lee de un vistazo: cada shot con sus problemas debajo, y cada archivo que falta destacado con su nombre y qué hacer.
+- [fixed] Apply AMF aplica el grade de los planos que llegan sin su archivo de corrección de color, tomándolo del AMF, y te avisa que lo chequees contra el EditRef.
+- [new] En ClipColor, Fix Colors corrige de una vez los colores de plates, referencias de edición y versiones cero de toda la secuencia activa.
 - [new] En Viewer | TL, Shift+clic en Prev Rev o Next Rev te lleva al Review Dir anterior o siguiente y abre Shot Info, también con Ctrl+Alt+coma o Ctrl+Alt+punto.
-- [improved] `Shot Info` es siempre una sola ventana, al costado de la pantalla: abrirlo de nuevo (botón, Shift+T, `Prev/Next Rev` o una fila del `Flow Pull`) cambia su contenido en el lugar donde la dejaste, y tiene `Keep on top` prendido por defecto.
-- [fixed] Al saltar con `Prev/Next Rev`, `Shot Info` ya no se queda con el teclado: podés seguir saltando con los shortcuts.
-- [new] El panel de LGA BurnIn tiene la distribución `Classic`, con el orden de los burn-ins amarillos de siempre: el frame y el nombre del clip abajo a la izquierda, el timecode abajo al centro, y la resolución, los fps y el codec abajo a la derecha.
+- [improved] Shot Info es siempre una sola ventana, al costado de la pantalla: abrirlo de nuevo (botón, Shift+T, Prev/Next Rev o una fila del Flow Pull) cambia su contenido en el lugar donde la dejaste, y tiene Keep on top prendido por defecto.
+- [fixed] Al saltar con Prev/Next Rev, Shot Info ya no se queda con el teclado: podés seguir saltando con los shortcuts.
+- [new] El panel de LGA BurnIn tiene la distribución Classic, con el orden de los burn-ins amarillos de siempre: el frame y el nombre del clip abajo a la izquierda, el timecode abajo al centro, y la resolución, los fps y el codec abajo a la derecha.
 - [fixed] LGA BurnIn ya no muestra en el primer cuadro de un plano el frame y el timecode del plano anterior, ni pinta el timecode de rojo sin motivo.
-- [improved] En `Plate res` del panel de LGA BurnIn podés poner varias resoluciones válidas separadas por comas (por ejemplo `timeline, 3840x2160`): la resolución se pinta de rojo solo si el plate no coincide con ninguna.
+- [improved] En Plate res del panel de LGA BurnIn podés poner varias resoluciones válidas separadas por comas, por ejemplo la del timeline y 3840x2160: la resolución se pinta de rojo solo si el plate no coincide con ninguna.
 - [fixed] El fondo del frame y del timecode del LGA BurnIn ya no cambia de ancho al reproducir ni queda vacío de un lado: los números ocupan siempre el mismo lugar.
 - [improved] LGA BurnIn ya no depende de la placa de video y le pide mucho menos trabajo a Nuke Studio: en computadoras sin una GPU potente el timeline anda fluido con el efecto puesto, con el mismo look de fondos redondeados, y prender o apagar un track ya casi no traba Nuke Studio.
 - [improved] En LGA BurnIn el texto queda centrado en su fondo, con el mismo espacio arriba, abajo y a los costados.
