@@ -48,9 +48,20 @@ Un grade de Resolve con dos nodos sale como un `.amf` con dos `<lookTransform>` 
 
 ## Archivo que el `.amf` nombra y no llego
 
-Antes, si faltaba el archivo de un `<file>`, se tomaba "el unico" `.clf` de la carpeta (`find_look_file`), que en la practica es el LMT del show: el `.clf` del corrector que no llego se reemplazaba por el LMT y el LMT entraba **dos veces**. Ahora `_lmt_de_reemplazo` solo acepta un reemplazo si en la carpeta hay **exactamente uno** de esa extension que el `.amf` no nombra en ningun paso (el set `nombrados`): es el caso de un LUT renombrado al entregarlo, y queda como nota (`was used instead`). Con varios no se adivina. Sin reemplazo, el paso no se crea y el cartel dice `Missing file: <nombre>`, con el pedido de conseguirlo y volver a correr. Para `.cube` se mantiene la eleccion de `pick_cube` entre varios, pero tampoco vale uno que el `.amf` nombra.
+Antes, si faltaba el archivo de un `<file>`, se tomaba "el unico" `.clf` de la carpeta (`find_look_file`), que en la practica es el LMT del show: el `.clf` del corrector que no llego se reemplazaba por el LMT y el LMT entraba **dos veces**. Ahora `_lmt_de_reemplazo` solo acepta un reemplazo si en la carpeta hay **exactamente uno** de esa extension que el `.amf` no nombra en ningun paso (el set `nombrados`): es el caso de un LUT renombrado al entregarlo, y queda como nota (`was used instead`). Con varios no se adivina. Sin reemplazo, el paso no se crea y el cartel lo muestra como `Missing file` con el nombre del archivo y el pedido de conseguirlo y volver a correr (ver «El cartel final»). Para `.cube` se mantiene la eleccion de `pick_cube` entre varios, pero tampoco vale uno que el `.amf` nombra.
 
 Caso real (2026-12): un `.amf` con dos CDL, un `.clf` de corrector que no llego y el LMT del show da CDL `_v001`, CDL `_v001_02` y el LMT una sola vez, mas el aviso `Missing file:` del corrector. El arreglo es el mismo que recibio la contraparte de Nuke (`LGA_ApplyAMF v0.20`).
+
+## El cartel final
+
+Uno solo al terminar la corrida (`_avisar_fallos`), agrupado por shot porque en NKS se corre sobre muchos clips. Es HTML con jerarquia (`_html_cartel`), el mismo diseno que el cartel de AMF de Nuke:
+
+- Cabecera en `Color.TEXT_STRONG` semibold (`semibold_css()`): «Apply AMF could not apply everything on N shots.», o «Apply AMF applied the look, with a note.» si solo hay notas (cartel de info).
+- Por shot, su nombre en blanco semibold y debajo cada motivo. Un aviso estructurado (`aviso_estructurado(rotulo, dato, detalle)`, hoy solo el archivo faltante) va en tres parrafos: rotulo en `Color.WARNING_TEXT`, el dato —el nombre del archivo, lo que hay que pedir— en blanco semibold, y el detalle en `Color.TEXT`, sin el nombre del `.amf`. Un motivo de una frase va en `Color.TEXT`.
+- Las notas debajo de «Also note:», con el mismo agrupado; el pie (donde viven los archivos de look) en `Color.TEXT_DIM`.
+- Sin sangrias: el aire lo dan los margenes de cada parrafo. Mas de 12 shots se resumen con «... and N more shots».
+
+`fallos` es `shot -> lista de motivos` (`_anotar_fallo` no repite uno igual); cada motivo es un texto o el dict estructurado. El log recibe el mismo contenido en texto plano (`_texto_cartel`, `_aviso_plano`). `_contenido_cartel` decide tipo, cabecera y pie. Capturas de referencia en `_LGA_Release/UI_Captures/ApplyAMF_MissingFile*.png` y `ApplyAMF_ShotsSinLook.png`, fixture `+Building_Blocks/UI_Capture/fixtures/h4b_applyamf_avisos.py` (carga el modulo con `hiero` stubbeado).
 
 El efecto embebido queda con `read_from_file` apagado, slope/offset/power/saturation en sus knobs y **`file` apuntando al `.amf`**: el nodo no lo lee, pero `_apunta_al_look` reconoce como nuestro a todo efecto cuyo `file` esta bajo `Look_Files`, asi el toggle lo borra y una segunda corrida lo ve como "ya estaba" en vez de duplicarlo. Sin archivo que cargar, el nodo no tiene como quedar en error: `_cdl_knobs_coinciden` relee los knobs y, si alguno no tomo su valor, el efecto cuenta como error y sube al cartel (un CDL en identidad que parece aplicado seria el peor final). Ojo al releer: un knob de color en su default con los tres canales iguales devuelve un numero suelto y no una lista.
 
@@ -160,7 +171,7 @@ El toggle ya funciona con el `.cube`: `AMF_EFFECT_TYPES` incluye `OCIOFileTransf
   - `match_colorspace_option`, `configure_effect_node`: resolucion del nombre corto contra el enum del knob.
   - `_node_has_error`, `_estado_error`, `_log_contexto_color`, `apply_effect`: el estado de error del nodo y el color management de la sesion, solo para el log.
   - `subtracks_para_la_cadena`, `scan_clip_effects` (campo `sub`), `find_existing_effect`, `_ya_esta`: donde va la cadena y que cuenta como "ya lo tiene" (por archivo cuando hay dos del mismo tipo).
-  - `_anotar_fallo`, `_anotar_nota`, `_lineas_notas`, `_avisar_fallos`: el cartel unico del final (fallos y notas); `_AVISOS_CORRIDA`: avisos que no abren cartel (van al log y al RESUMEN).
+  - `_anotar_fallo`, `_anotar_nota`, `_avisar_fallos`, `_contenido_cartel`, `_html_cartel`, `_texto_cartel`, `aviso_estructurado`, `_aviso_plano`: el cartel unico del final (fallos y notas, HTML con jerarquia y su version plana para el log); `_AVISOS_CORRIDA`: avisos que no abren cartel (van al log y al RESUMEN).
   - `process_track_item`: por clip, el plan, sus avisos, la validacion previa y la creacion; junta las notas de los efectos creados.
   - `collect_amf_effects`, `_apunta_al_look`, `remove_amf_effects`: el lado de borrado del toggle.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Edit_Panel.py` — el boton y su tooltip (`apply_amf`).

@@ -509,7 +509,9 @@ class ApplyAmfNksTest(unittest.TestCase):
             ],
         )
         self.assertEqual(len(avisos), 1)
-        self.assertTrue(avisos[0].startswith("Missing file: Corrector_ClipGraph_4.clf"))
+        self.assertEqual(avisos[0]["rotulo"], "Missing file")
+        self.assertEqual(avisos[0]["dato"], "Corrector_ClipGraph_4.clf")
+        self.assertNotIn(".amf", avisos[0]["dato"])
 
     def test_clf_faltante_usa_el_unico_que_el_amf_no_nombra(self):
         self.write("PROJA_0010_aPlate_v001.amf", self.AMF_DOS_CDL)
@@ -528,7 +530,26 @@ class ApplyAmfNksTest(unittest.TestCase):
         self.m.reset_caches()
         self.write("otro.clf", "<ProcessList/>\n")
         self.m.build_effect_plan(look, "aplate")
-        self.assertIn("Missing file", self.m.plan_avisos(look, "aplate")[0])
+        self.assertEqual(self.m.plan_avisos(look, "aplate")[0]["rotulo"], "Missing file")
+
+    def test_cartel_agrupa_por_shot_y_el_log_es_texto_plano(self):
+        fallos = {}
+        faltante = self.m.aviso_estructurado("Missing file", "x.clf", "Not here.\nRun again.")
+        self.m._anotar_fallo(fallos, "PROJA_0010", faltante)
+        self.m._anotar_fallo(fallos, "PROJA_0010", faltante)  # no se repite
+        self.m._anotar_fallo(fallos, "PROJA_0010", "no .cdl in Look_Files")
+        self.assertEqual(len(fallos["PROJA_0010"]), 2)
+        tipo, cabecera, pie = self.m._contenido_cartel(fallos, {})
+        self.assertEqual(tipo, "warning")
+        texto = self.m._texto_cartel(cabecera, fallos, {}, pie)
+        self.assertIn("PROJA_0010  -  Missing file: x.clf - Not here. Run again.", texto)
+        self.assertNotIn("<", texto.replace("<shot>", ""))
+        html = self.m._html_cartel(cabecera, fallos, {"PROJA_0020": ["nota"]}, pie)
+        self.assertIn("Also note:", html)
+        self.assertIn("Not here.<br>Run again.", html)
+        self.assertIn("&lt;shot&gt;", html)
+        tipo, _, pie = self.m._contenido_cartel({}, {"PROJA_0020": ["nota"]})
+        self.assertEqual((tipo, pie), ("info", None))
 
     def test_ya_estaba_por_archivo_con_dos_cdl(self):
         look = "T:/S/_input/Look_Files/"

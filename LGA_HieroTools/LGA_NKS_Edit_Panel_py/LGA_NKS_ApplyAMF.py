@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ApplyAMF v0.97 | Lega
+  LGA_NKS_ApplyAMF v0.98 | Lega
 
   Pone y saca los soft effects de color de un shot, siguiendo lo que
   declara el .amf que viene con el shot.
@@ -84,6 +84,14 @@ ____________________________________________________________________
   (ver pick_amf_for_plate). El aviso de 'hay mas de uno de esa extension'
   quedo solo para el plan de respaldo, donde no hay .amf que consultar.
 
+  v0.98: El cartel final tiene jerarquia (_html_cartel, el mismo diseno que
+         el de Nuke): cabecera en blanco semibold, cada shot con su nombre
+         destacado, cada archivo faltante en tres niveles (rotulo "Missing
+         file" en el color de warning, el nombre del archivo en blanco
+         semibold y la explicacion en gris, sin el nombre del .amf) y el pie
+         atenuado; sin las sangrias de antes. El log sigue en texto plano
+         (_texto_cartel). Los motivos de cada shot pasan a ser una lista que
+         admite avisos estructurados (aviso_estructurado).
   v0.97: Un .amf con dos CDL (dos nodos de grade en Resolve) carga cada uno
          de su .cdl: se buscan los .cdl del plate (el hermano y los '_02',
          '_03'...) y cada CDL toma el que tiene sus mismos valores
@@ -1563,10 +1571,13 @@ def _build_effect_plan_sin_cache(look_dir, plate, avisos):
                     )
                     _agregar(
                         avisos,
-                        "Missing file: %s - %s asks for it, but it is not in %s, so "
-                        "that step of the chain was NOT created. Ask for it and run "
-                        "Apply AMF again"
-                        % (info["file"], os.path.basename(amf_path), LOOK_DIR_NAME),
+                        aviso_estructurado(
+                            "Missing file",
+                            info["file"],
+                            "The .amf asks for it, but it is not in %s.\n"
+                            "That step was not created: ask for the file and "
+                            "run Apply AMF again." % LOOK_DIR_NAME,
+                        ),
                     )
                     continue
                 debug_print(
@@ -2462,13 +2473,12 @@ def _anotar_fallo(fallos, shot, motivo):
     """
     if not motivo:
         return
-    anteriores = fallos.get(shot)
-    if anteriores is None:
-        fallos[shot] = motivo
-    elif motivo not in anteriores.split("; "):
-        # Se compara contra los motivos YA guardados, no como substring del
-        # texto entero: un motivo que fuera pedazo de otro se perderia.
-        fallos[shot] = "%s; %s" % (anteriores, motivo)
+    # Una lista por shot: un motivo puede ser un texto o un aviso estructurado
+    # (aviso_estructurado), y se compara entero contra los ya guardados, no como
+    # substring: un motivo que fuera pedazo de otro se perderia.
+    lista = fallos.setdefault(shot, [])
+    if motivo not in lista:
+        lista.append(motivo)
 
 
 def _anotar_nota(notas, shot, nota):
@@ -2480,16 +2490,125 @@ def _anotar_nota(notas, shot, nota):
         lista.append(nota)
 
 
-def _lineas_notas(notas):
-    """Las notas agrupadas por shot, listas para el cartel."""
-    lineas = []
-    MAX = 12
-    for shot in sorted(notas)[:MAX]:
-        for nota in notas[shot]:
-            lineas.append("    %s  -  %s" % (shot, nota))
-    if len(notas) > MAX:
-        lineas.append("    ... and %d more shots" % (len(notas) - MAX))
-    return lineas
+def aviso_estructurado(rotulo, dato, detalle):
+    """Un aviso que el cartel muestra en tres niveles.
+
+    `rotulo` dice que paso ("Missing file"), `dato` es lo que el usuario tiene
+    que leer o pedir (el nombre del archivo) y `detalle` explica el efecto y que
+    hacer. Los avisos que son una frase suelta siguen siendo str.
+    """
+    return {"rotulo": rotulo, "dato": dato, "detalle": detalle}
+
+
+def _aviso_plano(aviso):
+    """Un aviso en una linea de texto, para el log."""
+    if isinstance(aviso, dict):
+        return "%s: %s - %s" % (
+            aviso["rotulo"],
+            aviso["dato"],
+            aviso["detalle"].replace("\n", " "),
+        )
+    return aviso
+
+
+# Cuantos shots entran en el cartel antes de resumir el resto.
+_MAX_SHOTS_CARTEL = 12
+
+
+def _shots_del_cartel(por_shot):
+    """(shots que se muestran, cuantos quedan afuera)."""
+    shots = sorted(por_shot)
+    return shots[:_MAX_SHOTS_CARTEL], max(0, len(shots) - _MAX_SHOTS_CARTEL)
+
+
+def _texto_cartel(cabecera, fallos, notas, pie):
+    """El mismo contenido del cartel, sin formato: va al log."""
+    lineas = [cabecera, ""]
+    shots, resto = _shots_del_cartel(fallos)
+    for shot in shots:
+        for motivo in fallos[shot]:
+            lineas.append("    %s  -  %s" % (shot, _aviso_plano(motivo)))
+    if resto:
+        lineas.append("    ... and %d more shots" % resto)
+    if notas:
+        if fallos:
+            lineas.extend(["", "Also note:"])
+        shots, resto = _shots_del_cartel(notas)
+        for shot in shots:
+            for nota in notas[shot]:
+                lineas.append("    %s  -  %s" % (shot, nota))
+        if resto:
+            lineas.append("    ... and %d more shots" % resto)
+    if pie:
+        lineas.extend(["", pie])
+    return "\n".join(lineas)
+
+
+def _html_cartel(cabecera, fallos, notas, pie):
+    """El cartel con jerarquia: que paso, cada shot con sus problemas, y que hacer.
+
+    Cabecera en blanco semibold. Por shot, su nombre en blanco semibold y debajo
+    cada motivo: un aviso estructurado va en tres niveles (rotulo en el color de
+    warning, el dato -el nombre del archivo- en blanco semibold y el detalle en
+    el gris del cuerpo); un motivo de una frase, en el gris del cuerpo. Las notas
+    van igual, en gris. El pie, atenuado. Sin sangrias: el aire lo dan los
+    margenes de cada parrafo. Es el mismo diseno que el cartel de AMF de Nuke,
+    con el agrupado por shot que necesita NKS (se corre sobre varios clips).
+    """
+    import html as _html
+
+    from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, semibold_css
+
+    def esc(texto):
+        return _html.escape(str(texto)).replace("\n", "<br>")
+
+    def parrafo(contenido, color, abajo, fuerte=False):
+        estilo = "margin:0 0 %dpx 0; color:%s;" % (abajo, color)
+        if fuerte:
+            estilo += " " + semibold_css()
+        return '<p style="%s">%s</p>' % (estilo, contenido)
+
+    def bloque_shot(shot, motivos):
+        partes = [parrafo(esc(shot), Color.TEXT_STRONG, 6, fuerte=True)]
+        for motivo in motivos:
+            if isinstance(motivo, dict):
+                partes.append(parrafo(esc(motivo["rotulo"]), Color.WARNING_TEXT, 2, True))
+                partes.append(parrafo(esc(motivo["dato"]), Color.TEXT_STRONG, 6, True))
+                partes.append(parrafo(esc(motivo["detalle"]), Color.TEXT, 12))
+            else:
+                partes.append(parrafo(esc(motivo), Color.TEXT, 12))
+        return partes
+
+    partes = [parrafo(esc(cabecera), Color.TEXT_STRONG, 16, fuerte=True)]
+    shots, resto = _shots_del_cartel(fallos)
+    for shot in shots:
+        partes.extend(bloque_shot(shot, fallos[shot]))
+    if resto:
+        partes.append(parrafo(esc("... and %d more shots" % resto), Color.TEXT, 16))
+    if notas:
+        if fallos:
+            partes.append(parrafo(esc("Also note:"), Color.TEXT_STRONG, 8, fuerte=True))
+        shots, resto = _shots_del_cartel(notas)
+        for shot in shots:
+            partes.extend(bloque_shot(shot, notas[shot]))
+        if resto:
+            partes.append(parrafo(esc("... and %d more shots" % resto), Color.TEXT, 16))
+    if pie:
+        partes.append(parrafo(esc(pie), Color.TEXT_DIM, 0))
+    return "".join(partes)
+
+
+def _contenido_cartel(fallos, notas):
+    """(tipo, cabecera, pie) del cartel final segun haya fallos o solo notas."""
+    if fallos:
+        plural = "s" if len(fallos) > 1 else ""
+        return (
+            "warning",
+            "Apply AMF could not apply everything on %d shot%s." % (len(fallos), plural),
+            "The look files live in <shot>/%s/%s (.csp, .amf, .cdl, .clf and .cube)."
+            % (INPUT_DIR_NAME, LOOK_DIR_NAME),
+        )
+    return "info", "Apply AMF applied the look, with a note.", None
 
 
 def _avisar_fallos(fallos, total_clips, notas=None):
@@ -2501,51 +2620,29 @@ def _avisar_fallos(fallos, total_clips, notas=None):
     Las `notas` (shot -> lista) son informacion y no fallos: el CDL salio de los
     valores del .amf. Con fallos van en el mismo cartel, debajo; sin fallos,
     solas en un cartel de info. Nunca dos carteles seguidos.
+
+    El cartel es HTML con jerarquia (_html_cartel); el log lleva el mismo
+    contenido en texto plano (_texto_cartel).
     """
     notas = notas or {}
     if not fallos and not notas:
         return
 
     # El texto va en ingles, como todo lo visible del pack.
-    if not fallos:
-        lineas = ["Apply AMF applied the look, with a note:", ""]
-        lineas.extend(_lineas_notas(notas))
-        mensaje = "\n".join(lineas)
-        debug_print("\n[NOTA AL USUARIO]\n" + mensaje)
-        try:
-            from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info
-
-            show_info(hiero.ui.mainWindow(), "Apply AMF", mensaje)
-        except Exception as e:
-            debug_print("[WARN] No se pudo mostrar el cartel: %s" % e)
-        return
-
-    plural = "s" if len(fallos) > 1 else ""
-    lineas = [
-        "Apply AMF could not apply everything on %d shot%s:" % (len(fallos), plural),
-        "",
-    ]
-    MAX = 12
-    for shot in sorted(fallos)[:MAX]:
-        lineas.append("    %s  -  %s" % (shot, fallos[shot]))
-    if len(fallos) > MAX:
-        lineas.append("    ... and %d more" % (len(fallos) - MAX))
-    lineas.append("")
-    lineas.append(
-        "The look files live in <shot>/%s/%s (.csp, .amf, .cdl, .clf and .cube)."
-        % (INPUT_DIR_NAME, LOOK_DIR_NAME)
+    tipo, cabecera, pie = _contenido_cartel(fallos, notas)
+    debug_print(
+        "\n[%s AL USUARIO]\n" % ("AVISO" if tipo == "warning" else "NOTA")
+        + _texto_cartel(cabecera, fallos, notas, pie)
     )
-    if notas:
-        lineas.append("")
-        lineas.append("Also note:")
-        lineas.extend(_lineas_notas(notas))
-
-    mensaje = "\n".join(lineas)
-    debug_print("\n[AVISO AL USUARIO]\n" + mensaje)
     try:
-        from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+        from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
 
-        show_warning(hiero.ui.mainWindow(), "Apply AMF", mensaje)
+        mostrar = show_warning if tipo == "warning" else show_info
+        mostrar(
+            hiero.ui.mainWindow(),
+            "Apply AMF",
+            _html_cartel(cabecera, fallos, notas, pie),
+        )
     except Exception as e:
         debug_print("[WARN] No se pudo mostrar el cartel: %s" % e)
 
@@ -2918,7 +3015,7 @@ def _main_interno():
     # --- Rama de CREACION ------------------------------------------------
     project = seq.project()
     total = {"creado": 0, "salteado": 0, "error": 0}
-    # shot -> motivo. Se llena en process_track_item y se avisa UNA vez al final.
+    # shot -> lista de motivos. Se llena en process_track_item y se avisa UNA vez al final.
     fallos = {}
     # shot -> lista de notas informativas (el CDL salio del .amf). Mismo cartel.
     notas = {}
