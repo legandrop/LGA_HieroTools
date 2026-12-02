@@ -463,6 +463,86 @@ class ApplyAmfNksTest(unittest.TestCase):
         self.assertTrue(plan[0]["file"].endswith(".amf"))
         self.assertIn("does not match", plan[0]["nota"])
 
+    # Un .amf como el de un grade de Resolve con dos nodos: dos CDL, un .clf de
+    # corrector que no llego y el LMT del show.
+    AMF_DOS_CDL = (
+        '<?xml version="1.0" encoding="UTF-8"?>\n'
+        '<aces:acesMetadataFile xmlns:aces="urn:ampas:aces:amf:v2.0" '
+        'xmlns:cdl="urn:ASC:CDL:v1.01" version="2.0"><aces:pipeline>\n'
+        '<aces:lookTransform applied="false"><cdl:SOPNode><cdl:Slope>1.1 1.1 1.1</cdl:Slope>'
+        "<cdl:Offset>0 0 0</cdl:Offset><cdl:Power>1 1 1</cdl:Power></cdl:SOPNode>"
+        "</aces:lookTransform>\n"
+        '<aces:lookTransform applied="false"><cdl:SOPNode><cdl:Slope>0.979128 0.979128 0.979128'
+        "</cdl:Slope><cdl:Offset>0.0208716 0.0208716 0.0208716</cdl:Offset>"
+        "<cdl:Power>1 1 1</cdl:Power></cdl:SOPNode></aces:lookTransform>\n"
+        '<aces:lookTransform applied="false"><aces:file>Corrector_ClipGraph_4.clf</aces:file>'
+        "</aces:lookTransform>\n"
+        '<aces:lookTransform applied="false"><aces:file>show_lmt_acesap0_linear.clf</aces:file>'
+        "</aces:lookTransform>\n</aces:pipeline></aces:acesMetadataFile>\n"
+    )
+
+    def cdl_id(self, nombre, cc_id, slope, offset):
+        texto = (
+            '<ColorDecisionList xmlns="urn:ASC:CDL:v1.01"><ColorDecision>'
+            '<ColorCorrection id="%s"><SOPNode><Slope>%s</Slope><Offset>%s</Offset>'
+            "<Power>1 1 1</Power></SOPNode></ColorCorrection></ColorDecision>"
+            "</ColorDecisionList>\n" % (cc_id, slope, offset)
+        )
+        return self.write(nombre, texto)
+
+    def test_dos_cdl_cada_uno_con_su_archivo_y_clf_faltante_avisa(self):
+        self.write("PROJA_0010_aPlate_v001.amf", self.AMF_DOS_CDL)
+        # El '_02' tiene los valores del PRIMER CDL: manda la coincidencia de
+        # valores, no el orden de los nombres.
+        self.cdl_id("PROJA_0010_aPlate_v001.cdl", "B", "0.9791 0.9791 0.9791", "0.0209 0.0209 0.0209")
+        self.cdl_id("PROJA_0010_aPlate_v001_02.cdl", "A", "1.1 1.1 1.1", "0 0 0")
+        self.write("show_lmt_acesap0_linear.clf", "<ProcessList/>\n")
+        look = self.tmp.replace("\\", "/")
+        plan = self.m.build_effect_plan(look, "aplate")
+        avisos = self.m.plan_avisos(look, "aplate")
+        self.assertEqual(
+            [(s["type"], os.path.basename(s["file"]), s.get("cccid")) for s in plan],
+            [
+                ("OCIOCDLTransform", "PROJA_0010_aPlate_v001_02.cdl", "A"),
+                ("OCIOCDLTransform", "PROJA_0010_aPlate_v001.cdl", "B"),
+                ("OCIOFileTransform", "show_lmt_acesap0_linear.clf", None),
+            ],
+        )
+        self.assertEqual(len(avisos), 1)
+        self.assertTrue(avisos[0].startswith("Missing file: Corrector_ClipGraph_4.clf"))
+
+    def test_clf_faltante_usa_el_unico_que_el_amf_no_nombra(self):
+        self.write("PROJA_0010_aPlate_v001.amf", self.AMF_DOS_CDL)
+        self.write("show_lmt_acesap0_linear.clf", "<ProcessList/>\n")
+        self.write("corrector_renombrado.clf", "<ProcessList/>\n")
+        look = self.tmp.replace("\\", "/")
+        plan = self.m.build_effect_plan(look, "aplate")
+        lmts = [s for s in plan if s["type"] == "OCIOFileTransform"]
+        self.assertEqual(
+            [os.path.basename(s["file"]) for s in lmts],
+            ["corrector_renombrado.clf", "show_lmt_acesap0_linear.clf"],
+        )
+        self.assertIn("was used instead", lmts[0]["nota"])
+        self.assertIsNone(lmts[1]["nota"])
+        # Con dos candidatos no se adivina: el paso no se crea y se avisa.
+        self.m.reset_caches()
+        self.write("otro.clf", "<ProcessList/>\n")
+        self.m.build_effect_plan(look, "aplate")
+        self.assertIn("Missing file", self.m.plan_avisos(look, "aplate")[0])
+
+    def test_ya_estaba_por_archivo_con_dos_cdl(self):
+        look = "T:/S/_input/Look_Files/"
+        efectos = [{
+            "class": "OCIOCDLTransform", "linked": True, "same_range": True,
+            "file": look + "a_v001.cdl",
+        }]
+        primero = {"type": "OCIOCDLTransform", "file": look + "a_v001.cdl", "_por_archivo": True}
+        segundo = {"type": "OCIOCDLTransform", "file": look + "a_v001_02.cdl", "_por_archivo": True}
+        self.assertIs(self.m._ya_esta(efectos, primero), efectos[0])
+        self.assertIsNone(self.m._ya_esta(efectos, segundo))
+        # Con un solo CDL en el plan sigue alcanzando el tipo.
+        self.assertIs(self.m._ya_esta(efectos, dict(segundo, _por_archivo=False)), efectos[0])
+
     def test_read_embedded_cdl_saturacion_opcional_y_nan(self):
         sin_sat = self.SOP_SAT.split("<cdl:SatNode>")[0]
         plan, _ = self.plan_cdl(cuerpo=sin_sat)

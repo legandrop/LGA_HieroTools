@@ -13,6 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.029
+- [fixed] `Apply AMF` aplica bien los planos con dos correcciones de color (dos `.cdl`): antes repetía la primera, y cuando falta un archivo que pide el `.amf` ya no aplica dos veces el LUT del show, sino que te avisa con `Missing file:` cuál falta.
 - [fixed] `Apply AMF` ya aplica el grade de los planos que llegan solo con el `.amf`, sin el `.cdl`: lo toma de adentro del `.amf` y te avisa que lo chequees contra el EditRef.
 - [new] En `ClipColor`, `Fix Colors` corrige de una vez los colores de plates, referencias de edición y versiones cero de toda la secuencia activa.
 - [new] En Viewer | TL, Shift+clic en Prev Rev o Next Rev te lleva al Review Dir anterior o siguiente y abre Shot Info, también con Ctrl+Alt+coma o Ctrl+Alt+punto.

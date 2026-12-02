@@ -274,7 +274,9 @@ indicators.
   under the playhead when fewer than two clips are selected. A .csp LUT in
   Look_Files takes priority and is applied alone (linear, ACEScg). If the .amf comes
   without its .cdl, the CDL is built from the values inside the .amf and a note asks
-  you to check it against the EditRef. Effects you added
+  you to check it against the EditRef. An .amf with two CDLs loads each one from
+  its own .cdl, and if a file the .amf names did not arrive, that step is skipped
+  and a `Missing file:` warning names it. Effects you added
   to the clip are kept; the look goes on top of them. Shortcut: `Shift+L`.
 - **Import shot**  
   Imports shots into the project: plates and references into the shot bin and onto their tracks.
