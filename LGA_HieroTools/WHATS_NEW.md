@@ -1,5 +1,23 @@
 # What's new in LGA HieroTools
 
+## v4.029 (2026-12-02)
+
+- **New:** En ClipColor, Fix Colors corrige de una vez los colores de plates, referencias de edición y versiones cero de toda la secuencia activa.
+- **New:** En Viewer | TL, Shift+clic en Prev Rev o Next Rev te lleva al Review Dir anterior o siguiente y abre Shot Info, también con Ctrl+Alt+coma o Ctrl+Alt+punto.
+- **New:** El panel de LGA BurnIn tiene la distribución Classic, con el orden de los burn-ins amarillos de siempre: el frame y el nombre del clip abajo a la izquierda, el timecode abajo al centro, y la resolución, los fps y el codec abajo a la derecha.
+- **Improved:** Create Shot nombra las carpetas de cada task igual que PipeSync y FileManager S3, y en DMP y en las tasks de 3D crea solo las tres carpetas de trabajo, review y publish; si el shot ya tenía la carpeta escrita en minúscula, la sigue usando.
+- **Improved:** El cartel final de Apply AMF se lee de un vistazo: cada shot con sus problemas debajo, y cada archivo que falta destacado con su nombre y qué hacer.
+- **Improved:** Shot Info es siempre una sola ventana, al costado de la pantalla: abrirlo de nuevo (botón, Shift+T, Prev/Next Rev o una fila del Flow Pull) cambia su contenido en el lugar donde la dejaste, y tiene Keep on top prendido por defecto.
+- **Improved:** En Plate res del panel de LGA BurnIn podés poner varias resoluciones válidas separadas por comas, por ejemplo la del timeline y 3840x2160: la resolución se pinta de rojo solo si el plate no coincide con ninguna.
+- **Improved:** LGA BurnIn ya no depende de la placa de video y le pide mucho menos trabajo a Nuke Studio: en computadoras sin una GPU potente el timeline anda fluido con el efecto puesto, con el mismo look de fondos redondeados, y prender o apagar un track ya casi no traba Nuke Studio.
+- **Improved:** En LGA BurnIn el texto queda centrado en su fondo, con el mismo espacio arriba, abajo y a los costados.
+- **Fixed:** Apply AMF aplica bien los planos que traen dos correcciones de color: antes repetía la primera. Y si falta un archivo de color del plano, ya no aplica dos veces el LUT del show: te avisa cuál falta.
+- **Fixed:** Apply AMF aplica el grade de los planos que llegan sin su archivo de corrección de color, tomándolo del AMF, y te avisa que lo chequees contra el EditRef.
+- **Fixed:** Al saltar con Prev/Next Rev, Shot Info ya no se queda con el teclado: podés seguir saltando con los shortcuts.
+- **Fixed:** LGA BurnIn ya no muestra en el primer cuadro de un plano el frame y el timecode del plano anterior, ni pinta el timecode de rojo sin motivo.
+- **Fixed:** El fondo del frame y del timecode del LGA BurnIn ya no cambia de ancho al reproducir ni queda vacío de un lado: los números ocupan siempre el mismo lugar.
+- **Fixed:** el LGA BurnIn usa su propia tipografía aunque no la tengas instalada, y el peso Bold ya no sale con otra letra. (Windows only)
+
 ## v4.028 (2026-11-23)
 
 - **New:** Botón `Triple Check` en el panel Flow | S3: compara la última versión publicada de cada shot del timeline en Flow, en Wasabi y en tu disco, te avisa lo que no coincide (versiones que faltan, incompletas o en la carpeta de otro shot, shots que no están en Flow, que están repetidos en Flow o que faltan en el timeline) y te deja bajar o subir cada una con un click. Muestra el estado de cada task en Flow, se puede filtrar por estado y ordenar con un click en cada columna, y cada fila tiene un botón para ir a ese shot en el timeline.
