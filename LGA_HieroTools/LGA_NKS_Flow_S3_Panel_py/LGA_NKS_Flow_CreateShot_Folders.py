@@ -1,15 +1,21 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot_Folders v1.38 | Lega
+  LGA_NKS_Flow_CreateShot_Folders v1.39 | Lega
 
   Módulo para creación automática de estructura de carpetas por task.
   Se integra con CreateShot y ModifyShot para mantener consistencia.
   - Creación automática de carpetas según task
-  - Estructura jerárquica para 2D (comp, roto, cleanup, dmp) y 3D
+  - Estructura jerárquica para 2D (Comp, Roto, Cleanup, DMP, CG) y 3D (3D/)
   - Logging detallado de carpetas creadas/existentes
   - Normalización de paths para verificación de existencia
 
+  v1.39: Convencion del 2026-12-02: se crean `Comp`, `Roto`, `Cleanup`,
+         `CG` y `DMP`, y las 3D bajo `3D/` (`3D/1_matchmove`). DMP y todas
+         las 3D llevan solo `1_projects`, `2_review` y `3_publish`; las
+         demas, las cinco de siempre. La tabla sale de TASK_FOLDERS de
+         LGA_NKS_TaskScope (una sola fuente) y acepta variantes numeradas
+         (`Comp2`). Un `comp/` o `3d/` existente se sigue reusando.
   v1.38: Las carpetas se CREAN en minuscula (`comp`, `dmp`, `cg`,
          `3d/1_matchmove`, `3d/6_animation`), que pasa a ser la convencion
          unica del pipeline: Wasabi distingue mayusculas y hacian falta un
@@ -73,153 +79,65 @@ def folder_summary_has_results(summary: Dict[str, List[str]]) -> bool:
         and not summary.get("failed")
     )
 
-# Estructura de carpetas por task
-# Formato: task_name -> lista de subcarpetas relativas
-# Las rutas van SIEMPRE en minuscula: es el nombre con el que se CREA. Leer
-# nunca depende de esto (se resuelve sin distinguir mayusculas). Espejo de
-# TaskVersioningManager::initializeConfigs() de LGA_FileManagerS3.
-TASK_FOLDER_STRUCTURE = {
-    # Tasks 2D - van directamente bajo SHOTNAME/
-    "Comp": [
-        "comp/0_assets",
-        "comp/1_projects",
-        "comp/2_prerenders",
-        "comp/3_review",
-        "comp/4_publish"
-    ],
-    "Roto": [
-        "roto/0_assets",
-        "roto/1_projects",
-        "roto/2_prerenders",
-        "roto/3_review",
-        "roto/4_publish"
-    ],
-    "Cleanup": [
-        "cleanup/0_assets",
-        "cleanup/1_projects",
-        "cleanup/2_prerenders",
-        "cleanup/3_review",
-        "cleanup/4_publish"
-    ],
-    # CG (solo client): una sola task agrupa todas las entregas 3D de los
-    # vendors (layout, lighting, anim, fx, ...), asi que lleva UNA carpeta,
-    # no una por disciplina. Los streams se distinguen por el nombre de la
-    # version, no por la ruta.
-    "CG": [
-        "cg/0_assets",
-        "cg/1_projects",
-        "cg/2_prerenders",
-        "cg/3_review",
-        "cg/4_publish"
-    ],
-    "DMP": [
-        "dmp/0_assets",
-        "dmp/1_projects",
-        "dmp/2_prerenders",
-        "dmp/3_review",
-        "dmp/4_publish"
-    ],
-    # Tasks 3D - van bajo SHOTNAME/3d/
-    "Model": [
-        "3d/2_model/0_assets",
-        "3d/2_model/1_projects",
-        "3d/2_model/2_prerenders",
-        "3d/2_model/3_review",
-        "3d/2_model/4_publish"
-    ],
-    "Retopo": [
-        "3d/3_retopo/0_assets",
-        "3d/3_retopo/1_projects",
-        "3d/3_retopo/2_prerenders",
-        "3d/3_retopo/3_review",
-        "3d/3_retopo/4_publish"
-    ],
-    "Rigging": [
-        "3d/4_rigging/0_assets",
-        "3d/4_rigging/1_projects",
-        "3d/4_rigging/2_prerenders",
-        "3d/4_rigging/3_review",
-        "3d/4_rigging/4_publish"
-    ],
-    "Shaders": [
-        "3d/5_shaders/0_assets",
-        "3d/5_shaders/1_projects",
-        "3d/5_shaders/2_prerenders",
-        "3d/5_shaders/3_review",
-        "3d/5_shaders/4_publish"
-    ],
-    "Match Move": [
-        "3d/1_matchmove/0_assets",
-        "3d/1_matchmove/1_projects",
-        "3d/1_matchmove/2_prerenders",
-        "3d/1_matchmove/3_review",
-        "3d/1_matchmove/4_publish"
-    ],
-    "Animation": [
-        "3d/6_animation/0_assets",
-        "3d/6_animation/1_projects",
-        "3d/6_animation/2_prerenders",
-        "3d/6_animation/3_review",
-        "3d/6_animation/4_publish"
-    ],
-    "FX": [
-        "3d/7_fx/0_assets",
-        "3d/7_fx/1_projects",
-        "3d/7_fx/2_prerenders",
-        "3d/7_fx/3_review",
-        "3d/7_fx/4_publish"
-    ],
-    "Lighting": [
-        "3d/8_lighting/0_assets",
-        "3d/8_lighting/1_projects",
-        "3d/8_lighting/2_prerenders",
-        "3d/8_lighting/3_review",
-        "3d/8_lighting/4_publish"
-    ]
-}
+# La convencion de carpetas vive en LGA_NKS_TaskScope (TASK_FOLDERS), que es
+# espejo de TaskVersioningManager::initializeConfigs() de LGA_FileManagerS3.
+# Este modulo se importa con distintos sys.path (panel, Create/Modify Shot,
+# tests), asi que se prueban los tres caminos.
+try:
+    from LGA_NKS_TaskScope import (
+        resolve_existing_case,
+        task_folder_name,
+        task_subfolders,
+    )
+except ImportError:
+    try:
+        from LGA_NKS_Shared.LGA_NKS_TaskScope import (
+            resolve_existing_case,
+            task_folder_name,
+            task_subfolders,
+        )
+    except ImportError:
+        import sys as _sys
+
+        _SHARED_DIR = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+            "LGA_NKS_Shared",
+        )
+        if _SHARED_DIR not in _sys.path:
+            _sys.path.insert(0, _SHARED_DIR)
+        from LGA_NKS_TaskScope import (
+            resolve_existing_case,
+            task_folder_name,
+            task_subfolders,
+        )
 
 
-def resolve_existing_case(base_path: str, relative_folder: str) -> str:
-    """Devuelve `relative_folder` con el caso REAL de lo que ya existe en disco.
+def task_relative_folders(task_name: str) -> List[str]:
+    """Subcarpetas relativas al shot que se crean para una task de Flow.
 
-    La tabla de arriba es la convencion canonica y va en minuscula (`comp`,
-    `cg`, `3d/1_matchmove`). Pero hay shots con carpetas en otro caso
-    (`Comp/`, `3D/`, de convenciones anteriores), y en un filesystem que
-    distingue mayusculas `comp/` y `Comp/` son DOS carpetas distintas: crear
-    la canonica al lado de la que ya existe partiria el shot en dos.
-
-    Por eso, segmento por segmento, si ya hay uno que coincide sin importar
-    mayusculas, se usa ese. Los segmentos que no existen se crean con el
-    caso canonico. En Windows la funcion no cambia nada porque el filesystem
-    no distingue.
+    `Comp` -> `Comp/0_assets` ... `Comp/4_publish`; `DMP` -> `DMP/1_projects`,
+    `DMP/2_review`, `DMP/3_publish`; `Match Move` -> `3D/1_matchmove/...` con
+    las mismas tres. Acepta variantes numeradas (`Comp2`). Lista vacia si la
+    task no esta en la convencion.
     """
-    partes = [p for p in relative_folder.replace("\\", "/").split("/") if p]
-    actual = base_path
-    resueltas = []
-    for parte in partes:
-        encontrada = parte
-        try:
-            objetivo = parte.lower()
-            # Solo DIRECTORIOS: un archivo que se llame igual que la carpeta
-            # no es la carpeta, y tomarlo mandaba a crear adentro de un
-            # archivo (el error quedaba tapado como "ya existia").
-            candidatos = sorted(
-                entrada
-                for entrada in os.listdir(actual)
-                if entrada.lower() == objetivo
-                and os.path.isdir(os.path.join(actual, entrada))
-            )
-            if candidatos:
-                # En un filesystem case-sensitive pueden coexistir `comp` y
-                # `Comp`. El orden de os.listdir no esta garantizado, asi que
-                # gana el canonico si esta y si no el primero alfabetico.
-                encontrada = parte if parte in candidatos else candidatos[0]
-        except (OSError, ValueError):
-            # Todavia no existe ese nivel: se sigue con el caso canonico.
-            pass
-        resueltas.append(encontrada)
-        actual = os.path.join(actual, encontrada)
-    return "/".join(resueltas)
+    carpeta = task_folder_name(task_name, default=None)
+    if not carpeta:
+        return []
+    return ["%s/%s" % (carpeta, sub) for sub in task_subfolders(task_name)]
+
+
+# Estructura de carpetas por task de Flow (nombre como se muestra en Create
+# Shot). Se deriva de TaskScope: no escribir rutas a mano aca. Se crean con
+# este caso; leer nunca depende de el (resolve_existing_case reusa `comp/` o
+# `3d/` si ya existen).
+TASK_FOLDER_STRUCTURE = {
+    name: task_relative_folders(name)
+    for name in (
+        "Comp", "Roto", "Cleanup", "CG", "DMP",
+        "Model", "Retopo", "Rigging", "Shaders",
+        "Match Move", "Animation", "FX", "Lighting",
+    )
+}
 
 
 def normalize_path(path: str) -> str:
@@ -274,7 +192,8 @@ def create_task_folders(shot_base_path: str, task_names: List[str]) -> tuple[Dic
     failed_folders = []
 
     for task_name in task_names:
-        if task_name not in TASK_FOLDER_STRUCTURE:
+        task_folders = TASK_FOLDER_STRUCTURE.get(task_name) or task_relative_folders(task_name)
+        if not task_folders:
             warning_msg = f"⚠️  Task '{task_name}' no tiene estructura de carpetas definida"
             log_messages.append(warning_msg)
             logger.warning(warning_msg)
@@ -282,12 +201,9 @@ def create_task_folders(shot_base_path: str, task_names: List[str]) -> tuple[Dic
 
         log_messages.append(f"🔧 Procesando task: {task_name}")
 
-        # Obtener la estructura de carpetas para esta task
-        task_folders = TASK_FOLDER_STRUCTURE[task_name]
-
         for relative_folder in task_folders:
             # Respetar el caso de las carpetas que ya existan en el shot, para
-            # no duplicar `comp/` al lado de un `Comp/` historico.
+            # no crear `Comp/` al lado de un `comp/` (o `3D/` de un `3d/`).
             relative_folder = resolve_existing_case(shot_base_path, relative_folder)
             # Construir path completo
             full_folder_path = os.path.join(shot_base_path, relative_folder)
@@ -336,7 +252,7 @@ def get_task_folder_structure(task_name: str) -> List[str]:
     Returns:
         Lista de paths relativos de carpetas para esta task
     """
-    return TASK_FOLDER_STRUCTURE.get(task_name, [])
+    return TASK_FOLDER_STRUCTURE.get(task_name) or task_relative_folders(task_name)
 
 
 def get_all_available_tasks() -> List[str]:

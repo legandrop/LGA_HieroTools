@@ -13,6 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.029
+- [improved] `Create Shot` crea las carpetas de cada task con el mismo nombre que usan PipeSync y FileManager S3 (`Comp`, `DMP`, `3D/1_matchmove`...), y en DMP y las tasks 3D solo crea `1_projects`, `2_review` y `3_publish`; si el shot ya tenía la carpeta escrita en minúscula, la sigue usando.
 - [fixed] `Apply AMF` aplica bien los planos con dos correcciones de color (dos `.cdl`): antes repetía la primera, y cuando falta un archivo que pide el `.amf` ya no aplica dos veces el LUT del show, sino que te avisa con `Missing file:` cuál falta.
 - [fixed] `Apply AMF` ya aplica el grade de los planos que llegan solo con el `.amf`, sin el `.cdl`: lo toma de adentro del `.amf` y te avisa que lo chequees contra el EditRef.
 - [new] En `ClipColor`, `Fix Colors` corrige de una vez los colores de plates, referencias de edición y versiones cero de toda la secuencia activa.

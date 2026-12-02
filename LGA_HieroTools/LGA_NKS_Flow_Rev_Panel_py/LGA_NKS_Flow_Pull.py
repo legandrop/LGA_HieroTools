@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.79 | Lega
+  LGA_NKS_Flow_Pull v3.80 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.80: El reemplazo de CG acepta cualquier carpeta `<n>_publish` (no
+         solo `4_publish`), con la convencion de carpetas del 2026-12-02.
   v3.79: El Shot Info de la fila ya no recibe keep_on_top: lo decide el
          checkbox Keep on top de la propia ventana del Shot Info.
   v3.78: El tag de XYplorer solo se manda si ese label esta definido en el
@@ -3130,11 +3132,13 @@ class HieroOperations:
             media = os.path.normpath(str(file_path))
             version_dir = os.path.dirname(media)
             publish_dir = os.path.dirname(version_dir)
-            # Se exige la estructura conocida: .../<task>/4_publish/<version>/
-            # Si el clip de CG apunta a otro lado, no se adivina.
-            if os.path.basename(publish_dir).lower() != "4_publish":
+            # Se exige la estructura conocida: .../<task>/<n>_publish/<version>/
+            # (`4_publish` en CG; por sufijo, como todo el pipeline). Si el
+            # clip de CG apunta a otro lado, no se adivina.
+            prefijo, sep, resto = os.path.basename(publish_dir).lower().partition("_")
+            if not (sep and prefijo.isdigit() and resto == "publish"):
                 debug_print(
-                    f"CG: el clip no cuelga de un 4_publish ({publish_dir}), "
+                    f"CG: el clip no cuelga de un *_publish ({publish_dir}), "
                     "no se reemplaza"
                 )
                 return None, None

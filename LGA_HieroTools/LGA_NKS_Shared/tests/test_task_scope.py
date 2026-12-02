@@ -365,7 +365,108 @@ def check_reviewers_por_contexto():
     )
 
 
+def check_convencion_de_carpetas():
+    """Convencion del 2026-12-02: `Comp`, `DMP`, `3D/<n>_<task>` y 3 o 5 subcarpetas."""
+    esperado = {
+        "comp": "Comp",
+        "roto": "Roto",
+        "cleanup": "Cleanup",
+        "cg": "CG",
+        "dmp": "DMP",
+        "Match Move": "3D/1_matchmove",
+        "model": "3D/2_model",
+        "retopo": "3D/3_retopo",
+        "rigging": "3D/4_rigging",
+        "shaders": "3D/5_shaders",
+        "animation": "3D/6_animation",
+        "FX": "3D/7_fx",
+        "Lighting": "3D/8_lighting",
+        "comp2": "Comp2",
+        "Roto3": "Roto3",
+        "matchmove2": "3D/1_matchmove2",
+    }
+    for task, carpeta in esperado.items():
+        _expect(
+            scope.task_folder_name(task) == carpeta,
+            "La carpeta de %r es %r: %r" % (task, carpeta, scope.task_folder_name(task)),
+        )
+    for task, folder, _contexts in scope.TRACK_TASKS:
+        _expect(
+            scope.TASK_FOLDERS[task][0] == folder,
+            "TRACK_TASKS y TASK_FOLDERS no coinciden para %s" % task,
+        )
+    cinco = ("0_assets", "1_projects", "2_prerenders", "3_review", "4_publish")
+    tres = ("1_projects", "2_review", "3_publish")
+    for task in ("comp", "roto", "cleanup", "cg", "comp2", "desconocida"):
+        _expect(scope.task_subfolders(task) == cinco, "%s lleva cinco subcarpetas" % task)
+    for task in ("dmp", "Match Move", "model", "retopo", "rigging", "shaders",
+                 "animation", "fx", "lighting", "matchmove2"):
+        _expect(scope.task_subfolders(task) == tres, "%s lleva tres subcarpetas" % task)
+    _expect(scope.task_stage_folder("comp", "publish") == "4_publish", "publish de comp")
+    _expect(scope.task_stage_folder("dmp", "publish") == "3_publish", "publish de dmp")
+    _expect(scope.task_stage_folder("fx", "review") == "2_review", "review de fx")
+    _expect(scope.task_stage_folder("dmp", "prerenders") is None, "DMP no tiene prerenders")
+    _expect(scope.is_stage_folder("3_Publish", "publish"), "3_Publish es publish")
+    _expect(not scope.is_stage_folder("publish", "publish"), "publish pelado no cuenta")
+    _expect(not scope.is_stage_folder("old_publish", "publish"), "old_publish no cuenta")
+
+
+def check_lectura_reusa_lo_que_existe():
+    """Leer no depende del caso: `comp/`, `3d/` y `dmp/` existentes se reusan."""
+    import shutil
+    import tempfile
+
+    raiz = tempfile.mkdtemp(prefix="lga_taskscope_")
+    try:
+        _expect(
+            scope.resolve_task_folder(raiz, "comp") == "Comp",
+            "Sin nada en disco se resuelve el canonico Comp",
+        )
+        os.makedirs(os.path.join(raiz, "comp", "4_publish"))
+        os.makedirs(os.path.join(raiz, "3d", "1_matchmove", "3_publish"))
+        os.makedirs(os.path.join(raiz, "dmp", "4_publish"))
+        _expect(
+            scope.resolve_task_folder(raiz, "comp").lower() == "comp"
+            and os.path.isdir(os.path.join(raiz, scope.resolve_task_folder(raiz, "comp"))),
+            "Un comp/ existente se reusa",
+        )
+        resuelta = scope.resolve_task_folder(raiz, "matchmove")
+        _expect(
+            resuelta.lower() == "3d/1_matchmove"
+            and os.path.isdir(os.path.join(raiz, resuelta)),
+            "Un 3d/ existente se reusa tramo por tramo: %r" % resuelta,
+        )
+        _expect(
+            scope.resolve_task_folder(raiz, "model").lower() == "3d/2_model",
+            "Una task 3D nueva cuelga del 3d/ existente",
+        )
+        task_dir = os.path.join(raiz, "3d", "1_matchmove")
+        _expect(
+            scope.resolve_stage_folder(task_dir, "publish", "matchmove") == "3_publish",
+            "El publish de una 3D es 3_publish",
+        )
+        _expect(
+            scope.resolve_stage_folder(os.path.join(raiz, "dmp"), "publish", "dmp")
+            == "4_publish",
+            "Un DMP viejo con 4_publish se sigue encontrando por sufijo",
+        )
+        _expect(
+            scope.resolve_stage_folder(os.path.join(raiz, "dmp"), "review", "dmp")
+            == "2_review",
+            "Sin review en disco vale el canonico de la task",
+        )
+        _expect(
+            scope.resolve_stage_folder(os.path.join(raiz, "no_existe"), "publish")
+            == "4_publish",
+            "Sin carpeta ni task conocida vale el de las cinco subcarpetas",
+        )
+    finally:
+        shutil.rmtree(raiz, ignore_errors=True)
+
+
 def run():
+    check_convencion_de_carpetas()
+    check_lectura_reusa_lo_que_existe()
     check_consistencia_con_getclip()
     check_scope_por_contexto()
     check_orden_del_stack()

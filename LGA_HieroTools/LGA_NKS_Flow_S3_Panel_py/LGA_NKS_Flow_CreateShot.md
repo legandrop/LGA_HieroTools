@@ -249,89 +249,48 @@ Cada task tiene su propia fila con:
 
 El script crea automáticamente la siguiente estructura de carpetas cuando se habilita cada task:
 
-#### Tasks 2D (Directorio del Shot)
+La tabla sale de `TASK_FOLDERS` de `LGA_NKS_Shared/LGA_NKS_TaskScope.py`
+(espejo de `TaskVersioningManager::initializeConfigs()` de FileManagerS3);
+`TASK_FOLDER_STRUCTURE` se deriva de ahí con `task_relative_folders()`. Las
+carpetas se crean con este caso (convención del 2026-12-02); si el shot ya
+tiene un tramo con otro caso (`comp/`, `3d/`), se reusa ese.
+
+#### Comp, Roto, Cleanup y CG: cinco subcarpetas
 ```
 SHOTNAME/
-├── comp/
+├── Comp/
 │   ├── 0_assets/            # Assets compartidos
-│   ├── 1_projects/           # Scripts de Nuke (comp_v001.nk, comp_v002.nk, ...)
+│   ├── 1_projects/          # Scripts de Nuke (comp_v001.nk, comp_v002.nk, ...)
 │   ├── 2_prerenders/        # Prerenders intermedios
-│   ├── 3_review/            # Videos de review (comp_v001.mov, comp_v002.mov, ...)
-│   └── 4_publish/           # Publicaciones EXR (subcarpetas: comp_v001/, comp_v002/, ...)
-├── roto/
-│   ├── 0_assets/            # Assets compartidos
-│   ├── 1_projects/           # Scripts de Nuke (roto_v001.nk, roto_v002.nk, ...)
-│   ├── 2_prerenders/        # Prerenders intermedios
-│   ├── 3_review/            # Videos de review (roto_v001.mov, roto_v002.mov, ...)
-│   └── 4_publish/           # Publicaciones EXR (subcarpetas: roto_v001/, roto_v002/, ...)
-├── cleanup/
-│   ├── 0_assets/            # Assets compartidos
-│   ├── 1_projects/           # Scripts de Nuke (cleanup_v001.nk, cleanup_v002.nk, ...)
-│   ├── 2_prerenders/        # Prerenders intermedios
-│   ├── 3_review/            # Videos de review (cleanup_v001.mov, cleanup_v002.mov, ...)
-│   └── 4_publish/           # Publicaciones EXR (subcarpetas: cleanup_v001/, cleanup_v002/, ...)
-└── DMP/
-    ├── 0_assets/            # Assets compartidos
-    ├── 1_projects/           # Proyectos DMP (DMP_v001.mb, DMP_v002.mb, ...)
-    ├── 2_prerenders/        # Prerenders intermedios
-    ├── 3_review/            # Videos de review (DMP_v001.mov, DMP_v002.mov, ...)
-    └── 4_publish/           # Publicaciones (archivos: DMP_v001.mb, DMP_v002.mb, ...)
+│   ├── 3_review/            # Videos de review (comp_v001.mov, ...)
+│   └── 4_publish/           # Publicaciones EXR (subcarpetas: comp_v001/, ...)
+├── Roto/                    # Las mismas cinco
+├── Cleanup/                 # Las mismas cinco
+└── CG/                      # Las mismas cinco (solo client; una carpeta para todas las disciplinas)
 ```
 
-#### Tasks 3D (Subdirectorio 3D/)
+#### DMP y las tasks 3D: tres subcarpetas
 ```
 SHOTNAME/
+├── DMP/
+│   ├── 1_projects/
+│   ├── 2_review/
+│   └── 3_publish/
 └── 3D/
-    ├── 1_matchMove/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos Match Move (matchmove_v001.mb, matchmove_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (matchmove_v001.mov, matchmove_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: matchmove_v001.mb, matchmove_v002.mb, ...)
-    ├── 2_model/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos Modelado (model_v001.mb, model_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (model_v001.mov, model_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: model_v001.mb, model_v002.mb, ...)
-    ├── 3_retopo/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos Retopo (retopo_v001.mb, retopo_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (retopo_v001.mov, retopo_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: retopo_v001.mb, retopo_v002.mb, ...)
-    ├── 4_rigging/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos Rigging (rigging_v001.mb, rigging_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (rigging_v001.mov, rigging_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: rigging_v001.mb, rigging_v002.mb, ...)
-    ├── 5_shaders/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos Shaders (shaders_v001.mb, shaders_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (shaders_v001.mov, shaders_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: shaders_v001.mb, shaders_v002.mb, ...)
-    ├── 6_animation/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos Animación (animation_v001.mb, animation_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (animation_v001.mov, animation_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: animation_v001.mb, animation_v002.mb, ...)
-    ├── 7_fx/
-    │   ├── 0_assets/        # Assets compartidos
-    │   ├── 1_projects/       # Proyectos FX (fx_v001.mb, fx_v002.mb, ...)
-    │   ├── 2_prerenders/    # Prerenders intermedios
-    │   ├── 3_review/        # Videos de review (fx_v001.mov, fx_v002.mov, ...)
-    │   └── 4_publish/       # Publicaciones (archivos: fx_v001.mb, fx_v002.mb, ...)
-    └── 8_lighting/
-        ├── 0_assets/        # Assets compartidos
-        ├── 1_projects/       # Proyectos Lighting (lighting_v001.mb, lighting_v002.mb, ...)
-        ├── 2_prerenders/    # Prerenders intermedios
-        ├── 3_review/        # Videos de review (lighting_v001.mov, lighting_v002.mov, ...)
-        └── 4_publish/       # Publicaciones EXR (subcarpetas: lighting_v001/, lighting_v002/, ...)
-
+    ├── 1_matchmove/         # 1_projects/, 2_review/, 3_publish/
+    ├── 2_model/             # idem
+    ├── 3_retopo/            # idem
+    ├── 4_rigging/           # idem
+    ├── 5_shaders/           # idem
+    ├── 6_animation/         # idem
+    ├── 7_fx/                # idem
+    └── 8_lighting/          # idem
 ```
+
+Las variantes numeradas de una task agregan el número al último tramo:
+`Comp2/`, `Roto3/`, `3D/1_matchmove2/`. Quien lee review, publish o projects
+los busca por sufijo (`resolve_stage_folder()` de TaskScope), nunca con
+`4_publish` literal.
 
 ### Comportamiento del Sistema
 
@@ -350,11 +309,11 @@ SHOTNAME/
 🏗️  Creando estructura de carpetas para shot: /project/seq/shot_001
 📋 Tasks a procesar: Comp, Model, Lighting
 🔧 Procesando task: Comp
-✅ Carpeta creada: /project/seq/shot_001/comp/0_assets
-✅ Carpeta creada: /project/seq/shot_001/comp/1_projects
-📁 Carpeta ya existe: /project/seq/shot_001/comp/2_prerenders
-✅ Carpeta creada: /project/seq/shot_001/comp/3_review
-✅ Carpeta creada: /project/seq/shot_001/comp/4_publish
+✅ Carpeta creada: /project/seq/shot_001/Comp/0_assets
+✅ Carpeta creada: /project/seq/shot_001/Comp/1_projects
+📁 Carpeta ya existe: /project/seq/shot_001/Comp/2_prerenders
+✅ Carpeta creada: /project/seq/shot_001/Comp/3_review
+✅ Carpeta creada: /project/seq/shot_001/Comp/4_publish
 🎯 Resumen de carpetas:
    ✅ Creadas: 4
    📁 Existentes: 1
@@ -404,7 +363,8 @@ Módulo dedicado a la creación automática de estructura de carpetas. Se integr
 - `normalize_path(path)` - Normaliza rutas para comparación consistente
 
 **Estructura de datos:**
-- `TASK_FOLDER_STRUCTURE` - Diccionario que mapea nombre de task a lista de subcarpetas relativas
+- `TASK_FOLDER_STRUCTURE` - Diccionario que mapea nombre de task a lista de subcarpetas relativas, derivado de `TASK_FOLDERS` de TaskScope
+- `task_relative_folders(task_name)` - Subcarpetas relativas de una task (acepta variantes numeradas como `Comp2`)
 
 **Características:**
 - Estructura definida en diccionario para fácil mantenimiento

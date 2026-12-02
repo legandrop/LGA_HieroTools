@@ -152,27 +152,44 @@ problema distinto y con arreglo.
 
 ## Nombre de las carpetas de task en disco
 
-**Para crear, todo va en minúscula**: `comp`, `roto`, `cleanup`, `dmp`, `cg`,
-y las 3D bajo `3d/` (`3d/1_matchmove`, `3d/6_animation`, ...). Es la
-convención única del pipeline, compartida con PipeSync y FileManagerS3
-(`TaskVersioningManager::initializeConfigs()` en `LGA_FileManagerS3`): Wasabi
-distingue mayúsculas y hacía falta un solo nombre. El nombre de la carpeta de
-una task con track sale de `LGA_NKS_TaskScope.task_folder_name()`; el texto
-para mostrar en la UI (`Comp`, `CG`) sale de `task_display_name()`.
+**Para crear** (convención de Lega del 2026-12-02): `Comp`, `Roto`,
+`Cleanup`, `DMP`, `CG`, y las 3D bajo `3D/` (D mayúscula) con su subcarpeta
+numerada en minúscula: `3D/1_matchmove`, `3D/2_model`, `3D/3_retopo`,
+`3D/4_rigging`, `3D/5_shaders`, `3D/6_animation`, `3D/7_fx`,
+`3D/8_lighting`. Las variantes numeradas agregan el número al último tramo:
+`Comp2`, `Roto3`, `3D/1_matchmove2`.
+
+Subcarpetas de cada task:
+
+| Tasks | Subcarpetas |
+|---|---|
+| Comp, Roto, Cleanup, CG | `0_assets`, `1_projects`, `2_prerenders`, `3_review`, `4_publish` |
+| DMP y todas las 3D | `1_projects`, `2_review`, `3_publish` |
+
+La tabla vive en un solo lugar: `TASK_FOLDERS` de
+`LGA_NKS_Shared/LGA_NKS_TaskScope.py`, espejo de
+`TaskVersioningManager::initializeConfigs()` de `LGA_FileManagerS3` (si se
+toca una, se toca la otra). `task_folder_name()` da la carpeta,
+`task_subfolders()` las subcarpetas y `task_stage_folder()` el nombre
+canónico de una etapa (`publish` -> `4_publish` en Comp, `3_publish` en
+DMP). El texto para mostrar en la UI (`Comp`, `CG`) sale de
+`task_display_name()`.
 
 **Para leer, nunca se depende del caso.** Hay shots con carpetas de
-convenciones anteriores (`Comp/`, `3D/1_matchMove/`), y en un filesystem que
-distingue mayúsculas `comp/` y `Comp/` son dos carpetas distintas: armar la
-ruta con un literal no encuentra nada.
+convenciones anteriores (`comp/`, `3d/`, `dmp/`), y en un filesystem que
+distingue mayúsculas `comp/` y `Comp/` son dos carpetas distintas. Por eso
+nada arma la ruta con un literal:
 
-Por eso nada arma el nombre de la carpeta con un literal:
-
-- Para **leer**, `LGA_NKS_TaskScope.resolve_task_folder(shot_root, task)`
-  devuelve el caso real que hay en disco, y el canónico si la carpeta todavía
-  no existe.
-- Para **crear**, `LGA_NKS_Flow_CreateShot_Folders.resolve_existing_case()`
-  respeta el caso de los segmentos que ya existan, así un shot histórico no
-  queda partido en dos carpetas.
+- La carpeta de la task: `resolve_task_folder(shot_root, task)` resuelve
+  tramo por tramo contra el disco y reusa lo que existe con otro caso
+  (`3d/1_matchmove` si ya hay un `3d/`); si no existe, el canónico.
+- Review, publish o projects: `resolve_stage_folder(task_dir, etapa, task)`
+  busca por sufijo (`*_publish`, `*_review`, `*_projects`) un directorio
+  `<n>_<etapa>`, así una task 3D o DMP encuentra `3_publish` y un DMP viejo
+  con `4_publish` se sigue leyendo. Nadie exige `4_publish` literal.
+- Para **crear**, `resolve_existing_case()` (de TaskScope, usado por
+  `LGA_NKS_Flow_CreateShot_Folders`) respeta el caso de los tramos que ya
+  existen, así un shot histórico no queda partido en dos carpetas.
 
 ## Impacto en Flow | S3 Panel
 

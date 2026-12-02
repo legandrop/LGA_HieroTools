@@ -402,7 +402,11 @@ Solo se crean las carpetas de las tasks seleccionadas al momento de ejecutar `Cr
 TASK_SUBFOLDERS = ("0_assets", "1_projects", "2_prerenders", "3_review", "4_publish")
 ```
 
-**Implementacion:** `_build_folder_structure_section()`, `_ensure_task_folder_structure()`, `_read_create_folders_setting()`, `_write_create_folders_setting()`, `_create_v000_for_params()`
+`TASK_SUBFOLDERS` es solo el respaldo: las subcarpetas salen de
+`task_subfolders()` de `LGA_NKS_TaskScope` via `_task_subfolders(task)`. Las
+tasks de Create v000 (comp, roto, cleanup, cg) llevan las cinco.
+
+**Implementacion:** `_build_folder_structure_section()`, `_ensure_task_folder_structure()`, `_task_subfolders()`, `_read_create_folders_setting()`, `_write_create_folders_setting()`, `_create_v000_for_params()`
 
 ---
 
@@ -454,8 +458,14 @@ shot_root = T:/VFX-PROJA/101/PROJA_1003_020
 El output se construye como:
 
 ```
-{shot_root}/{TASK_FOLDER[task]}/4_publish/{shot_code}_{task}_v000/
+{shot_root}/{carpeta de la task}/{publish}/{shot_code}_{task}_v000/
 ```
+
+La carpeta de la task sale de `_task_folder_for_shot()` (`Comp`, `Roto`,
+`Cleanup`, `CG`, o la que ya exista con otro caso) y el publish de
+`_publish_folder_for_shot()`, que lo busca por sufijo (`4_publish` en estas
+tasks). La guarda del reemplazo (`_v000_replace_guard_error()`) exige un
+`<n>_publish` como padre via `_is_publish_folder_name()`.
 
 Ejemplo para `roto`:
 

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateV000 v1.22 | Lega
+  LGA_NKS_CreateV000 v1.23 | Lega
 
   Crea una secuencia EXR negra v000 para el shot activo en Hiero/Nuke Studio.
   Permite elegir frame range, resolucion, handle persistente y una o varias
@@ -16,6 +16,11 @@ ____________________________________________________________________
   crear solo los EXRs, crear/importar al bin sin insertar, o reemplazar los
   clips solapados por la nueva v000.
 
+  v1.23: La carpeta de la task se crea con la convencion del 2026-12-02
+         (`Comp`, `Roto`, `Cleanup`, `CG`), con las subcarpetas de
+         task_subfolders(). El publish se busca por sufijo
+         (resolve_stage_folder) y la guarda del reemplazo acepta cualquier
+         `<n>_publish`, no solo `4_publish`.
   v1.22: La carpeta de la task se CREA en minuscula (`comp`, `cg`), que
          sale de task_folder_name(); la de un shot existente se sigue
          resolviendo contra el disco.
@@ -174,7 +179,7 @@ def _tasks_human_list():
 
 
 def _task_folder_map():
-    """Carpeta con la que se crea cada task ("cg"). No depende del contexto."""
+    """Carpeta con la que se crea cada task ("cg" -> "CG"). No depende del contexto."""
     try:
         try:
             from LGA_NKS_TaskScope import all_track_task_names, task_folder_name
@@ -185,19 +190,50 @@ def _task_folder_map():
             )
         return {task: task_folder_name(task) for task in all_track_task_names()}
     except Exception:
-        return {"comp": "comp", "roto": "roto", "cleanup": "cleanup", "cg": "cg"}
+        return {"comp": "Comp", "roto": "Roto", "cleanup": "Cleanup", "cg": "CG"}
 
 
 TASK_FOLDER = _task_folder_map()
+# Respaldo si no se puede importar TaskScope: las tasks con track (comp, roto,
+# cleanup, cg) llevan las cinco subcarpetas. La fuente es task_subfolders().
 TASK_SUBFOLDERS = ("0_assets", "1_projects", "2_prerenders", "3_review", "4_publish")
+
+
+def _task_subfolders(task):
+    """Subcarpetas que se crean para la task, segun LGA_NKS_TaskScope."""
+    try:
+        try:
+            from LGA_NKS_TaskScope import task_subfolders
+        except ImportError:
+            from LGA_NKS_Shared.LGA_NKS_TaskScope import task_subfolders
+        return tuple(task_subfolders(task))
+    except Exception as exc:
+        debug_print("No se pudieron leer las subcarpetas de '%s': %s" % (task, exc))
+        return TASK_SUBFOLDERS
+
+
+def _publish_folder_for_shot(shot_root, task):
+    """Carpeta de publish de la task en ESTE shot (`4_publish` en las tasks
+    con track), buscada por sufijo contra el disco."""
+    task_dir = os.path.join(str(shot_root or ""), _task_folder_for_shot(shot_root, task))
+    try:
+        try:
+            from LGA_NKS_TaskScope import resolve_stage_folder
+        except ImportError:
+            from LGA_NKS_Shared.LGA_NKS_TaskScope import resolve_stage_folder
+        return resolve_stage_folder(task_dir, "publish", task) or "4_publish"
+    except Exception as exc:
+        debug_print("No se pudo resolver el publish de '%s', se usa 4_publish: %s"
+                    % (task, exc))
+        return "4_publish"
 
 
 def _task_folder_for_shot(shot_root, task):
     """Carpeta de la task para ESTE shot, con el caso real que hay en disco.
 
     Delega en resolve_task_folder() de LGA_NKS_TaskScope: si el shot ya tiene
-    la carpeta en minuscula (convencion vieja del creador), devuelve esa; si
-    no existe ninguna, devuelve el canonico capitalizado. Sin shot_root o sin
+    la carpeta con otro caso (`comp/`), devuelve esa; si no existe ninguna,
+    devuelve el canonico (`Comp`). Sin shot_root o sin
     poder importar TaskScope, cae a TASK_FOLDER (el comportamiento historico).
     Task invalida sigue reventando con KeyError, igual que el TASK_FOLDER[task]
     de siempre.
@@ -1238,7 +1274,7 @@ def _ensure_task_folder_structure(shot_root, task):
     task_root = Path(shot_root.replace("\\", "/")) / _task_folder_for_shot(shot_root, task)
     created = []
     errors = []
-    for subfolder in TASK_SUBFOLDERS:
+    for subfolder in _task_subfolders(task):
         path = task_root / subfolder
         if not path.exists():
             try:
@@ -1624,10 +1660,16 @@ def _v000_find_links(root):
     return found
 
 
+def _is_publish_folder_name(name):
+    """True para `4_publish`, `3_publish` (DMP y 3D) y su variante de caso."""
+    prefijo, sep, resto = str(name or "").lower().partition("_")
+    return bool(sep) and prefijo.isdigit() and resto == "publish"
+
+
 def _v000_replace_guard_error(output_dir, shot_root, version_name):
     """Devuelve None si `output_dir` es la carpeta v000 de ESTE shot; si no, el motivo.
 
-    La forma exigida es exactamente <shot_root>/<task>/4_publish/<version_name>: tres
+    La forma exigida es exactamente <shot_root>/<task>/<n>_publish/<version_name>: tres
     niveles por debajo del shot, con el nombre de la version completo (no un prefijo).
     """
     if not shot_root or not version_name:
@@ -1642,8 +1684,8 @@ def _v000_replace_guard_error(output_dir, shot_root, version_name):
         return "shot root does not exist: %s" % root
     if out.name != version_name or not version_name.endswith("_" + VERSION):
         return "unexpected folder name: %s (expected %s)" % (out.name, version_name)
-    if out.parent.name != "4_publish":
-        return "folder is not inside 4_publish: %s" % out
+    if not _is_publish_folder_name(out.parent.name):
+        return "folder is not inside a publish folder: %s" % out
 
     # Profundidad exacta sobre la ruta SIN resolver.
     try:
@@ -2732,7 +2774,7 @@ class CreateV000Dialog(QtWidgets.QDialog):
             [
                 shot_root.rstrip("/\\"),
                 _task_folder_for_shot(shot_root, task),
-                "4_publish",
+                _publish_folder_for_shot(shot_root, task),
                 version_name,
             ]
         )

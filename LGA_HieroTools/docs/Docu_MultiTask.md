@@ -97,8 +97,17 @@ distinta es **qué tasks existen en cada contexto** (studio vs. client) — el
   el orden del stack de tracks.
 - `is_track_task_active(task_name, mode=None)`: si esa task existe en el
   contexto.
-- `task_folder_name(task_name, default=...)`: carpeta en disco de la task
-  (`"cg" -> "CG"`).
+- `task_folder_name(task_name, default=...)`: carpeta con la que se crea la
+  task, de la tabla `TASK_FOLDERS` (`"cg" -> "CG"`, `"dmp" -> "DMP"`,
+  `"Match Move" -> "3D/1_matchmove"`, `"comp2" -> "Comp2"`).
+- `task_subfolders()` / `task_stage_folder()`: las subcarpetas de la task
+  (cinco en Comp/Roto/Cleanup/CG; `1_projects`, `2_review`, `3_publish` en
+  DMP y las 3D) y el nombre canónico de una etapa.
+- `resolve_task_folder()` / `resolve_stage_folder()` / `resolve_existing_case()`:
+  leen contra el disco sin distinguir mayúsculas; las etapas se buscan por
+  sufijo (`*_publish`). Detalle en
+  [Doc_HieroTools_Studio_Client_Context.md](Doc_HieroTools_Studio_Client_Context.md),
+  sección «Nombre de las carpetas de task en disco».
 - `exr_track_for_task()` / `rev_track_for_task()` / `task_for_track()`:
   derivan el nombre de track EXR/Rev de una task, o la task de un track.
 
@@ -124,7 +133,9 @@ filtre por el mismo scope, y que la familia CG de `normalize_task_name()`
 | `LGA_NKS_Clip_DisableCG.py` | `exr_track_for_task("cg")` |
 | `LGA_NKS_Flow_ShowInFlow._nombres_preferidos()` | `is_track_task_active("cg")` |
 | `LGA_NKS_Flow_TripleCheck.collect_timeline()` | `active_track_tasks()`, `exr_track_for_task()` |
-| `LGA_import_shots._task_folders_for_context()` | `is_track_task_active()`, `task_folder_name()` |
+| `LGA_import_shots._task_folders_for_context()` / `_scan_publish_folders()` | `is_track_task_active()`, `task_folder_name()`, `resolve_task_folder()`, `resolve_stage_folder()` |
+| `LGA_NKS_Flow_CreateShot_Folders.task_relative_folders()` | `task_folder_name()`, `task_subfolders()`, `resolve_existing_case()` |
+| `LGA_NKS_CreateNKScript._comp_folder_name()` / `_comp_stage_folder()` | `resolve_task_folder()`, `resolve_stage_folder()` |
 | `LGA_import_shots_preview.classify_track_type()` | `exr_track_for_task(CG_TASK_NAME)` |
 
 ## 4. Tasks y su estado en Flow / SG
@@ -234,7 +245,7 @@ roto no existe ahí.
 | Script | comp | roto (studio) | cleanup (studio) | cg (client) | Notas |
 |---|---|---|---|---|---|
 | [LGA_NKS_Flow_CreateShot.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py) | ✅ | ✅ | ✅ | ✅ | El diálogo genera una sección por task con `get_available_tasks()` (filtra `AVAILABLE_TASKS` por contexto); antes iteraba `AVAILABLE_TASKS` completo y ofrecía Roto/Cleanup/DMP/3D también en client, sitio de Flow donde esas tasks no existen |
-| [LGA_NKS_Flow_CreateShot_Folders.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py) | ✅ | ✅ | ✅ | ✅ | Suma `TASK_FOLDER_STRUCTURE["CG"]`: una sola carpeta (`cg/0_assets` … `cg/4_publish`) para todas las disciplinas, sin subdividir por stream |
+| [LGA_NKS_Flow_CreateShot_Folders.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py) | ✅ | ✅ | ✅ | ✅ | `TASK_FOLDER_STRUCTURE` se deriva de `TASK_FOLDERS` de TaskScope. CG lleva una sola carpeta (`CG/0_assets` … `CG/4_publish`) para todas las disciplinas, sin subdividir por stream |
 | [LGA_NKS_Flow_ShowInFlow.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py) | ✅ | — | — | ✅ (fallback) | `_task_preferida()` / `_nombres_preferidos()`: en studio abre solo la task Comp (`("Comp",)`, igual que antes); en client intenta Comp y, si el shot no la tiene, cae a CG. Antes el literal `"Comp"` estaba repetido en cuatro lugares y un shot solo-CG abría la URL del shot pelado |
 | [LGA_NKS_Flow_TripleCheck.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_TripleCheck.py) | ✅ | ✅ | ✅ | ✅ | `collect_timeline()` recorre TODOS los tracks de las tasks del contexto (`active_track_tasks()`): en client puede haber varios `_cg_`. Reemplazó a Check Shots Exist (borrado el 2026-11-20) |
 
@@ -352,8 +363,8 @@ con `PROJA_1013_0800_layout_v003` y otro `_cg_` con
 - **Módulo central:** [LGA_NKS_Shared/LGA_NKS_GetClip.py](../LGA_NKS_Shared/LGA_NKS_GetClip.py)
   - Variables: `TRACK_comp_EXR`, `TRACK_roto_EXR`, `TRACK_cleanup_EXR`, `TRACK_cg_EXR`, `TRACK_comp_REV`, `TRACK_roto_REV`, `TRACK_cleanup_REV`, `TRACK_cg_REV`, `TASK_EXR_TRACKS`, `TASK_REV_TRACKS`, `CG_TASK_NAME`, `registered_task_names()`
 - **Scope de tasks por contexto:** [LGA_NKS_Shared/LGA_NKS_TaskScope.py](../LGA_NKS_Shared/LGA_NKS_TaskScope.py) (no importa `hiero`)
-  - Datos: `TRACK_TASKS`, `CG_TASK_NAME`, `BOTH`/`STUDIO_ONLY`/`CLIENT_ONLY`
-  - Funciones: `resolve_mode()`, `all_track_task_names()`, `active_track_tasks()`, `is_track_task_active()`, `task_folder_name()`, `exr_track_for_task()`, `rev_track_for_task()`, `task_for_track()`
+  - Datos: `TRACK_TASKS`, `TASK_FOLDERS`, `SUBFOLDERS_FULL`, `SUBFOLDERS_SHORT`, `CG_TASK_NAME`, `BOTH`/`STUDIO_ONLY`/`CLIENT_ONLY`
+  - Funciones: `resolve_mode()`, `all_track_task_names()`, `active_track_tasks()`, `is_track_task_active()`, `task_folder_name()`, `task_display_name()`, `task_subfolders()`, `task_stage_folder()`, `is_stage_folder()`, `resolve_task_folder()`, `resolve_stage_folder()`, `resolve_existing_case()`, `exr_track_for_task()`, `rev_track_for_task()`, `task_for_track()`
   - Test de consistencia: [LGA_NKS_Shared/tests/test_task_scope.py](../LGA_NKS_Shared/tests/test_task_scope.py)
 - **Catálogo de tasks (Flow):** [LGA_NKS_Shared/LGA_NKS_Flow_Task_Config.py](../LGA_NKS_Shared/LGA_NKS_Flow_Task_Config.py)
   - Datos: `AVAILABLE_TASKS` (cada entrada declara `contexts`)
@@ -375,7 +386,7 @@ con `PROJA_1013_0800_layout_v003` y otro `_cg_` con
   - Función: `classify_track_type()`
 - **Create Shot:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py)
   - Clase: `ShotConfigDialog` (genera secciones desde `get_available_tasks()`)
-  - Carpetas: [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py) (`TASK_FOLDER_STRUCTURE`)
+  - Carpetas: [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py) (`TASK_FOLDER_STRUCTURE`, `task_relative_folders()`, `create_task_folders()`)
 - **Show in Flow:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py)
   - Funciones: `_nombres_preferidos()`, `_task_preferida()`
 - **Triple Check:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_TripleCheck.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_TripleCheck.py)

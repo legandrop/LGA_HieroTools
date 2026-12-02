@@ -1,13 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots v1.50 | Lega
+  LGA_import_shots v1.51 | Lega
 
   Importa shots al proyecto de Nuke Studio.
   Analiza la carpeta _input del shot, detecta plates/editrefs/seqrefs
   y versiones en publish, y los coloca en el timeline en la posicion
   alfabeticamente correcta.
 
+  v1.51: TASK_FOLDERS toma el nombre de carpeta de task_folder_name()
+         (`Comp`, `DMP`), la convencion del 2026-12-02. El publish de cada
+         task se busca por sufijo con resolve_stage_folder(): DMP publica en
+         `3_publish` y los shots viejos con `4_publish` se siguen leyendo.
   v1.50: Planos realentados: el largo del shot (lo que se empuja y lo que
          dibuja el preview del bulk) sale de _shot_frames(), el plate o el
          item a importar mas largo si lo supera. Antes era solo el plate, y
@@ -306,6 +310,7 @@ from LGA_NKS_TaskScope import (
     CG_TASK_NAME,
     exr_track_for_task,
     is_track_task_active,
+    resolve_stage_folder,
     resolve_task_folder,
     task_folder_name,
 )
@@ -712,11 +717,13 @@ PLATE_KEYWORDS = [
     ("eplate",       "ePlate"),
 ]
 
+# Carpeta con la que se crea cada task (`Comp`, `DMP`), de TaskScope. Leer
+# no depende del caso: _scan_publish_folders() resuelve contra el disco.
 TASK_FOLDERS = {
-    "comp":    ("comp",    "_comp_"),
-    "roto":    ("roto",    "_roto_"),
-    "cleanup": ("cleanup", "_cleanup_"),
-    "dmp":     ("dmp",     "_dmp_"),
+    "comp":    (task_folder_name("comp"),    "_comp_"),
+    "roto":    (task_folder_name("roto"),    "_roto_"),
+    "cleanup": (task_folder_name("cleanup"), "_cleanup_"),
+    "dmp":     (task_folder_name("dmp"),     "_dmp_"),
 }
 
 
@@ -724,8 +731,8 @@ def _task_folders_for_context(mode=None):
     """TASK_FOLDERS del contexto activo: en client suma la task CG.
 
     TASK_FOLDERS (comp/roto/cleanup/dmp) queda intacto: es la lista historica
-    y no depende de LGA_NKS_TaskScope (dmp no tiene track registrado en
-    GetClip.py, TaskScope no lo conoce). CG si esta en TaskScope y existe
+    (dmp no tiene track registrado en GetClip.py; su carpeta si sale de
+    TASK_FOLDERS de TaskScope). CG si esta en TaskScope y existe
     SOLO en client (is_track_task_active) -- se agrega aca por CARPETA/TRACK
     de publish, nunca por filename: el filename de una entrega CG lleva el
     stream (layout, lighting, anim...), nunca el token "cg" (ver
@@ -1134,13 +1141,14 @@ def _scan_publish_folders(shot_root):
     results = []
     shot_path = Path(shot_root)
     for task, (folder_name, track) in _task_folders_for_context().items():
-        # El nombre de la carpeta se resuelve contra el disco: los shots
-        # creados con la convencion vieja la tienen en minuscula (`comp/`) y
-        # en macOS esa no es la misma carpeta que `Comp/`.
+        # El nombre de la carpeta se resuelve contra el disco: un shot puede
+        # tenerla con otro caso (`comp/`) y en macOS esa no es la misma
+        # carpeta que `Comp/`.
         task_dir = shot_path / resolve_task_folder(shot_root, task, default=folder_name)
         if not task_dir.exists():
             continue
-        publish_dir = task_dir / "4_publish"
+        # Por sufijo: Comp publica en `4_publish`, DMP en `3_publish`.
+        publish_dir = task_dir / resolve_stage_folder(str(task_dir), "publish", task)
         if not publish_dir.exists():
             continue
 

@@ -85,7 +85,7 @@ class MinimalTemplateTest(unittest.TestCase):
         self.log = []
         return self.module.build_script(
             text, "PROJA_000_000_comp_v001.nk", self.shot_root,
-            os.path.join(self.shot_root, "comp", "1_projects", "PROJA_503_010_comp_v000.nk"),
+            os.path.join(self.shot_root, "Comp", "1_projects", "PROJA_503_010_comp_v000.nk"),
             self.log, columns=columns, unknown=[], editref_frames=None,
             warnings=self.warnings, **kwargs
         )
@@ -93,6 +93,19 @@ class MinimalTemplateTest(unittest.TestCase):
     def read_chunk(self, text, label):
         chunks = self.module.split_chunks(text.split("\n"))
         return chunks[self.module.find_read_chunks(chunks)[label]]
+
+    def test_comp_folder_is_created_capitalized(self):
+        self.assertEqual("Comp", self.module._comp_folder_name(self.shot_root))
+        self.assertEqual(
+            ("Comp", "1_projects"), self.module._projects_subpath(self.shot_root)
+        )
+
+    def test_existing_lowercase_comp_folder_is_reused(self):
+        os.makedirs(os.path.join(self.shot_root, "comp", "4_publish"))
+        self.assertEqual("comp", self.module._comp_folder_name(self.shot_root))
+        self.assertEqual(
+            "4_publish", self.module._comp_stage_folder(self.shot_root, "publish")
+        )
 
     def test_template_with_only_a_slots_builds(self):
         text = self.build(

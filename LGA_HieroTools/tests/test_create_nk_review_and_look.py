@@ -110,7 +110,7 @@ class ReviewWriteAndCubeTest(unittest.TestCase):
         kwargs.setdefault("editref_start", 1005)
         return self.module.build_script(
             text, "PROJA_000_000_comp_v001.nk", self.shot_root,
-            os.path.join(self.shot_root, "comp", "1_projects", "PROJA_503_010_comp_v000.nk"),
+            os.path.join(self.shot_root, "Comp", "1_projects", "PROJA_503_010_comp_v000.nk"),
             self.log, columns=[A_COLUMN], unknown=[], warnings=self.warnings, **kwargs
         )
 

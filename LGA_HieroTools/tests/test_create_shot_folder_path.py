@@ -121,6 +121,84 @@ class CreateShotFolderPathTests(unittest.TestCase):
         self.assertEqual(5, len(summary["failed"]))
         self.assertFalse(folder_summary_has_results(summary))
 
+    def _created_relative(self, root, summary):
+        rel = [
+            os.path.relpath(p, root).replace(os.sep, "/")
+            for p in summary["created"] + summary["existing"]
+        ]
+        return sorted(rel)
+
+    def test_comp_is_created_capitalized_with_five_subfolders(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            summary, _logs = create_task_folders(root, ["Comp"])
+            self.assertEqual([], summary["failed"])
+            self.assertIn("Comp", os.listdir(root))
+            self.assertEqual(
+                [
+                    "Comp/0_assets",
+                    "Comp/1_projects",
+                    "Comp/2_prerenders",
+                    "Comp/3_review",
+                    "Comp/4_publish",
+                ],
+                self._created_relative(root, summary),
+            )
+
+    def test_dmp_and_3d_create_only_three_subfolders(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            summary, _logs = create_task_folders(root, ["DMP", "Match Move", "Lighting"])
+            self.assertEqual([], summary["failed"])
+            self.assertEqual(
+                [
+                    "3D/1_matchmove/1_projects",
+                    "3D/1_matchmove/2_review",
+                    "3D/1_matchmove/3_publish",
+                    "3D/8_lighting/1_projects",
+                    "3D/8_lighting/2_review",
+                    "3D/8_lighting/3_publish",
+                    "DMP/1_projects",
+                    "DMP/2_review",
+                    "DMP/3_publish",
+                ],
+                self._created_relative(root, summary),
+            )
+            self.assertIn("3D", os.listdir(root))
+            self.assertIn("DMP", os.listdir(root))
+
+    def test_every_3d_task_has_three_subfolders_under_3D(self):
+        for name in ("Model", "Retopo", "Rigging", "Shaders", "Match Move",
+                     "Animation", "FX", "Lighting"):
+            rel = folders.TASK_FOLDER_STRUCTURE[name]
+            self.assertEqual(3, len(rel), name)
+            for path in rel:
+                self.assertTrue(path.startswith("3D/"), path)
+        for name in ("Comp", "Roto", "Cleanup", "CG"):
+            self.assertEqual(5, len(folders.TASK_FOLDER_STRUCTURE[name]), name)
+
+    def test_numbered_variant_is_created(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            summary, _logs = create_task_folders(root, ["Comp2", "matchmove2"])
+            self.assertEqual([], summary["failed"])
+            rel = self._created_relative(root, summary)
+            self.assertIn("Comp2/4_publish", rel)
+            self.assertIn("3D/1_matchmove2/3_publish", rel)
+
+    def test_existing_lowercase_folders_are_reused(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as root:
+            os.makedirs(os.path.join(root, "comp", "1_projects"))
+            os.makedirs(os.path.join(root, "3d"))
+            summary, _logs = create_task_folders(root, ["Comp", "FX"])
+            self.assertEqual([], summary["failed"])
+            # Una sola carpeta por task: no aparece Comp/ ni 3D/ al lado.
+            self.assertEqual(["3d", "comp"], sorted(os.listdir(root)))
+            rel = self._created_relative(root, summary)
+            self.assertIn("comp/4_publish", rel)
+            self.assertIn("3d/7_fx/3_publish", rel)
+
     def test_create_shot_uses_module_helper_not_missing_instance_method(self):
         source = (
             PANEL_DIR / "LGA_NKS_Flow_CreateShot.py"

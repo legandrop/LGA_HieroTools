@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateNKScript v1.19 | Lega
+  LGA_NKS_CreateNKScript v1.20 | Lega
 
   Crea el script de comp de Nuke de un shot a partir del template .nk
   del proyecto (<raiz>/ASSETS/*.nk), editandolo como texto plano:
@@ -12,6 +12,10 @@ ____________________________________________________________________
   el frame range del proyecto. El resultado se escribe en
   <shot>/Comp/1_projects/<shot>_comp_v000.nk (si existe, pregunta antes de pisar).
 
+  v1.20: Sin carpeta de comp en disco la ruta se arma con `Comp` (vuelve
+         la convencion con mayuscula del 2026-12-02); un `comp/` existente
+         se sigue reusando. `1_projects`, `2_prerenders` y `4_publish` se
+         buscan por sufijo contra el disco con resolve_stage_folder().
   v1.19: Los frames del EditRef se leen del JSON de ffprobe. Con FFmpeg 9
          un mov con pista de timecode imprimia nb_frames dos veces en el
          formato plano y la duracion quedaba sin medir.
@@ -426,20 +430,39 @@ def _comp_folder_name(shot_root):
             from LGA_NKS_TaskScope import resolve_task_folder
         except ImportError:
             from LGA_NKS_Shared.LGA_NKS_TaskScope import resolve_task_folder
-        return resolve_task_folder(shot_root, "comp", default="comp")
+        return resolve_task_folder(shot_root, "comp", default="Comp")
     except Exception as exc:
         # No se silencia del todo: resolve_task_folder solo atrapa OSError y
         # ValueError, asi que cualquier otra cosa que caiga aca es un error
         # de programacion y tiene que quedar en el log.
-        debug_print("No se pudo resolver la carpeta de comp, se usa 'comp': %s" % exc)
-        return "comp"
+        debug_print("No se pudo resolver la carpeta de comp, se usa 'Comp': %s" % exc)
+        return "Comp"
+
+
+def _comp_stage_folder(shot_root, stage):
+    """Subcarpeta de una etapa de comp (`1_projects`, `2_prerenders`,
+    `4_publish`) con el nombre REAL que tenga en disco, buscada por sufijo
+    con resolve_stage_folder() de LGA_NKS_TaskScope. Sin disco o sin
+    TaskScope, el canonico de Comp."""
+    canonico = {"projects": "1_projects", "prerenders": "2_prerenders",
+                "publish": "4_publish", "review": "3_review"}.get(stage)
+    try:
+        try:
+            from LGA_NKS_TaskScope import resolve_stage_folder
+        except ImportError:
+            from LGA_NKS_Shared.LGA_NKS_TaskScope import resolve_stage_folder
+        task_dir = os.path.join(shot_root, _comp_folder_name(shot_root))
+        return resolve_stage_folder(task_dir, stage, "comp") or canonico
+    except Exception as exc:
+        debug_print("No se pudo resolver %s de comp, se usa %r: %s" % (stage, canonico, exc))
+        return canonico
 
 
 def _projects_subpath(shot_root):
     """Reemplaza a la vieja constante PROJECTS_SUBPATH = ("Comp", "1_projects"):
     el nombre de carpeta ya depende del shot, asi que no puede ser una
     constante de modulo."""
-    return (_comp_folder_name(shot_root), "1_projects")
+    return (_comp_folder_name(shot_root), _comp_stage_folder(shot_root, "projects"))
 
 
 def scan_shot(shot_root):
@@ -447,7 +470,9 @@ def scan_shot(shot_root):
     {key, token, kind, info}, solo con lo que existe en disco, mas la lista
     de avisos (plates sin EXR, denoised huerfanos, versiones vacias)."""
     input_root = os.path.join(shot_root, INPUT_DIR_NAME)
-    prerender_root = os.path.join(shot_root, _comp_folder_name(shot_root), "2_prerenders")
+    prerender_root = os.path.join(
+        shot_root, _comp_folder_name(shot_root), _comp_stage_folder(shot_root, "prerenders")
+    )
     plates = list_plate_folders(input_root)
 
     letters = sorted(
@@ -722,7 +747,8 @@ def probe_mov_frames(mov_path):
 def publish_v000_info(shot_root, shot_name):
     """Secuencia EXR del publish comp_v000 del shot (Create EXR v000), o None."""
     folder = os.path.join(
-        shot_root, _comp_folder_name(shot_root), "4_publish", "%s_comp_v000" % shot_name
+        shot_root, _comp_folder_name(shot_root), _comp_stage_folder(shot_root, "publish"),
+        "%s_comp_v000" % shot_name
     )
     if not os.path.isdir(folder):
         return None

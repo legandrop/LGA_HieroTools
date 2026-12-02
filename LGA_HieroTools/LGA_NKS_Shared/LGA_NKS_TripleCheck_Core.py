@@ -430,7 +430,8 @@ def scan_task(lister, shot_parts, task_folder, cg_version_code=None):
     """Lee la ultima version publicada de una task en un lister.
 
     shot_parts: [seq, shot] con el caso REAL de ese lister (ya resuelto).
-    task_folder: nombre canonico de la carpeta de la task (`comp`, `cg`).
+    task_folder: nombre canonico de la carpeta de la task (`Comp`, `CG`); se
+    busca sin distinguir mayusculas.
     cg_version_code: si viene, es CG: en vez de la mas alta se busca ESA
     entrega (disciplina + numero) y se marca `present`.
     """

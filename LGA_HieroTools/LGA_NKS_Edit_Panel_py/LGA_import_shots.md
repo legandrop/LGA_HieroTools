@@ -385,7 +385,7 @@ main()
     ├── _visible_import_dialog_for_shot()   -> evita dos ventanas abiertas del mismo shot
     ├── _shot_exists_in_timeline()          -> verificacion de duplicado (aborta si existe)
     ├── _scan_input_folder()                -> lista de media en _input/
-    ├── _scan_publish_folders()             -> versiones en {Task}/4_publish/
+    ├── _scan_publish_folders()             -> versiones en {Task}/*_publish/ (4_publish; 3_publish en DMP)
     ├── _find_insert_frame()                -> posicion alfabetica en el timeline
     └── ImportShotDialog(...)               -> ventana abre siempre en Import
             |
@@ -436,7 +436,7 @@ Solo se muestran las secciones que contienen media.
 
 ### Orden de secciones (de arriba a abajo)
 
-1. **PUBLISH** — EXR sequences en `{Task}/4_publish/`
+1. **PUBLISH** — EXR sequences en `{Task}/*_publish/` (`4_publish`; `3_publish` en DMP), buscado por sufijo
 2. **PLATES** — EXR sequences en `_input/`
 3. **REFERENCES** — MOVs de `_input/` (editref, seqref)
 
@@ -463,7 +463,7 @@ Los mismos colores se usan en los titulos de las secciones.
 | `{shot}/_input/` | `.mov`/`.mxf` con keyword `plate` | PLATES | `aPlate`..`ePlate`/`fgPlate`/`bgPlate` (según nombre; fallback `aPlate`) |
 | `{shot}/_input/` | `.mov`/`.mxf` con keyword `editref` | REFERENCES | `EditRef` |
 | `{shot}/_input/` | `.mov`/`.mxf` con keyword `seqref` | REFERENCES | *(solo bin)* |
-| `{shot}/{Task}/4_publish/` | **Todas** las versiones EXR | PUBLISH | `_{task}_` |
+| `{shot}/{Task}/*_publish/` (`4_publish`; `3_publish` en DMP) | **Todas** las versiones EXR | PUBLISH | `_{task}_` |
 
 ### Comportamiento de la seccion PUBLISH
 
