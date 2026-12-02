@@ -166,8 +166,10 @@ class PanelReviewReorganizationTests(unittest.TestCase):
         )
 
         source = VIEWER_PANEL.read_text(encoding="utf-8-sig")
-        self.assertIn('f"TL | Prev Rev {config[\'nombre\']}"', source)
-        self.assertIn('f"TL | Next Rev {config[\'nombre\']}"', source)
+        # Prev y Next Rev se arman en un bucle por direccion (v1.82).
+        self.assertIn('f"TL | {label} Rev {nombre}"', source)
+        self.assertIn('("prev", "Prev", "anterior", "Ctrl+Alt+,")', source)
+        self.assertIn('("next", "Next", "siguiente", "Ctrl+Alt+.")', source)
         self.assertIn('"TL | ON/OFF _%s_" % task', source)
         self.assertIn(
             "all_buttons = viewer_buttons + timeline_buttons + user_buttons + toggle_buttons",
