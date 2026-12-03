@@ -10,6 +10,8 @@ ____________________________________________________________________
   v3.81: Al terminar, en cada Pull, reconstruye los markers rojos de keyshot
          del timeline entero (LGA_NKS_KeyshotMarkers): borra los rojos y pone
          uno por shot keyshot de PipeSync en el centro de su clip de task.
+         Recarga LGA_NKS_KeyshotMarkers en cada Pull: el panel recarga solo
+         este modulo y un cambio en el otro no entraba sin reiniciar NKS.
   v3.80: El reemplazo de CG acepta cualquier carpeta `<n>_publish` (no
          solo `4_publish`), con la convencion de carpetas del 2026-12-02.
   v3.79: El Shot Info de la fila ya no recibe keep_on_top: lo decide el
@@ -1408,9 +1410,16 @@ def pintar_markers_keyshot():
     voltear el Pull: cualquier fallo se loguea y se sigue.
     """
     try:
-        from LGA_NKS_Shared.LGA_NKS_KeyshotMarkers import rebuild_keyshot_markers
+        import importlib
+        import LGA_NKS_Shared.LGA_NKS_KeyshotMarkers as keyshot_markers
 
-        rebuild_keyshot_markers(
+        # El panel recarga este modulo en cada Pull, pero no los que importa:
+        # sin el reload, un cambio en KeyshotMarkers no entra hasta reiniciar
+        # NKS, y un Pull nuevo contra el modulo viejo falla por la firma
+        # (paso el 2026-12-03 con task_tracks). Recargarlo cuesta nada.
+        importlib.reload(keyshot_markers)
+
+        keyshot_markers.rebuild_keyshot_markers(
             hiero.ui.activeSequence(),
             get_pipesync_db_path("pipesync_stats.db"),
             _resolve_shot_for_keyshot,

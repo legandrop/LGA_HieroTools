@@ -86,6 +86,9 @@ Clips sin archivo, efectos y clips cuyo nombre no da proyecto y shot se ignoran.
   - `GUI_Table.update_table()` llama a `pintar_markers_keyshot()` después de
     `process_selected_clips()` y de `fix_colorspaces_si_proyecto_managed()`.
   - `pintar_markers_keyshot()`: wrapper sin undo propio que nunca voltea el Pull.
+    Recarga `LGA_NKS_KeyshotMarkers` con `importlib.reload` en cada corrida: el
+    panel recarga el Pull pero no sus imports, y sin eso un cambio en el módulo no
+    entraba hasta reiniciar NKS (el Pull nuevo fallaba contra la firma vieja).
   - `_resolve_shot_for_keyshot(file_path)`: el parseo de proyecto y shot del Pull.
   - `TASK_EXR_TRACKS` (más sus `Rev`) se pasa como `task_tracks`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`
