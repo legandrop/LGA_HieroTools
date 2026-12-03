@@ -130,7 +130,7 @@ nueva.
    navegar, porque la fila se armó antes de que el Pull lo cambiara de versión.
    **Markers de keyshot:** al terminar cada Pull se borran los markers rojos de la
    secuencia (salvo los de Shot Marks) y se pone uno por shot keyshot de PipeSync
-   donde están hoy sus clips. Detalle: [Docu_Keyshot_Markers.md](Docu_Keyshot_Markers.md).
+   en el centro de su clip de task. Detalle: [Docu_Keyshot_Markers.md](Docu_Keyshot_Markers.md).
 2. **Shot Info** — muestra datos del shot y comentarios/versiones de la task; shortcut `Shift+T`.
 3. **Review Pic** — captura el viewer con número de frame y la abre en FrameRev para anotarla; Save en FrameRev deja la anotación en ese mismo JPG, que Flow Push sube con la nota (ver `Docu_FrameRev.md`).
 

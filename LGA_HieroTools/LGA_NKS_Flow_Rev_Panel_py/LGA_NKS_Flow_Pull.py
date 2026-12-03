@@ -9,7 +9,7 @@ ____________________________________________________________________
 
   v3.81: Al terminar, en cada Pull, reconstruye los markers rojos de keyshot
          del timeline entero (LGA_NKS_KeyshotMarkers): borra los rojos y pone
-         uno por shot keyshot de PipeSync donde estan hoy sus clips.
+         uno por shot keyshot de PipeSync en el centro de su clip de task.
   v3.80: El reemplazo de CG acepta cualquier carpeta `<n>_publish` (no
          solo `4_publish`), con la convencion de carpetas del 2026-12-02.
   v3.79: El Shot Info de la fila ya no recibe keep_on_top: lo decide el
@@ -1416,6 +1416,10 @@ def pintar_markers_keyshot():
             _resolve_shot_for_keyshot,
             log=debug_print,
             undo=False,
+            # Tracks EXR de task y sus Rev ("_comp_" -> "_compRev_"): el lugar
+            # del shot sale de ahi; los plates se reusan bajo otros shots.
+            task_tracks=list(TASK_EXR_TRACKS)
+            + [t[:-1] + "Rev_" for t in TASK_EXR_TRACKS],
         )
     except Exception as e:
         debug_print(f"[Keyshot] Markers post-pull fallaron (el pull sigue igual): {e}")

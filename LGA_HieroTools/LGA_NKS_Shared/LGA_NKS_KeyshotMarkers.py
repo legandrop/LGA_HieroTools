@@ -1,16 +1,23 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_KeyshotMarkers v1.00 | Lega
+  LGA_NKS_KeyshotMarkers v1.01 | Lega
 
   Markers rojos de keyshot en el timeline activo. Los llama el Flow Pull
   al terminar, en cada corrida.
 
+  v1.01: El lugar del shot sale de sus tracks de task (_comp_, _roto_,
+         _cleanup_, _cg_ y sus Rev); el EditRef y los demas tracks solo si
+         no tiene ninguno. Un bPlate reusado debajo de otro shot le ponia un
+         segundo marker al shot del bPlate. El marker pasa a ser de un
+         cuadro, en el centro del clip, en vez de cubrir el rango desde el
+         primer cuadro (no se leia a que clip apuntaba).
+
   Por que existe: en PipeSync un shot es keyshot si alguna de sus tasks
   tiene el flag (rombo rojo en el tab PROD). En NKS ese dato no se veia.
-  Ahora cada shot keyshot lleva un marker rojo de secuencia (Tag de rango,
-  icono TagRed, el mismo de los Tag Presets de NKS) sobre el tramo de
-  timeline que ocupan sus clips.
+  Ahora cada shot keyshot lleva un marker rojo de secuencia (icono TagRed,
+  el mismo de los Tag Presets de NKS) de un cuadro, en el centro del tramo
+  que ocupan sus clips de task.
 
   Por que marker de secuencia y no tag de clip: el Pull borra todos los
   tags de cada clip que procesa (los de version vieja), y un marker de
@@ -101,15 +108,43 @@ def merge_ranges(ranges):
 def keyshot_ranges(shot_ranges, keyshots):
     """{shot_code: [(in, out), ...]} solo de los shots keyshot, ya unidos.
 
-    shot_ranges: {(proyecto, shot_code): [(in, out), ...]} con el shot_code
-    como viene del nombre del clip (se usa para el nombre del marker).
+    shot_ranges: {(proyecto, shot_code): [(rango, in, out), ...]} con el
+    shot_code como viene del nombre del clip (se usa para el nombre del
+    marker). De cada shot se usan solo los clips del MEJOR rango (el numero
+    mas chico, ver track_rank): un plate reusado debajo de otro shot no
+    tiene que ubicar al shot del plate.
     """
     result = {}
-    for (project, shot_code), ranges in shot_ranges.items():
+    for (project, shot_code), entries in shot_ranges.items():
         key = (str(project or "").strip().lower(), str(shot_code or "").strip().lower())
         if key in keyshots:
-            result.setdefault(shot_code, []).extend(ranges)
-    return {shot: merge_ranges(ranges) for shot, ranges in result.items()}
+            result.setdefault(shot_code, []).extend(entries)
+    picked = {}
+    for shot, entries in result.items():
+        best = min(rank for rank, _in, _out in entries)
+        picked[shot] = merge_ranges([(i, o) for rank, i, o in entries if rank == best])
+    return picked
+
+
+def marker_frame(frame_in, frame_out):
+    """Cuadro del marker: el centro del tramo. En el primer cuadro quedaba
+    pegado al corte y no se leia a que clip apuntaba."""
+    return (int(frame_in) + int(frame_out)) // 2
+
+
+def track_rank(track_name, file_path, task_tracks):
+    """0 = track de task del shot, 1 = EditRef, 2 = cualquier otro.
+
+    Los tracks de task tienen el render del shot en su lugar del corte. Los
+    plates se reusan debajo de otros shots (un bPlate de 0100 bajo el 0200),
+    asi que solo cuentan si el shot no tiene nada mejor.
+    """
+    name = str(track_name or "").lower()
+    if name in {str(t).lower() for t in (task_tracks or ())}:
+        return 0
+    if "editref" in name or "editref" in os.path.basename(str(file_path or "")).lower():
+        return 1
+    return 2
 
 
 def _tag_has_key(tag, key):
@@ -139,16 +174,18 @@ def is_removable_red_marker(tag):
     return icon.rsplit("/", 1)[-1].lower() == "tagred.png"
 
 
-def collect_shot_ranges(sequence, resolve_shot, log=_noop_log):
-    """Recorre todos los clips de video y agrupa sus rangos por shot.
+def collect_shot_ranges(sequence, resolve_shot, log=_noop_log, task_tracks=()):
+    """Recorre todos los clips de video y agrupa (rango, in, out) por shot.
 
     resolve_shot(file_path) -> (proyecto, shot_code) o None. Es el parseo del
     Pull, que se pasa de afuera para no duplicar la logica de nombres.
+    task_tracks: nombres de los tracks de task (los del Pull).
     """
     import hiero.core
 
     shot_ranges = {}
     for track in sequence.videoTracks():
+        track_name = track.name()
         for item in track.items():
             if isinstance(item, hiero.core.EffectTrackItem):
                 continue
@@ -169,11 +206,13 @@ def collect_shot_ranges(sequence, resolve_shot, log=_noop_log):
             frame_in, frame_out = int(item.timelineIn()), int(item.timelineOut())
             if frame_out < frame_in:
                 continue
-            shot_ranges.setdefault(tuple(resolved), []).append((frame_in, frame_out))
+            rank = track_rank(track_name, file_path, task_tracks)
+            shot_ranges.setdefault(tuple(resolved), []).append((rank, frame_in, frame_out))
     return shot_ranges
 
 
-def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log, undo=True):
+def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log, undo=True,
+                            task_tracks=()):
     """Borra los markers rojos de la secuencia y pinta uno por keyshot.
 
     undo=True lo hace en un undo propio. El Pull pasa undo=False: ya corre
@@ -194,7 +233,9 @@ def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log
         log("[Keyshot] %s; no se tocan los markers." % summary["skipped"])
         return summary
 
-    ranges_by_shot = keyshot_ranges(collect_shot_ranges(sequence, resolve_shot, log), keyshots)
+    ranges_by_shot = keyshot_ranges(
+        collect_shot_ranges(sequence, resolve_shot, log, task_tracks), keyshots
+    )
     summary["keyshots_in_timeline"] = len(ranges_by_shot)
 
     def _apply():
@@ -207,7 +248,8 @@ def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log
                 tag = hiero.core.Tag(shot_code + KEYSHOT_NAME_SUFFIX, KEYSHOT_ICON)
                 tag.setNote(KEYSHOT_NOTE)
                 tag.metadata().setValue(KEYSHOT_META_KEY, "1")
-                sequence.addTagToRange(tag, frame_in, frame_out)
+                frame = marker_frame(frame_in, frame_out)
+                sequence.addTagToRange(tag, frame, frame)
                 summary["added"] += 1
 
     if undo:

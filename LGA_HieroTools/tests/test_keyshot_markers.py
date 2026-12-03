@@ -42,12 +42,32 @@ class KeyshotMarkersTest(unittest.TestCase):
 
     def test_solo_keyshots_y_sin_importar_mayusculas(self):
         shot_ranges = {
-            ("PROJA", "PROJA_010_0100"): [(0, 10), (0, 12)],
-            ("PROJA", "PROJA_010_0200"): [(13, 20)],
-            ("PROJB", "PROJA_010_0100"): [(30, 40)],
+            ("PROJA", "PROJA_010_0100"): [(0, 0, 10), (0, 0, 12)],
+            ("PROJA", "PROJA_010_0200"): [(0, 13, 20)],
+            ("PROJB", "PROJA_010_0100"): [(0, 30, 40)],
         }
         keyshots = {("proja", "proja_010_0100")}
         self.assertEqual(ks.keyshot_ranges(shot_ranges, keyshots), {"PROJA_010_0100": [(0, 12)]})
+
+    def test_plate_reusado_bajo_otro_shot_no_suma_marker(self):
+        # 0100: comp en 0-99 y su bPlate reusado bajo el 0200 en 112-150.
+        shot_ranges = {("PROJA", "PROJA_010_0100"): [(0, 0, 99), (2, 0, 99), (2, 112, 150)]}
+        keyshots = {("proja", "proja_010_0100")}
+        self.assertEqual(ks.keyshot_ranges(shot_ranges, keyshots), {"PROJA_010_0100": [(0, 99)]})
+        # Sin clip de task, el plate es lo unico que hay y se usa.
+        solo_plate = {("PROJA", "PROJA_010_0100"): [(2, 0, 99)]}
+        self.assertEqual(ks.keyshot_ranges(solo_plate, keyshots), {"PROJA_010_0100": [(0, 99)]})
+
+    def test_rango_de_track(self):
+        tasks = ["_comp_", "_compRev_"]
+        self.assertEqual(ks.track_rank("_comp_", "x/PROJA_010_0100_comp_v001.%04d.exr", tasks), 0)
+        self.assertEqual(ks.track_rank("EditRef", "x/PROJA_010_0100.mov", tasks), 1)
+        self.assertEqual(ks.track_rank("ref", "x/PROJA_010_0100_EditRef_v001.mov", tasks), 1)
+        self.assertEqual(ks.track_rank("bPlate", "x/PROJA_010_0100_bPlate_v001.%04d.exr", tasks), 2)
+
+    def test_marker_en_el_centro(self):
+        self.assertEqual(ks.marker_frame(100, 140), 120)
+        self.assertEqual(ks.marker_frame(100, 101), 100)
 
     def test_que_markers_se_borran(self):
         self.assertTrue(ks.is_removable_red_marker(_Tag("icons:TagRed.png")))

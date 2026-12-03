@@ -10,9 +10,16 @@ PipeSync se ve como el rombo rojo al lado del nombre del shot.
 - Icono `icons:TagRed.png` (el rojo del bin Markers de los Tag Presets de NKS).
 - Nombre `<shot> Keyshot` (por ejemplo `PROJA_010_0100 Keyshot`), nota
   `Keyshot (PipeSync)`, metadata `tag.lga_keyshot = 1`.
-- Rango: el tramo de timeline que ocupan los clips de ese shot en **todos** los
-  tracks de video, unidos. Si el shot aparece en dos lugares separados del
-  timeline, lleva un marker en cada uno.
+- Es un marker de **un cuadro, en el centro** del clip del shot. En el primer
+  cuadro (la primera versión cubría el rango desde ahí) quedaba pegado al corte
+  y no se leía a qué clip apuntaba.
+- **Dónde está el shot:** en sus tracks de task (`_comp_`, `_roto_`, `_cleanup_`,
+  `_cg_` y sus `Rev`). Solo si no tiene ninguno se usa el EditRef (track o
+  archivo con `EditRef` en el nombre), y si tampoco, cualquier otro track. Por
+  qué: los plates se reusan debajo de otros shots (un bPlate del 0100 bajo el
+  0200), y contarlos le ponía al shot del plate un segundo marker al lado del
+  marker del otro shot. Si el clip de task del shot aparece en dos lugares
+  separados, lleva un marker en cada uno.
 
 ## Por qué así
 
@@ -69,7 +76,10 @@ Clips sin archivo, efectos y clips cuyo nombre no da proyecto y shot se ignoran.
   (`from LGA_NKS_Shared.LGA_NKS_KeyshotMarkers import rebuild_keyshot_markers`)
   - `load_keyshot_shots(stats_db_path)`: set de (proyecto, shot) keyshot; `None` sin DB.
   - `collect_shot_ranges(sequence, resolve_shot, log)`: rangos por shot de todos los tracks.
-  - `merge_ranges(ranges)` y `keyshot_ranges(shot_ranges, keyshots)`: une y filtra.
+  - `track_rank(track_name, file_path, task_tracks)`: task 0, EditRef 1, resto 2.
+  - `merge_ranges(ranges)` y `keyshot_ranges(shot_ranges, keyshots)`: se queda con el
+    mejor rango de cada shot, une y filtra.
+  - `marker_frame(frame_in, frame_out)`: el cuadro del centro.
   - `is_removable_red_marker(tag)`: la regla de qué se borra.
   - `rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log, undo)`: borra y repinta.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
@@ -77,6 +87,7 @@ Clips sin archivo, efectos y clips cuyo nombre no da proyecto y shot se ignoran.
     `process_selected_clips()` y de `fix_colorspaces_si_proyecto_managed()`.
   - `pintar_markers_keyshot()`: wrapper sin undo propio que nunca voltea el Pull.
   - `_resolve_shot_for_keyshot(file_path)`: el parseo de proyecto y shot del Pull.
+  - `TASK_EXR_TRACKS` (más sus `Rev`) se pasa como `task_tracks`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`
   - `get_pipesync_db_path("pipesync_stats.db")`: la DB del contexto activo.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py`
