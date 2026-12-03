@@ -67,6 +67,9 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
   Both only filter the list: the pull updates all clips either way.
   All the checkboxes, including **Shot Info** and **Keep on top**, are
   remembered between pulls and sessions.
+  Every pull also puts a red marker over each keyshot of the timeline (the
+  shots with the red diamond in PipeSync), rebuilt from scratch each time so
+  they follow the shots if the edit moves.
   Each row has a download cell next to **v_NKS**: clicking it downloads the
   latest version of that row's clip from Wasabi S3, the same as **Download
   Clip** in the Flow S3 panel, without selecting the row or the clip in the

@@ -1,3 +1,6 @@
+v4.030:
+Flow Pull: los keyshots de PipeSync (rombo rojo en PROD) no se veían en NKS. Ahora cada Pull, haya cambios o no, borra los markers rojos de la secuencia y pone uno por shot keyshot (`tasks.keyshot` de `pipesync_stats.db`) sobre el tramo que ocupan sus clips en todos los tracks, así siguen al shot si el corte se mueve. Son markers de secuencia porque el Pull borra los tags de clip; los rojos de Shot Marks no se tocan, y el nombre lleva ` Keyshot` para no heredar la metadata de esas marcas. Sin undo propio: entra en el del Pull. Probado en una instancia aparte de NKS 16. `LGA_NKS_KeyshotMarkers v1.00`, `LGA_NKS_Flow_Pull v3.81`. [Flow Pull - Markers rojos de keyshot]
+
 v4.029:
 Apply AMF: el cartel final era un bloque de texto plano con sangrías donde el archivo faltante se perdía entre el nombre del shot y la explicación. Ahora es HTML con jerarquía, el mismo diseño que el de Nuke: cabecera en blanco semibold, cada shot con su nombre destacado y sus motivos debajo, el archivo faltante en tres niveles (`Missing file` en el amarillo de aviso, el nombre en blanco semibold, la explicación en gris) y el pie atenuado. El log sigue en texto plano. Los motivos por shot pasan a ser una lista que admite avisos estructurados. Capturado con el harness y linter de UI sin hallazgos. `LGA_NKS_ApplyAMF v0.98`. [Apply AMF - Cartel final con jerarquia]
 

@@ -12,6 +12,9 @@ platforms: [win, mac]
 
 ## Unreleased
 
+## v4.030
+- [new] Flow Pull marca en rojo en el timeline los keyshots, los mismos shots que llevan el rombo rojo en PipeSync, y los vuelve a ubicar en cada Pull si el corte se movió.
+
 ## v4.029
 - [improved] Create Shot nombra las carpetas de cada task igual que PipeSync y FileManager S3, y en DMP y en las tasks de 3D crea solo las tres carpetas de trabajo, review y publish; si el shot ya tenía la carpeta escrita en minúscula, la sigue usando.
 - [fixed] Apply AMF aplica bien los planos que traen dos correcciones de color: antes repetía la primera. Y si falta un archivo de color del plano, ya no aplica dos veces el LUT del show: te avisa cuál falta.

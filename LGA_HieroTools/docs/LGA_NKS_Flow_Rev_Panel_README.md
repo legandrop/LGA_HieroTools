@@ -128,6 +128,9 @@ nueva.
    que acepta clips explícitos en vez de leer la selección del timeline. El clip
    se vuelve a buscar en la secuencia con `_find_clip_for_navigation`, como al
    navegar, porque la fila se armó antes de que el Pull lo cambiara de versión.
+   **Markers de keyshot:** al terminar cada Pull se borran los markers rojos de la
+   secuencia (salvo los de Shot Marks) y se pone uno por shot keyshot de PipeSync
+   donde están hoy sus clips. Detalle: [Docu_Keyshot_Markers.md](Docu_Keyshot_Markers.md).
 2. **Shot Info** — muestra datos del shot y comentarios/versiones de la task; shortcut `Shift+T`.
 3. **Review Pic** — captura el viewer con número de frame y la abre en FrameRev para anotarla; Save en FrameRev deja la anotación en ese mismo JPG, que Flow Push sube con la nota (ver `Docu_FrameRev.md`).
 
@@ -192,6 +195,9 @@ Esas responsabilidades pertenecen a Flow | S3 y Assignee.
   - `PUSH_BUTTONS` y `get_push_buttons(mode)` son la fuente única de labels, códigos, colores y orden.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
   - `FPT_Hiero()` y `ShotGridManager` resuelven consulta, comparación y aplicación al timeline.
+  - `pintar_markers_keyshot()` reconstruye los markers de keyshot al final de cada Pull.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_KeyshotMarkers.py`
+  - `rebuild_keyshot_markers()` lee `pipesync_stats.db`, borra los markers rojos y repinta.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py`
   - `push_from_selected_clips()` coordina selección, diálogo de nota y conector.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py`

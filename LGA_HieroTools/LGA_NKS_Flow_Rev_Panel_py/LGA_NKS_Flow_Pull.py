@@ -1,12 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.80 | Lega
+  LGA_NKS_Flow_Pull v3.81 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.81: Al terminar, en cada Pull, reconstruye los markers rojos de keyshot
+         del timeline entero (LGA_NKS_KeyshotMarkers): borra los rojos y pone
+         uno por shot keyshot de PipeSync donde estan hoy sus clips.
   v3.80: El reemplazo de CG acepta cualquier carpeta `<n>_publish` (no
          solo `4_publish`), con la convencion de carpetas del 2026-12-02.
   v3.79: El Shot Info de la fila ya no recibe keep_on_top: lo decide el
@@ -1380,6 +1383,44 @@ def fix_colorspaces_si_proyecto_managed():
                 pass
 
 
+def _resolve_shot_for_keyshot(file_path):
+    """(proyecto, shot_code) de un clip, con el mismo parseo que usa el Pull."""
+    base_name = clean_base_name(os.path.basename(file_path))
+    project_name = extract_project_name_from_path(file_path) or extract_project_name(
+        base_name
+    )
+    shot_code = extract_shot_code(base_name)
+    if not project_name or not shot_code:
+        return None
+    return project_name, shot_code
+
+
+def pintar_markers_keyshot():
+    """Reconstruye los markers rojos de keyshot del timeline activo.
+
+    Corre en CADA Pull, haya cambios o no, sobre el timeline entero (no solo
+    la seleccion): borra los markers rojos y los vuelve a poner donde estan hoy
+    los clips de cada shot keyshot de PipeSync. Detalle en
+    LGA_NKS_Shared/LGA_NKS_KeyshotMarkers.py y docs/Docu_Keyshot_Markers.md.
+
+    Sin undo propio por lo mismo que fix_colorspaces_si_proyecto_managed: el
+    Pull ya corre dentro del beginUndo del Flow Panel. Nada de esto puede
+    voltear el Pull: cualquier fallo se loguea y se sigue.
+    """
+    try:
+        from LGA_NKS_Shared.LGA_NKS_KeyshotMarkers import rebuild_keyshot_markers
+
+        rebuild_keyshot_markers(
+            hiero.ui.activeSequence(),
+            get_pipesync_db_path("pipesync_stats.db"),
+            _resolve_shot_for_keyshot,
+            log=debug_print,
+            undo=False,
+        )
+    except Exception as e:
+        debug_print(f"[Keyshot] Markers post-pull fallaron (el pull sigue igual): {e}")
+
+
 def _shots_not_found_message(not_found, sg_manager, max_names=8):
     """Texto del cartel cuando ningun shot del timeline esta en la DB.
 
@@ -1474,6 +1515,11 @@ class GUI_Table(QtWidgets.QDialog):
             # toca nada es costo puro.
             if changes_exist:
                 fix_colorspaces_si_proyecto_managed()
+
+            # Markers rojos de keyshot: siempre, haya cambios o no. Un shot que
+            # se movio en el timeline o cambio su flag en PipeSync no es un
+            # "cambio" para el Pull, y el marker igual tiene que quedar bien.
+            pintar_markers_keyshot()
 
             def show_pull_results():
                 self.update_title()
