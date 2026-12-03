@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Project_Downgrade v1.02 | Lega
+  LGA_NKS_Project_Downgrade v1.03 | Lega
 
   Crea una copia de proyectos Hiero/NKS 16.1 o 17 compatible con 16.0.
   Conserva el XML original salvo la version del formato; no reconstruye
   el timeline. Las annotations nuevas requieren descarte explicito.
+
+  v1.03: NKS16 va justo antes del numero de version (PROJA_SUP_NKS16_v105),
+         en Rename y tambien en Increment; sin version, al final como antes.
 
   v1.02: renamed_project_name(): el nombre con _NKS16 para el modo Rename del
          dialogo del Projects Panel.
@@ -26,21 +29,47 @@ from xml.parsers import expat
 DEBUG = False
 
 
-def suggest_project_name(source):
-    """Incrementa el ultimo bloque de version; sin version, agrega _NKS16."""
-    stem = Path(source).stem
+NKS16_TAG = 'NKS16'
+
+
+def _version_match(stem):
+    """Ultimo bloque de version del nombre (v105, 0105); None si no hay."""
     matches = list(re.finditer(r'(?:^|_)([vV]?)(\d+)(?=_|$)', stem))
-    if not matches:
-        return stem + '_NKS16.hrox'
-    match = matches[-1]
-    start, end = match.span(2)
-    number = match.group(2)
-    return stem[:start] + str(int(number) + 1).zfill(len(number)) + stem[end:] + '.hrox'
+    return matches[-1] if matches else None
+
+
+def _tagged_name(stem, match):
+    """Pone NKS16 justo antes de la version: PROJA_SUP_v105 -> PROJA_SUP_NKS16_v105.
+
+    Sin version va al final. No lo repite si el nombre ya lo trae en ese lugar.
+    """
+    if match is None:
+        if re.search(r'(?:^|_)%s$' % NKS16_TAG, stem, re.I):
+            return stem + '.hrox'
+        return stem + '_' + NKS16_TAG + '.hrox'
+    start = match.start(1)
+    prefix = stem[:start]
+    if re.search(r'(?:^|_)%s_$' % NKS16_TAG, prefix, re.I):
+        return stem + '.hrox'
+    return prefix + NKS16_TAG + '_' + stem[start:] + '.hrox'
+
+
+def suggest_project_name(source):
+    """Incrementa el ultimo bloque de version y pone NKS16 antes de ella."""
+    stem = Path(source).stem
+    match = _version_match(stem)
+    if match is not None:
+        start, end = match.span(2)
+        number = match.group(2)
+        stem = stem[:start] + str(int(number) + 1).zfill(len(number)) + stem[end:]
+        match = _version_match(stem)
+    return _tagged_name(stem, match)
 
 
 def renamed_project_name(source):
-    """Mismo nombre y version con _NKS16 al final: el default del CLI."""
-    return Path(source).stem + '_NKS16.hrox'
+    """Misma version con NKS16 antes de ella: el default del dialogo y del CLI."""
+    stem = Path(source).stem
+    return _tagged_name(stem, _version_match(stem))
 
 
 def _read_project(source):

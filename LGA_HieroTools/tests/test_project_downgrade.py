@@ -73,6 +73,21 @@ class DowngradeTests(unittest.TestCase):
             b'<items/>', b'<annotations/><items/>'))
         self.assertTrue(converter.convert_project(self.source).is_file())
 
+    def test_nks16_goes_before_version_in_both_modes(self):
+        cases = (
+            ('PROJA_SUP_v105.hrox', 'PROJA_SUP_NKS16_v105.hrox', 'PROJA_SUP_NKS16_v106.hrox'),
+            ('PROJA_SUP_v009_comp.hrox', 'PROJA_SUP_NKS16_v009_comp.hrox',
+             'PROJA_SUP_NKS16_v010_comp.hrox'),
+            ('PROJA_0105.hrox', 'PROJA_NKS16_0105.hrox', 'PROJA_NKS16_0106.hrox'),
+            ('v003.hrox', 'NKS16_v003.hrox', 'NKS16_v004.hrox'),
+            ('PROJA.hrox', 'PROJA_NKS16.hrox', 'PROJA_NKS16.hrox'),
+            ('PROJA_SUP_NKS16_v105.hrox', 'PROJA_SUP_NKS16_v105.hrox',
+             'PROJA_SUP_NKS16_v106.hrox'),
+        )
+        for source, renamed, incremented in cases:
+            self.assertEqual(converter.renamed_project_name(source), renamed)
+            self.assertEqual(converter.suggest_project_name(source), incremented)
+
     def test_missing_destination_directory_creates_nothing(self):
         with self.assertRaises(FileNotFoundError):
             converter.convert_project(self.source, self.root / 'missing' / 'new.hrox')
@@ -88,18 +103,18 @@ class DowngradeTests(unittest.TestCase):
 
     def test_next_filename_preserves_padding_prefix_and_suffix(self):
         for before, after in (
-            ('PROJA_SUP_105.hrox', 'PROJA_SUP_106.hrox'),
-            ('PROJA_SUP_v009.hrox', 'PROJA_SUP_v010.hrox'),
-            ('PROJA_SUP_V099_Mac.HROX', 'PROJA_SUP_V100_Mac.hrox'),
-            ('PROJA_SUP_999.hrox', 'PROJA_SUP_1000.hrox'),
+            ('PROJA_SUP_105.hrox', 'PROJA_SUP_NKS16_106.hrox'),
+            ('PROJA_SUP_v009.hrox', 'PROJA_SUP_NKS16_v010.hrox'),
+            ('PROJA_SUP_V099_Mac.HROX', 'PROJA_SUP_NKS16_V100_Mac.hrox'),
+            ('PROJA_SUP_999.hrox', 'PROJA_SUP_NKS16_1000.hrox'),
             ('PROJA_SUP.hrox', 'PROJA_SUP_NKS16.hrox'),
         ):
             self.assertEqual(converter.suggest_project_name(before), after)
 
-    def test_renamed_filename_keeps_version_and_adds_suffix(self):
+    def test_renamed_filename_keeps_version_and_tags_before_it(self):
         for before, after in (
-            ('PROJA_v035.hrox', 'PROJA_v035_NKS16.hrox'),
-            (r'T:\VFX-PROJA\PROJA_SUP\PROJA_SUP_v105.hrox', 'PROJA_SUP_v105_NKS16.hrox'),
+            ('PROJA_v035.hrox', 'PROJA_NKS16_v035.hrox'),
+            (r'T:\VFX-PROJA\PROJA_SUP\PROJA_SUP_v105.hrox', 'PROJA_SUP_NKS16_v105.hrox'),
             ('PROJA_SUP.hrox', 'PROJA_SUP_NKS16.hrox'),
         ):
             self.assertEqual(converter.renamed_project_name(before), after)

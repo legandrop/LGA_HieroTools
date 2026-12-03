@@ -13,6 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.030
+- [improved] Al guardar una copia para Nuke 16, `NKS16` va antes del número de versión, tanto en `Rename` como en `Increment version`, así la versión sigue al final del nombre.
 - [new] Flow Pull pone un marker rojo en el centro de cada keyshot del timeline, los mismos shots que llevan el rombo rojo en PipeSync, y los vuelve a ubicar en cada Pull si el corte se movió.
 
 ## v4.029

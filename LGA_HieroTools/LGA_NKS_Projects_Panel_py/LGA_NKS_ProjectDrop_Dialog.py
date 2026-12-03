@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectDrop_Dialog v1.01 | Lega
+  LGA_NKS_ProjectDrop_Dialog v1.02 | Lega
 
   Ofrece guardar una copia compatible con Nuke 16 de un proyecto arrastrado.
   El original se conserva y las operaciones de disco van fuera del hilo UI.
 
+  v1.02: NKS16 va antes de la version en los dos modos. Tooltips nativos
+         pasan al propio (set_custom_tooltip).
   v1.01: Switch Naming: Rename (mismo nombre con _NKS16) o Increment version
          (la siguiente). El nombre elegido se ve en Save as. Tambien se abre
          desde el menu de un proyecto del panel, no solo con el drop.
@@ -19,19 +21,22 @@ from pathlib import Path
 import re
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtWidgets
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Color, Metric, Style, apply_ui_font, mono_family, semibold,
 )
 
 DEBUG = False
-# Rename: mismo nombre con _NKS16. Increment: la version siguiente, que en el
-# Projects Panel pasa a ser la ultima del proyecto.
+# Rename (default): misma version con NKS16 antes (PROJA_SUP_NKS16_v105).
+# Increment: la version siguiente con NKS16 antes (PROJA_SUP_NKS16_v106), que
+# en el Projects Panel pasa a ser la ultima del proyecto.
 NAMING_MODES = (('rename', 'Rename'), ('increment', 'Increment version'))
 DEFAULT_NAMING = 'rename'
 TOOLTIPS = {
     'filename': 'Nombre de la copia compatible. Sale del modo elegido arriba y se puede editar.',
-    'naming_rename': 'Mismo nombre y version, con _NKS16 al final.',
-    'naming_increment': 'Sube un numero de version: la copia queda como la ultima version del proyecto.',
+    'naming_rename': 'Misma versión, con NKS16 antes del número de versión.',
+    'naming_increment': ('Sube un número de versión y pone NKS16 antes.\n'
+                         'La copia queda como la última versión del proyecto.'),
     'folder': 'Carpeta donde se guardara la copia; por defecto, la del original.',
     'browse': 'Elegir otra carpeta para la copia compatible.',
     'annotations': 'Acepta descartar solo en la copia las annotations incompatibles.',
@@ -156,7 +161,7 @@ class ProjectConversionDialog(QtWidgets.QDialog):
         self.filename.setObjectName('outputName')
         self.filename.setStyleSheet(Style.LINE_EDIT)
         self.filename.setMinimumHeight(Metric.BUTTON_HEIGHT)
-        self.filename.setToolTip(TOOLTIPS['filename'])
+        set_custom_tooltip(self.filename, TOOLTIPS['filename'])
         self.filename.setEnabled(False)
         form.addRow('Save as', self.filename)
         folder_row = QtWidgets.QHBoxLayout()
@@ -166,12 +171,12 @@ class ProjectConversionDialog(QtWidgets.QDialog):
         self.folder.setReadOnly(True)
         self.folder.setStyleSheet(Style.LINE_EDIT)
         self.folder.setMinimumHeight(Metric.BUTTON_HEIGHT)
-        self.folder.setToolTip(TOOLTIPS['folder'])
+        set_custom_tooltip(self.folder, TOOLTIPS['folder'])
         self.browse = QtWidgets.QPushButton('Browse...')
         self.browse.setAutoDefault(False)
         self.browse.setStyleSheet(Style.BTN_SECONDARY)
         self.browse.setFixedHeight(Metric.BUTTON_HEIGHT)
-        self.browse.setToolTip(TOOLTIPS['browse'])
+        set_custom_tooltip(self.browse, TOOLTIPS['browse'])
         self.browse.setEnabled(False)
         folder_row.addWidget(self.folder, 1)
         folder_row.addWidget(self.browse)
@@ -184,7 +189,7 @@ class ProjectConversionDialog(QtWidgets.QDialog):
         self.discard_annotations = QtWidgets.QCheckBox('Discard annotations in the copy')
         self.discard_annotations.setProperty('lgaLabeled', True)
         self.discard_annotations.setStyleSheet(Style.CHECKBOX)
-        self.discard_annotations.setToolTip(TOOLTIPS['annotations'])
+        set_custom_tooltip(self.discard_annotations, TOOLTIPS['annotations'])
         self.discard_annotations.hide()
         layout.addWidget(self.discard_annotations)
         layout.addWidget(_label('The original project will stay unchanged.'))
@@ -202,7 +207,7 @@ class ProjectConversionDialog(QtWidgets.QDialog):
         self.save_button.setDefault(True)
         self.save_button.setStyleSheet(Style.BTN_PRIMARY)
         self.save_button.setFixedHeight(Metric.BUTTON_HEIGHT)
-        self.save_button.setToolTip(TOOLTIPS['save'])
+        set_custom_tooltip(self.save_button, TOOLTIPS['save'])
         self.save_button.setEnabled(False)
         actions.addWidget(self.cancel)
         actions.addWidget(self.save_button)
@@ -242,7 +247,7 @@ class ProjectConversionDialog(QtWidgets.QDialog):
             button.setAutoDefault(False)
             button.setCursor(QtCore.Qt.PointingHandCursor)
             button.setMinimumHeight(22)
-            button.setToolTip(TOOLTIPS['naming_' + mode])
+            set_custom_tooltip(button, TOOLTIPS['naming_' + mode])
             button.setEnabled(False)
             button.clicked.connect(lambda _checked=False, m=mode: self._set_naming(m))
             self._naming_buttons[mode] = button
