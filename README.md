@@ -60,7 +60,10 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
   Clicking a result row jumps to that shot. With **Shot Info** ticked, it also
   shows Shot Info for that shot and task, and the results window keeps the
   focus.
-  The window opens against the right edge of the Nuke Studio screen, leaving
+  The results window lists every shot of the pull, changed or not (unchanged
+  ones show the same Previous and New Status), so the filter can show, say,
+  every shot in Review Dir. It opens against the right edge of the Nuke Studio
+  screen, leaving
   the viewer free. The **filter** icon, at the right of the header, opens the
   list of task statuses (the same one as in
   PipeSync, with the statuses of the current context and how many shots are in

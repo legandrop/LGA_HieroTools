@@ -28,6 +28,17 @@ nueva.
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).
 
+   **Qué filas lista (v3.84).** Todos los shots que el Pull procesa, no solo los
+   que cambiaron. Hasta v3.83 una fila entraba solo si cambiaba el estado, la
+   versión, el CG o si era un review propio, y el filtro no podía mostrar, por
+   ejemplo, los Review Dir que ya estaban en Review Dir. Las filas sin cambios
+   llevan Previous igual a New y no tocan el timeline: no prenden
+   `changes_made`, así que tampoco disparan Fix Colorspaces. La ventana se abre
+   aunque no haya cambios; el cartel «No Changes» queda para cuando no hay
+   ninguna fila. `add_row_to_table()` ya no llama a `resizeColumnsToContents()`
+   por fila (con todo el timeline era cuadrático): lo mide
+   `adjust_window_size()` una vez.
+
    **Dónde se abre (v3.83).** Contra el borde derecho de la pantalla de NKS
    (la de `hiero.ui.mainWindow()`, no la primaria), centrada en alto. El Shot
    Info se abre contra el izquierdo: así el viewer, al centro, queda libre.

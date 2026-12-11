@@ -1,12 +1,19 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.83 | Lega
+  LGA_NKS_Flow_Pull v3.84 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.84: La tabla lista TODOS los shots procesados, no solo los que
+         cambiaron: el filtro de estados no podia mostrar, por ejemplo, los
+         Review Dir que ya estaban en Review Dir. Las filas sin cambios llevan
+         Previous igual a New y no tocan el timeline (ni changes_made ni Fix
+         Colorspaces). La ventana se abre aunque no haya cambios; el cartel
+         "No Changes" queda solo para cuando no hay ninguna fila. Se saca el
+         resizeColumnsToContents por fila (cuadratico con todo el timeline).
   v3.83: El icono de filtro pasa a ir ultimo, a la derecha de Shot Info y
          Keep on top. La ventana se abre contra el borde derecho de la
          pantalla de NKS, centrada en alto (el Shot Info va a la izquierda):
@@ -1946,7 +1953,9 @@ class GUI_Table(QtWidgets.QDialog):
                 )
 
             next_action = None
-            if changes_exist:
+            # Con filas la ventana se abre aunque no haya cambios: lista todos
+            # los shots y su filtro es la forma de ver los de un estado.
+            if changes_exist or self.table.rowCount() > 0:
                 next_action = show_pull_results
             elif (
                 self.hiero_ops.shots_found_in_db == 0
@@ -3073,7 +3082,9 @@ class HieroOperations:
                 "keyshot": gui_table.is_keyshot_file(file_path),
             }
         )
-        table.resizeColumnsToContents()
+        # Sin resizeColumnsToContents por fila: desde v3.84 entran todos los
+        # shots del timeline y medir la tabla entera en cada fila es cuadratico.
+        # adjust_window_size la mide una vez al final.
 
     def luminance(self, color):
         """Calcula la luminancia de un color para determinar si es claro u oscuro."""
@@ -3592,6 +3603,30 @@ class HieroOperations:
                                     version_mostrada,
                                     current_status,
                                     prev_color_hex,
+                                    task_status_name,
+                                    new_color_hex,
+                                    sg_version_str,
+                                    sg_status,
+                                    clip=clip,
+                                    sequence=seq,
+                                    file_path=file_path,
+                                    status_code=task_status_code,
+                                )
+                            else:
+                                # Sin cambios la fila igual entra (v3.84): el
+                                # filtro de estados lista TODOS los shots de un
+                                # estado (todos los Review Dir, todos los
+                                # Delivered), no solo los que cambiaron en este
+                                # Pull. Previous y New quedan iguales; nada se
+                                # toca en el timeline y changes_made no se prende.
+                                self.add_row_to_table(
+                                    table,
+                                    self.gui_table,
+                                    shot_code,
+                                    task_name,
+                                    version_str,
+                                    current_status,
+                                    current_color_hex or new_color_hex,
                                     task_status_name,
                                     new_color_hex,
                                     sg_version_str,
