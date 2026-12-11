@@ -16,7 +16,8 @@ platforms: [win, mac]
 - [improved] La ventana de Flow Pull se abre a la derecha de la pantalla de Nuke Studio, así no tapa el viewer.
 - [new] En la ventana de Flow Pull, los keyshots llevan el rombo rojo de PipeSync a la derecha de su New Status.
 - [improved] En la ventana de Flow Pull, Only in review y Only for me pasan a un icono de filtro que abre la lista de estados, como en PipeSync: elegís qué estados ver, con Shift+click dejás uno solo, y Only in review ahora deja solo los reviews de cada persona.
-- [improved] Flow Pull deja a Nuke Studio congelado bastante menos tiempo: en un timeline grande, la mitad que antes.
+- [improved] Flow Pull deja a Nuke Studio congelado bastante menos tiempo: en un timeline grande, unos pocos segundos en lugar de más de diez.
+- [new] En la ventana de Flow Pull, los shots cuya última versión de Flow todavía no está en el timeline llevan un warning amarillo a la izquierda de su New Status.
 - [improved] La ventana de Flow Pull lista todos los shots del timeline, hayan cambiado o no, así con el filtro ves por ejemplo todos los que están en Review Dir.
 - [improved] Al guardar una copia para Nuke 16, `NKS16` va antes del número de versión, tanto en `Rename` como en `Increment version`, así la versión sigue al final del nombre.
 - [new] Flow Pull pone un marker rojo en el centro de cada keyshot del timeline, los mismos shots que llevan el rombo rojo en PipeSync, y los vuelve a ubicar en cada Pull si el corte se movió.

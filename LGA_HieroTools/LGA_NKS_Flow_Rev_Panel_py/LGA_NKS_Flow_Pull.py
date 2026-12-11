@@ -1,12 +1,20 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.85 | Lega
+  LGA_NKS_Flow_Pull v3.86 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.86: El tag rojo "Version Mismatch" ya no se borra y se vuelve a poner
+         en cada Pull: se deja si ya esta igual (misma version de Flow y
+         assignee) y solo se cambia o se saca si hace falta. Borrar y agregar
+         tags costaba ~12 ms por clip atrasado (~1,3 s de los 3,1 s
+         congelados en un timeline de 180 shots). setActiveVersion se saltea
+         si el escaneo no encontro una version mas alta que la activa.
+         Warning amarillo a la izquierda de la celda New Status en los shots
+         con ese tag (version de Flow sin bajar al timeline).
   v3.85: NKS quedaba congelado ~11 s al apretar Pull en un timeline de 180
          shots. Los tags de XYplorer (~5 s) se mandaban shot por shot y, en
          NKS 16, el Pull esperaba cada hilo con join(), buscando la ventana de
@@ -1318,6 +1326,15 @@ _KEYSHOT_COLOR = "#FF4444"
 _KEYSHOT_DIAMOND_SIZE = 9
 _KEYSHOT_RIGHT_PAD = 8  # aire entre el rombo y el borde derecho de la celda
 _KEYSHOT_CELL_ROOM = _KEYSHOT_DIAMOND_SIZE + _KEYSHOT_RIGHT_PAD
+# Warning de version sin bajar (el mismo caso que el tag rojo "Version
+# Mismatch"): triangulo amarillo a la IZQUIERDA de la celda New Status, espejo
+# del rombo de keyshot. Borde oscuro para que se lea sobre estados claros.
+_MISMATCH_TAG_NAME = "Version Mismatch"
+_WARNING_FILL = "#F5C518"
+_WARNING_EDGE = "#3A2E00"
+_WARNING_SIZE = 12
+_WARNING_LEFT_PAD = 8
+_WARNING_CELL_ROOM = _WARNING_SIZE + _WARNING_LEFT_PAD
 
 # Flecha de descarga, el mismo glifo que el boton de EXR Publish de PipeSync
 # (download.svg, viewBox 358). Se dibuja con QPainter para no viajar un SVG
@@ -1907,7 +1924,10 @@ class GUI_Table(QtWidgets.QDialog):
             self.row_background_colors = []
             self.row_navigation_data = []
             delegate = ColorMixDelegate(
-                self.table, self.row_background_colors, self._row_is_keyshot
+                self.table,
+                self.row_background_colors,
+                self._row_is_keyshot,
+                is_mismatch_row=self._row_is_version_mismatch,
             )
             self.table.setItemDelegate(delegate)
             changes_exist = self.hiero_ops.process_selected_clips(
@@ -2335,7 +2355,10 @@ class GUI_Table(QtWidgets.QDialog):
         )
         # Asigna el delegado personalizado
         delegate = ColorMixDelegate(
-            self.table, self.row_background_colors, self._row_is_keyshot
+            self.table,
+            self.row_background_colors,
+            self._row_is_keyshot,
+            is_mismatch_row=self._row_is_version_mismatch,
         )
         self.table.setItemDelegate(delegate)
         # Minimo explicito de 1 px: sin minimo propio Qt usa el minimumSizeHint
@@ -2453,6 +2476,11 @@ class GUI_Table(QtWidgets.QDialog):
         if row >= len(self.row_navigation_data):
             return False
         return bool(self.row_navigation_data[row].get("keyshot"))
+
+    def _row_is_version_mismatch(self, row):
+        if row >= len(self.row_navigation_data):
+            return False
+        return bool(self.row_navigation_data[row].get("version_mismatch"))
 
     def _filter_is_active(self):
         return self._status_filter != set(self._filter_codes)
@@ -2694,12 +2722,18 @@ class GUI_Table(QtWidgets.QDialog):
         # corrige si la ventana nueva se sale de la pantalla.
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.resizeColumnsToContents()
-        if any(self._row_is_keyshot(r) for r in range(self.table.rowCount())):
-            # Aire para el rombo de keyshot a los DOS lados: el texto va
-            # centrado y el rombo, a la derecha; sin el aire se le encima.
+        rows = range(self.table.rowCount())
+        room = 0
+        if any(self._row_is_keyshot(r) for r in rows):
+            room = max(room, _KEYSHOT_CELL_ROOM)
+        if any(self._row_is_version_mismatch(r) for r in rows):
+            room = max(room, _WARNING_CELL_ROOM)
+        if room:
+            # Aire para el rombo (derecha) y el warning (izquierda) a los DOS
+            # lados: el texto va centrado y sin el aire se les encima.
             self.table.setColumnWidth(
                 _COL_NEW_STATUS,
-                self.table.columnWidth(_COL_NEW_STATUS) + 2 * _KEYSHOT_CELL_ROOM,
+                self.table.columnWidth(_COL_NEW_STATUS) + 2 * room,
             )
         width = self.table.verticalHeader().width() - 30
         for i in range(self.table.columnCount()):
@@ -2837,11 +2871,13 @@ class ColorMixDelegate(QStyledItemDelegate):
         is_keyshot_row=None,
         mix_color=(88, 88, 88),
         parent=None,
+        is_mismatch_row=None,
     ):
         super(ColorMixDelegate, self).__init__(parent)
         self.table_widget = table_widget
         self.background_colors = background_colors
         self.is_keyshot_row = is_keyshot_row
+        self.is_mismatch_row = is_mismatch_row
         self.mix_color = mix_color
 
     def paint(self, painter, option, index):
@@ -2852,6 +2888,41 @@ class ColorMixDelegate(QStyledItemDelegate):
             and self.is_keyshot_row(index.row())
         ):
             self.paint_keyshot_diamond(painter, option.rect)
+        if (
+            index.column() == _COL_NEW_STATUS
+            and self.is_mismatch_row
+            and self.is_mismatch_row(index.row())
+        ):
+            self.paint_warning(painter, option.rect)
+
+    @staticmethod
+    def paint_warning(painter, cell_rect):
+        """Triangulo de warning a la izquierda de la celda, centrado en alto."""
+        size = float(_WARNING_SIZE)
+        height = size * 0.9
+        left = cell_rect.left() + _WARNING_LEFT_PAD
+        cy = cell_rect.top() + cell_rect.height() / 2.0
+        top = cy - height / 2.0
+        path = QtGui.QPainterPath()
+        path.moveTo(left + size / 2.0, top)
+        path.lineTo(left + size, top + height)
+        path.lineTo(left, top + height)
+        path.closeSubpath()
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        pen = QtGui.QPen(QColor(_WARNING_EDGE))
+        pen.setWidthF(1.0)
+        pen.setJoinStyle(Qt.RoundJoin)
+        painter.setPen(pen)
+        painter.setBrush(QColor(_WARNING_FILL))
+        painter.drawPath(path)
+        # Signo de exclamacion: palito y punto, en el color del borde.
+        cx = left + size / 2.0
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(_WARNING_EDGE))
+        painter.drawRect(QtCore.QRectF(cx - 0.75, top + height * 0.36, 1.5, height * 0.32))
+        painter.drawRect(QtCore.QRectF(cx - 0.75, top + height * 0.76, 1.5, 1.5))
+        painter.restore()
 
     @staticmethod
     def paint_keyshot_diamond(painter, cell_rect):
@@ -3004,6 +3075,7 @@ class HieroOperations:
         sequence=None,
         file_path=None,
         status_code=None,
+        version_mismatch=False,
     ):
         row_count = table.rowCount()
         table.insertRow(row_count)
@@ -3087,6 +3159,9 @@ class HieroOperations:
                 "status_code": status_code,
                 # Shot keyshot de PipeSync: rombo rojo en la celda New Status.
                 "keyshot": gui_table.is_keyshot_file(file_path),
+                # Version de Flow sin bajar (tag rojo en el clip): warning a la
+                # izquierda de la celda New Status.
+                "version_mismatch": bool(version_mismatch),
             }
         )
         # Sin resizeColumnsToContents por fila: desde v3.84 entran todos los
@@ -3185,6 +3260,59 @@ class HieroOperations:
             f"Added tag '{tag_name}' with note '{safe_description}' and assignee '{formatted_assignee}' to clip: {clip.name()}"
         )
 
+    @staticmethod
+    def _tag_assignee(tag):
+        try:
+            return str(tag.metadata().value("tag.Assignee") or "")
+        except Exception:
+            return ""
+
+    def _sync_mismatch_tags(self, clips):
+        """Deja cada clip con el tag rojo de mismatch o sin tags.
+
+        Es el mismo estado final que daba borrar todos los tags al empezar y
+        agregar el de mismatch al final, pero sin tocar los clips que ya
+        estan bien: removeTag/addTag cuestan ~5-7 ms cada uno en el hilo de
+        la UI. Un clip con el tag correcto (nombre, nota y assignee) y sin
+        otros tags no se toca.
+        """
+        kept = changed = cleared = 0
+        for clip in clips:
+            try:
+                if isinstance(clip, hiero.core.EffectTrackItem):
+                    continue
+                tags = list(clip.tags() or [])
+                wanted = self._mismatch_tags.get(id(clip))
+                if wanted is None:
+                    if tags:
+                        for tag in tags:
+                            clip.removeTag(tag)
+                        cleared += 1
+                    continue
+                _clip, note, assignee = wanted
+                safe_assignee = str(assignee).strip() if assignee is not None else ""
+                formatted_assignee = (safe_assignee + " ") if safe_assignee else ""
+                if (
+                    len(tags) == 1
+                    and tags[0].name() == _MISMATCH_TAG_NAME
+                    and tags[0].note() == note
+                    and self._tag_assignee(tags[0]) == formatted_assignee
+                ):
+                    kept += 1
+                    continue
+                for tag in tags:
+                    clip.removeTag(tag)
+                self.add_custom_tag_to_clip(
+                    clip, _MISMATCH_TAG_NAME, note, "icons:TagRed.png", assignee
+                )
+                changed += 1
+            except Exception as e:
+                debug_print(f"Error sincronizando tags de {clip}: {e}")
+        debug_print(
+            f"Tags Version Mismatch: {kept} ya estaban, {changed} puestos, "
+            f"{cleared} clips limpiados"
+        )
+
     def process_selected_clips(self, table, sg_manager):
         seq = hiero.ui.activeSequence()
         changes_made = False
@@ -3257,6 +3385,9 @@ class HieroOperations:
             cg_shots_seen = {}          # shot_code -> shot dict (de la DB)
             cg_streams_in_timeline = {} # shot_code -> set de stream tokens
 
+            # id(clip) -> (clip, nota, assignee) de los clips que terminan el
+            # Pull con la version de Flow sin bajar.
+            self._mismatch_tags = {}
             if selected_clips:
                 project = hiero.core.projects()[0]
                 for clip in selected_clips:
@@ -3265,8 +3396,11 @@ class HieroOperations:
                         if isinstance(clip, hiero.core.EffectTrackItem):
                             debug_print(f"Ignore effect item: {clip.name()}")
                             continue
-                        # Borrar los tags del clip antes de procesarlo
-                        delete_tags_from_clip(clip)
+                        # Los tags ya NO se borran aca (v3.86): borrar y
+                        # volver a poner el tag rojo en cada Pull costaba
+                        # ~12 ms por clip. Se reconcilian al final del loop
+                        # (_sync_mismatch_tags): el clip termina igual que
+                        # antes, con el tag de mismatch o sin ningun tag.
                         file_path = (
                             clip.source().mediaSource().fileinfos()[0].filename()
                             if clip.source().mediaSource().fileinfos()
@@ -3583,11 +3717,9 @@ class HieroOperations:
 
                                     # Volver a comparar con la version de SG
                                     if sg_version_number > new_version_number:
-                                        self.add_custom_tag_to_clip(
+                                        self._mismatch_tags[id(clip)] = (
                                             clip,
-                                            "Version Mismatch",
                                             f"SG Version: {sg_version_str}",
-                                            "icons:TagRed.png",
                                             assignee,
                                         )
 
@@ -3618,6 +3750,7 @@ class HieroOperations:
                                     sequence=seq,
                                     file_path=file_path,
                                     status_code=task_status_code,
+                                    version_mismatch=id(clip) in self._mismatch_tags,
                                 )
                             else:
                                 # Sin cambios la fila igual entra (v3.84): el
@@ -3658,6 +3791,7 @@ class HieroOperations:
                             f"No se encontro shot '{shot_code}' en el proyecto '{project_name}'"
                         )
                         pass
+                self._sync_mismatch_tags(selected_clips)
                 # Llamar a enable_or_disable_clips al final del proceso
                 self.enable_or_disable_clips(selected_clips)
             else:
@@ -3883,6 +4017,11 @@ class HieroOperations:
             highest_version = self.get_highest_version(binItem)
             if highest_version:
                 debug_print(f"Version mas alta encontrada: {highest_version.name()}")
+                if highest_version.name() == activeVersion.name():
+                    # El escaneo no encontro nada nuevo en disco: activarla de
+                    # nuevo no cambia nada y cuesta tiempo en el hilo de la UI.
+                    debug_print(f"Ya estaba activa, sin setActiveVersion: {clip.name()}")
+                    return highest_version
                 debug_print(f"Ejecutando setActiveVersion para clip: {clip.name()}")
                 binItem.setActiveVersion(highest_version)
                 debug_print(f"setActiveVersion completado exitosamente para clip: {clip.name()}")

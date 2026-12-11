@@ -45,6 +45,18 @@ nueva.
      Version Mismatch). Es API de Hiero: no se puede pasar a otro hilo.
    - El resto, unos ms por clip (parseo, color, habilitar/deshabilitar).
 
+   Con v3.85 quedó en ~3,1 s. **v3.86** saca otro ~1,3 s: el Pull borraba
+   todos los tags de cada clip al empezar y volvía a poner el Version Mismatch
+   al final, y `removeTag`/`addTag` cuestan ~5-7 ms cada uno (en el log se ve
+   como el salto entre «Procesando clip» y «File path obtenido» de los clips
+   con tag). Ahora `_sync_mismatch_tags()` reconcilia al final: un clip con el
+   tag correcto (nombre, nota con la versión de Flow y assignee) y sin otros
+   tags no se toca; el estado final es el mismo de antes (tag de mismatch o
+   ningún tag). `change_to_highest_version()` saltea `setActiveVersion` si el
+   escaneo no encontró nada más alto que la activa. El doScan se mantiene:
+   es lo que mira el disco (~3 ms por clip) y un chequeo propio en `N:` no
+   sería más barato.
+
    **Qué filas lista (v3.84).** Todos los shots que el Pull procesa, no solo los
    que cambiaron. Hasta v3.83 una fila entraba solo si cambiaba el estado, la
    versión, el CG o si era un review propio, y el filtro no podía mostrar, por
@@ -71,6 +83,13 @@ nueva.
    vez por ventana; sin DB no hay rombos. Lo dibuja `ColorMixDelegate`, también
    en la fila seleccionada. Con algún keyshot en la tabla, la columna suma el
    ancho del rombo a los dos lados: el texto va centrado y si no se le encima.
+
+   **Warning de versión sin bajar (v3.86).** Los shots que terminan el Pull con
+   el tag rojo Version Mismatch (Flow tiene una versión más alta que la que el
+   timeline encontró en disco) llevan un triángulo amarillo con borde oscuro a
+   la IZQUIERDA de la celda New Status, espejo del rombo. Se marca con el mismo
+   dato que pone el tag (`version_mismatch` en los datos de la fila), así que
+   tag y warning coinciden. El aire de la columna es el mayor de los dos.
 
    **Filtro de estados (v3.82).** En el header, último a la derecha (después de
    **Shot Info** y **Keep on top**, v3.83), un icono de filtro abre un popup copiado del filtro de Tasks de
@@ -261,6 +280,8 @@ Esas responsabilidades pertenecen a Flow | S3 y Assignee.
   - `tag_shot_folder()`, `flush_xyplorer_tags()` y `_send_xyplorer_tags()`: los tags de XYplorer en lote, en un hilo aparte.
   - `GUI_Table.snap_to_right()` y `_host_screen_geometry()`: la ventana contra el borde derecho de la pantalla de NKS.
   - `GUI_Table.is_keyshot_file()` / `_row_is_keyshot()` y `ColorMixDelegate.paint_keyshot_diamond()`: el rombo de keyshot en New Status.
+  - `GUI_Table._row_is_version_mismatch()` y `ColorMixDelegate.paint_warning()`: el warning de versión sin bajar en New Status.
+  - `HieroOperations._sync_mismatch_tags()`: deja cada clip con el tag Version Mismatch o sin tags, tocando solo los que cambian.
   - `GUI_Table.open_status_filter()` abre `StatusFilterPopup`; `_on_status_filter_applied()` guarda y refiltra; `apply_review_filter()` oculta filas con `_row_passes_filter()`; `_load_status_filter()` lee el INI o migra los checkboxes viejos.
   - `StatusFilterPopup` (con `_ShiftSoloFilter` y `_RowCheckBox`): el popup, los atajos `_apply_preset()` / `_sync_presets()` y `solo_status()`.
   - `_load_window_text()` / `_save_window_text()` y `_load_window_setting()` / `_save_window_setting()`: persistencia en `FlowPull.ini`.
