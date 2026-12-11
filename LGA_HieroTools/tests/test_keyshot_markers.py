@@ -76,6 +76,25 @@ class KeyshotMarkersTest(unittest.TestCase):
         self.assertFalse(ks.is_removable_red_marker(_Tag("icons:TagRed.png", [ks.SHOTMARKS_META_KEY])))
         self.assertFalse(ks.is_removable_red_marker(_Tag("icons:TagGreen.png")))
 
+    def test_plan_sin_cambios_no_toca_nada(self):
+        existing = [("t1", "A Keyshot", 10, True), ("t2", "B Keyshot", 20, True)]
+        quitar, poner = ks.plan_marker_changes(existing, [("A Keyshot", 10), ("B Keyshot", 20)])
+        self.assertEqual((quitar, poner), ([], []))
+
+    def test_plan_mueve_saca_y_pone_solo_la_diferencia(self):
+        existing = [
+            ("t1", "A Keyshot", 10, True),   # sigue igual
+            ("t2", "B Keyshot", 20, True),   # se movio a 25
+            ("t3", "C Keyshot", 30, True),   # dejo de ser keyshot
+            ("t4", "Rojo ajeno", 40, False),  # rojo sin metadata: se saca
+            ("t5", "A Keyshot", 10, True),   # duplicado: se saca
+        ]
+        quitar, poner = ks.plan_marker_changes(
+            existing, [("A Keyshot", 10), ("B Keyshot", 25), ("D Keyshot", 50)]
+        )
+        self.assertEqual(sorted(quitar), ["t2", "t3", "t4", "t5"])
+        self.assertEqual(poner, [("B Keyshot", 25), ("D Keyshot", 50)])
+
     def test_lee_keyshots_de_la_stats_db(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "pipesync_stats.db")

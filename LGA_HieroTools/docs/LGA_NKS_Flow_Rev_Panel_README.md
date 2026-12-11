@@ -28,6 +28,23 @@ nueva.
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).
 
+   **Lo que congela a NKS (medido el 2026-12-11, v3.85).** El Pull corre entero
+   en el hilo principal porque casi todo es API de Hiero. En un timeline de 180
+   shots tardaba ~11,6 s hasta abrir la ventana, repartidos así (log del Pull,
+   tiempos relativos por línea):
+   - ~5 s: tags de XYplorer. Cada shot lanzaba su hilo y en NKS 16 el Pull lo
+     esperaba con `join()`, así que corría en el hilo principal, buscando la
+     ventana de XYplorer y releyendo sus ini en cada shot. Ahora
+     `tag_shot_folder()` sólo anota y `flush_xyplorer_tags()` manda el lote al
+     final del Pull en UN hilo que no se espera (`_send_xyplorer_tags()`:
+     ventana y labels una sola vez; sólo ctypes y archivos).
+   - ~1,5 s: borrar y volver a poner los markers de keyshot. Ahora son
+     incrementales (ver `Docu_Keyshot_Markers.md`). Leer los 630 clips y los
+     markers tarda 10 ms (medido en NKS 17 por dev-link).
+   - ~2 s: los clips con versión atrasada (doScan, `setActiveVersion`, tag
+     Version Mismatch). Es API de Hiero: no se puede pasar a otro hilo.
+   - El resto, unos ms por clip (parseo, color, habilitar/deshabilitar).
+
    **Qué filas lista (v3.84).** Todos los shots que el Pull procesa, no solo los
    que cambiaron. Hasta v3.83 una fila entraba solo si cambiaba el estado, la
    versión, el CG o si era un review propio, y el filtro no podía mostrar, por
@@ -241,6 +258,7 @@ Esas responsabilidades pertenecen a Flow | S3 y Assignee.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
   - `FPT_Hiero()` y `ShotGridManager` resuelven consulta, comparación y aplicación al timeline.
   - `pintar_markers_keyshot()` reconstruye los markers de keyshot al final de cada Pull.
+  - `tag_shot_folder()`, `flush_xyplorer_tags()` y `_send_xyplorer_tags()`: los tags de XYplorer en lote, en un hilo aparte.
   - `GUI_Table.snap_to_right()` y `_host_screen_geometry()`: la ventana contra el borde derecho de la pantalla de NKS.
   - `GUI_Table.is_keyshot_file()` / `_row_is_keyshot()` y `ColorMixDelegate.paint_keyshot_diamond()`: el rombo de keyshot en New Status.
   - `GUI_Table.open_status_filter()` abre `StatusFilterPopup`; `_on_status_filter_applied()` guarda y refiltra; `apply_review_filter()` oculta filas con `_row_passes_filter()`; `_load_status_filter()` lee el INI o migra los checkboxes viejos.

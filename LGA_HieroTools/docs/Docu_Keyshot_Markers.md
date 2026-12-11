@@ -21,6 +21,12 @@ PipeSync se ve como el rombo rojo al lado del nombre del shot.
   marker del otro shot. Si el clip de task del shot aparece en dos lugares
   separados, lleva un marker en cada uno.
 
+**Incremental (v1.02).** Los markers propios que ya están en su lugar se
+quedan; sólo se saca y se pone la diferencia (`plan_marker_changes()`). Borrar y
+volver a poner los 75 markers de un timeline en cada Pull costaba 1,5 s con NKS
+congelado. Los rojos ajenos (sin `tag.lga_keyshot`) y los duplicados se siguen
+sacando. Si no hay nada que cambiar no se abre undo.
+
 Además, en la **ventana de resultados del Pull** la celda New Status de un shot
 keyshot lleva el rombo rojo de PipeSync a la derecha (v3.83). Usa la misma
 `load_keyshot_shots()` y el mismo `_resolve_shot_for_keyshot()`, así que rombo y
@@ -85,6 +91,7 @@ Clips sin archivo, efectos y clips cuyo nombre no da proyecto y shot se ignoran.
   - `merge_ranges(ranges)` y `keyshot_ranges(shot_ranges, keyshots)`: se queda con el
     mejor rango de cada shot, une y filtra.
   - `marker_frame(frame_in, frame_out)`: el cuadro del centro.
+  - `plan_marker_changes(existing, desired)`: qué markers sacar y cuáles poner.
   - `is_removable_red_marker(tag)`: la regla de qué se borra.
   - `rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log, undo)`: borra y repinta.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`

@@ -1,12 +1,19 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.84 | Lega
+  LGA_NKS_Flow_Pull v3.85 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.85: NKS quedaba congelado ~11 s al apretar Pull en un timeline de 180
+         shots. Los tags de XYplorer (~5 s) se mandaban shot por shot y, en
+         NKS 16, el Pull esperaba cada hilo con join(), buscando la ventana de
+         XYplorer y releyendo su configuracion en cada shot. Ahora se anotan
+         durante el Pull y salen todos juntos al final, en un solo hilo que no
+         se espera. Los markers de keyshot pasan a incrementales
+         (LGA_NKS_KeyshotMarkers v1.02): ~1,5 s menos.
   v3.84: La tabla lista TODOS los shots procesados, no solo los que
          cambiaron: el filtro de estados no podia mostrar, por ejemplo, los
          Review Dir que ya estaban en Review Dir. Las filas sin cambios llevan
@@ -3661,6 +3668,8 @@ class HieroOperations:
             pass
 
         self.task_mismatches = task_mismatches if 'task_mismatches' in locals() else []
+        # Los tags de XYplorer del Pull salen todos juntos, en un hilo aparte.
+        flush_xyplorer_tags()
 
         # Task CG: detectar streams (disciplinas) presentes en la DB pero sin
         # clip en ningun track _cg_ del timeline, para avisar al usuario.
@@ -4155,94 +4164,79 @@ def _xy_defined_labels(hwnd):
     return labels
 
 
-def _tag_shot_folder_thread(shot_base_path, tag):
-    """Función que ejecuta el tagging de XYplorer en un thread separado para no bloquear Hiero."""
-    debug_print(f"tag_shot_folder_thread started with shot_base_path='{shot_base_path}', tag='{tag}'")
-    if tag is None:
-        debug_print("Tag is None, returning without action")
-        return  # No hacer nada si no hay tag definido para el estado
+# Tags de XYplorer pendientes del Pull en curso: (ruta del shot, label).
+_xy_pending_tags = []
+
+
+def _send_xyplorer_tags(pending):
+    """Manda los tags de un Pull a XYplorer. Corre en un hilo aparte.
+
+    Busca la ventana de XYplorer y sus labels UNA vez para todo el lote. Solo
+    usa ctypes y archivos: nada de Qt ni de la API de Hiero, que no se tocan
+    fuera del hilo principal.
+    """
     try:
-        debug_print("Getting XYplorer window handle...")
         hwnd = get_xy_hwnd()
-        debug_print(f"XYplorer hwnd: {hwnd}")
-        if hwnd:
-            # Un label que el XYplorer de esta maquina no tiene definido hace que
-            # XYplorer abra un cartel "Label X is not defined." por cada shot.
-            # Sin los labels de Lega instalados (o sin poder leerlos) no se etiqueta.
-            labels = _xy_defined_labels(hwnd)
-            if labels is None or tag.lower() not in labels:
-                debug_print(f"XYplorer: label '{tag}' no definido en esta maquina, no se etiqueta {shot_base_path}")
-                return
-            tag_command = f"::tag '{tag}', '{shot_base_path}';"
-            debug_print(f"Sending command to XYplorer: {tag_command}")
-            result = Send_WM_COPYDATA(hwnd, tag_command)
-            debug_print(f"Send_WM_COPYDATA result: {result}")
-            if result:
-                debug_print(f"Tag '{tag}' applied to {shot_base_path}")
-            else:
-                debug_print(f"Failed to apply tag '{tag}' to {shot_base_path}")
-        else:
+        debug_print(f"XYplorer hwnd: {hwnd} ({len(pending)} tags pendientes)")
+        if not hwnd:
             debug_print("XYplorer window not found.")
+            return
+        # Un label que el XYplorer de esta maquina no tiene definido hace que
+        # XYplorer abra un cartel "Label X is not defined." por cada shot.
+        # Sin los labels de Lega instalados (o sin poder leerlos) no se etiqueta.
+        labels = _xy_defined_labels(hwnd)
+        sent = skipped = failed = 0
+        for shot_base_path, tag in pending:
+            if labels is None or tag.lower() not in labels:
+                skipped += 1
+                continue
+            result = Send_WM_COPYDATA(hwnd, f"::tag '{tag}', '{shot_base_path}';")
+            if result:
+                sent += 1
+            else:
+                failed += 1
+                debug_print(f"Failed to apply tag '{tag}' to {shot_base_path}")
+        debug_print(
+            f"XYplorer: {sent} tags aplicados, {skipped} sin label definido, "
+            f"{failed} fallidos"
+        )
     except Exception as e:
-        debug_print(f"Error applying tag in XYplorer: {e}")
+        debug_print(f"Error applying tags in XYplorer: {e}")
 
 
 def tag_shot_folder(shot_base_path, tag):
-    """Inicia el tagging de XYplorer en un thread separado para no bloquear Hiero."""
-    global active_xyplorer_threads, logged_xyplorer_mac_notice
+    """Anota el tag de XYplorer del shot; se manda al terminar el Pull.
 
-    debug_print(f"tag_shot_folder called with shot_base_path='{shot_base_path}', tag='{tag}' - starting thread")
-
-    # En macOS XYplorer no existe, no crear threads ni intentar tags
-    if platform.system() == 'Darwin':
+    Hasta v3.84 cada shot lanzaba su propio hilo y, en NKS 16, el Pull lo
+    esperaba con join(): en la practica corria en el hilo principal, buscando
+    la ventana de XYplorer y releyendo su configuracion en cada shot. Eran ~5 s
+    de NKS congelado en un timeline de 180 shots (medido en el log del Pull).
+    """
+    global logged_xyplorer_mac_notice
+    if tag is None:
+        return
+    # En macOS XYplorer no existe.
+    if platform.system() == "Darwin":
         if not logged_xyplorer_mac_notice:
             debug_print("macOS detectado - XYplorer desactivado (no compatible)")
             logged_xyplorer_mac_notice = True
         return
+    _xy_pending_tags.append((shot_base_path, tag))
 
-    try:
-        # Limpiar threads terminados antes de crear nuevos
-        cleanup_finished_threads()
 
-        # Crear y iniciar un thread separado para el tagging de XYplorer
-        xyplorer_thread = threading.Thread(
-            target=_tag_shot_folder_thread,
-            args=(shot_base_path, tag),
-            daemon=True  # Thread daemon para que termine cuando termine el programa principal
-        )
-        xyplorer_thread.start()
-
-        # Agregar thread a la lista de threads activos
-        active_xyplorer_threads.append(xyplorer_thread)
-
-        # Determinar si debemos esperar al thread (solo Windows/Linux con Hiero 16+)
-        should_wait = False
-
-        try:
-            import hiero
-            if hasattr(hiero, 'core') and hasattr(hiero.core, 'applicationVersion'):
-                version = hiero.core.applicationVersion()
-                if version and version.startswith('16'):
-                    should_wait = True
-                    debug_print(f"Hiero {version} en {platform.system()}, esperando XYplorer thread (PySide6)")
-                else:
-                    debug_print(f"Hiero {version} en {platform.system()}, XYplorer thread started (PySide2)")
-            else:
-                debug_print(f"Versión de Hiero no detectable en {platform.system()}, XYplorer thread started")
-        except Exception as version_check_error:
-            debug_print(f"Error detectando versión Hiero en {platform.system()}: {version_check_error}")
-            debug_print("XYplorer thread started (fallback)")
-
-        # Solo esperar si es necesario
-        if should_wait:
-            xyplorer_thread.join(timeout=5.0)  # Esperar máximo 5 segundos
-            if xyplorer_thread.is_alive():
-                debug_print(f"Timeout esperando al thread XYplorer")
-            else:
-                debug_print(f"Thread XYplorer terminado exitosamente")
-
-    except Exception as e:
-        debug_print(f"Error starting XYplorer tagging thread: {e}")
+def flush_xyplorer_tags():
+    """Manda en UN hilo aparte, sin esperarlo, los tags anotados en el Pull."""
+    global _xy_pending_tags
+    pending, _xy_pending_tags = _xy_pending_tags, []
+    if not pending:
+        return
+    cleanup_finished_threads()
+    thread = threading.Thread(
+        target=_send_xyplorer_tags, args=(pending,), daemon=True
+    )
+    thread.start()
+    active_xyplorer_threads.append(thread)
+    debug_print(f"XYplorer: {len(pending)} tags enviados a un hilo aparte")
 
 
 def cleanup_finished_threads():

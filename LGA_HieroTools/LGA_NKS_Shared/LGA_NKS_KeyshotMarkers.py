@@ -1,11 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_KeyshotMarkers v1.01 | Lega
+  LGA_NKS_KeyshotMarkers v1.02 | Lega
 
   Markers rojos de keyshot en el timeline activo. Los llama el Flow Pull
   al terminar, en cada corrida.
 
+  v1.02: Incremental: los markers propios que ya estan en su lugar se
+         quedan y solo se saca y se pone la diferencia (plan_marker_changes).
+         Borrar y volver a poner los 75 markers de un timeline en cada Pull
+         costaba 1,5 s del hilo principal, con NKS congelado. Si no hay nada
+         que cambiar no se abre ni un undo.
   v1.01: El lugar del shot sale de sus tracks de task (_comp_, _roto_,
          _cleanup_, _cg_ y sus Rev); el EditRef y los demas tracks solo si
          no tiene ninguno. Un bPlate reusado debajo de otro shot le ponia un
@@ -174,6 +179,34 @@ def is_removable_red_marker(tag):
     return icon.rsplit("/", 1)[-1].lower() == "tagred.png"
 
 
+def plan_marker_changes(existing, desired):
+    """Que markers sacar y cuales poner para llegar a `desired`.
+
+    existing: [(tag, nombre, cuadro, es_propio)] de los markers rojos
+    borrables de la secuencia. desired: [(nombre, cuadro)] de los keyshots.
+    Un marker propio (con tag.lga_keyshot) que ya esta en su lugar se queda:
+    borrar y volver a poner los mismos 75 markers en cada Pull costaba 1,5 s
+    del hilo principal (medido en NKS 17). Los rojos ajenos y los duplicados
+    se sacan. Devuelve (tags_a_sacar, [(nombre, cuadro)] a poner).
+    """
+    pending = {}
+    for key in desired:
+        pending[key] = pending.get(key, 0) + 1
+    to_remove = []
+    for tag, name, frame, own in existing:
+        key = (name, frame)
+        if own and pending.get(key, 0) > 0:
+            pending[key] -= 1
+        else:
+            to_remove.append(tag)
+    to_add = []
+    for key in desired:
+        if pending.get(key, 0) > 0:
+            pending[key] -= 1
+            to_add.append(key)
+    return to_remove, to_add
+
+
 def collect_shot_ranges(sequence, resolve_shot, log=_noop_log, task_tracks=()):
     """Recorre todos los clips de video y agrupa (rango, in, out) por shot.
 
@@ -223,7 +256,7 @@ def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log
     """
     import hiero.core
 
-    summary = {"removed": 0, "added": 0, "keyshots_in_timeline": 0, "skipped": None}
+    summary = {"removed": 0, "added": 0, "kept": 0, "keyshots_in_timeline": 0, "skipped": None}
     if sequence is None:
         summary["skipped"] = "sin secuencia activa"
         return summary
@@ -238,28 +271,47 @@ def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log
     )
     summary["keyshots_in_timeline"] = len(ranges_by_shot)
 
-    def _apply():
-        for tag in list(sequence.tags()):
-            if is_removable_red_marker(tag):
-                sequence.removeTag(tag)
-                summary["removed"] += 1
-        for shot_code in sorted(ranges_by_shot):
-            for frame_in, frame_out in ranges_by_shot[shot_code]:
-                tag = hiero.core.Tag(shot_code + KEYSHOT_NAME_SUFFIX, KEYSHOT_ICON)
-                tag.setNote(KEYSHOT_NOTE)
-                tag.metadata().setValue(KEYSHOT_META_KEY, "1")
-                frame = marker_frame(frame_in, frame_out)
-                sequence.addTagToRange(tag, frame, frame)
-                summary["added"] += 1
+    desired = [
+        (shot_code + KEYSHOT_NAME_SUFFIX, marker_frame(frame_in, frame_out))
+        for shot_code in sorted(ranges_by_shot)
+        for frame_in, frame_out in ranges_by_shot[shot_code]
+    ]
+    existing = []
+    for tag in list(sequence.tags()):
+        if not is_removable_red_marker(tag):
+            continue
+        try:
+            frame = int(tag.inTime())
+        except Exception:
+            frame = None
+        existing.append(
+            (tag, tag.name(), frame, _tag_has_key(tag, KEYSHOT_META_KEY))
+        )
+    to_remove, to_add = plan_marker_changes(existing, desired)
+    summary["kept"] = len(existing) - len(to_remove)
 
-    if undo:
+    def _apply():
+        for tag in to_remove:
+            sequence.removeTag(tag)
+            summary["removed"] += 1
+        for name, frame in to_add:
+            tag = hiero.core.Tag(name, KEYSHOT_ICON)
+            tag.setNote(KEYSHOT_NOTE)
+            tag.metadata().setValue(KEYSHOT_META_KEY, "1")
+            sequence.addTagToRange(tag, frame, frame)
+            summary["added"] += 1
+
+    if not to_remove and not to_add:
+        pass  # Todo en su lugar: ni un undo vacio.
+    elif undo:
         with sequence.project().beginUndo(UNDO_NAME):
             _apply()
     else:
         _apply()
 
     log(
-        "[Keyshot] Markers: %d borrados, %d puestos (%d shots keyshot en el timeline, %d en la DB)."
-        % (summary["removed"], summary["added"], summary["keyshots_in_timeline"], len(keyshots))
+        "[Keyshot] Markers: %d borrados, %d puestos, %d ya estaban (%d shots keyshot en el timeline, %d en la DB)."
+        % (summary["removed"], summary["added"], summary["kept"],
+           summary["keyshots_in_timeline"], len(keyshots))
     )
     return summary
