@@ -13,6 +13,8 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.030
+- [improved] La ventana de Flow Pull se abre a la derecha de la pantalla de Nuke Studio, así no tapa el viewer.
+- [new] En la ventana de Flow Pull, los keyshots llevan el rombo rojo de PipeSync a la derecha de su New Status.
 - [improved] En la ventana de Flow Pull, Only in review y Only for me pasan a un icono de filtro que abre la lista de estados, como en PipeSync: elegís qué estados ver, con Shift+click dejás uno solo, y Only in review ahora deja solo los reviews de cada persona.
 - [improved] Al guardar una copia para Nuke 16, `NKS16` va antes del número de versión, tanto en `Rename` como en `Increment version`, así la versión sigue al final del nombre.
 - [new] Flow Pull pone un marker rojo en el centro de cada keyshot del timeline, los mismos shots que llevan el rombo rojo en PipeSync, y los vuelve a ubicar en cada Pull si el corte se movió.

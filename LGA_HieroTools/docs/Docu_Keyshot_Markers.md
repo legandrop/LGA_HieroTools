@@ -21,6 +21,11 @@ PipeSync se ve como el rombo rojo al lado del nombre del shot.
   marker del otro shot. Si el clip de task del shot aparece en dos lugares
   separados, lleva un marker en cada uno.
 
+Además, en la **ventana de resultados del Pull** la celda New Status de un shot
+keyshot lleva el rombo rojo de PipeSync a la derecha (v3.83). Usa la misma
+`load_keyshot_shots()` y el mismo `_resolve_shot_for_keyshot()`, así que rombo y
+marker coinciden siempre. Detalle en `LGA_NKS_Flow_Rev_Panel_README.md`.
+
 ## Por qué así
 
 - **Marker de secuencia, no tag de clip.** El Pull borra todos los tags de cada clip
@@ -90,6 +95,7 @@ Clips sin archivo, efectos y clips cuyo nombre no da proyecto y shot se ignoran.
     panel recarga el Pull pero no sus imports, y sin eso un cambio en el módulo no
     entraba hasta reiniciar NKS (el Pull nuevo fallaba contra la firma vieja).
   - `_resolve_shot_for_keyshot(file_path)`: el parseo de proyecto y shot del Pull.
+  - `GUI_Table.is_keyshot_file()` y `ColorMixDelegate.paint_keyshot_diamond()`: el rombo de la celda New Status.
   - `TASK_EXR_TRACKS` (más sus `Rev`) se pasa como `task_tracks`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`
   - `get_pipesync_db_path("pipesync_stats.db")`: la DB del contexto activo.

@@ -28,8 +28,24 @@ nueva.
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).
 
-   **Filtro de estados (v3.82).** En el header, entre **Shot Info** y **Keep on
-   top**, un icono de filtro abre un popup copiado del filtro de Tasks de
+   **Dónde se abre (v3.83).** Contra el borde derecho de la pantalla de NKS
+   (la de `hiero.ui.mainWindow()`, no la primaria), centrada en alto. El Shot
+   Info se abre contra el izquierdo: así el viewer, al centro, queda libre.
+   `adjust_window_size()` la ubica antes del show con el ancho del contenido y
+   `snap_to_right()` la corrige después del show con `frameGeometry()`, que
+   recién ahí incluye la barra de título y los bordes. Un Apply del filtro no
+   la mueve: solo la corre si se sale de la pantalla.
+
+   **Rombo de keyshot (v3.83).** En los shots que PipeSync marca como keyshot,
+   la celda New Status lleva el rombo rojo del Prod tab de PipeSync (`#FF4444`,
+   9 px) a la derecha, con 8 px de aire al borde. El dato sale de
+   `load_keyshot_shots()`, la misma consulta que los markers rojos, leída una
+   vez por ventana; sin DB no hay rombos. Lo dibuja `ColorMixDelegate`, también
+   en la fila seleccionada. Con algún keyshot en la tabla, la columna suma el
+   ancho del rombo a los dos lados: el texto va centrado y si no se le encima.
+
+   **Filtro de estados (v3.82).** En el header, último a la derecha (después de
+   **Shot Info** y **Keep on top**, v3.83), un icono de filtro abre un popup copiado del filtro de Tasks de
    PipeSync (`ShotsFilter::setupUIFilterMenu`): los estados de task del sitio
    de Flow del contexto activo, en el orden de Flow (`get_task_status_codes`),
    cada uno con el punto del color de la celda New Status y cuántas filas del
@@ -214,6 +230,8 @@ Esas responsabilidades pertenecen a Flow | S3 y Assignee.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
   - `FPT_Hiero()` y `ShotGridManager` resuelven consulta, comparación y aplicación al timeline.
   - `pintar_markers_keyshot()` reconstruye los markers de keyshot al final de cada Pull.
+  - `GUI_Table.snap_to_right()` y `_host_screen_geometry()`: la ventana contra el borde derecho de la pantalla de NKS.
+  - `GUI_Table.is_keyshot_file()` / `_row_is_keyshot()` y `ColorMixDelegate.paint_keyshot_diamond()`: el rombo de keyshot en New Status.
   - `GUI_Table.open_status_filter()` abre `StatusFilterPopup`; `_on_status_filter_applied()` guarda y refiltra; `apply_review_filter()` oculta filas con `_row_passes_filter()`; `_load_status_filter()` lee el INI o migra los checkboxes viejos.
   - `StatusFilterPopup` (con `_ShiftSoloFilter` y `_RowCheckBox`): el popup, los atajos `_apply_preset()` / `_sync_presets()` y `solo_status()`.
   - `_load_window_text()` / `_save_window_text()` y `_load_window_setting()` / `_save_window_setting()`: persistencia en `FlowPull.ini`.

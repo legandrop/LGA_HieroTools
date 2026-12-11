@@ -60,7 +60,9 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
   Clicking a result row jumps to that shot. With **Shot Info** ticked, it also
   shows Shot Info for that shot and task, and the results window keeps the
   focus.
-  The **filter** icon opens the list of task statuses (the same one as in
+  The window opens against the right edge of the Nuke Studio screen, leaving
+  the viewer free. The **filter** icon, at the right of the header, opens the
+  list of task statuses (the same one as in
   PipeSync, with the statuses of the current context and how many shots are in
   each). Tick the statuses you want to see and press **Apply**; Shift+click a
   status to show only that one. **Only in review** (the default) keeps just
@@ -72,7 +74,8 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
   between pulls and sessions.
   Every pull also puts a red marker in the middle of each keyshot of the
   timeline (the shots with the red diamond in PipeSync), rebuilt from scratch
-  each time so they follow the shots if the edit moves.
+  each time so they follow the shots if the edit moves. Keyshots also show
+  that red diamond at the right of their **New Status** cell.
   Each row has a download cell next to **v_NKS**: clicking it downloads the
   latest version of that row's clip from Wasabi S3, the same as **Download
   Clip** in the Flow S3 panel, without selecting the row or the clip in the

@@ -1,12 +1,20 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.82 | Lega
+  LGA_NKS_Flow_Pull v3.83 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.83: El icono de filtro pasa a ir ultimo, a la derecha de Shot Info y
+         Keep on top. La ventana se abre contra el borde derecho de la
+         pantalla de NKS, centrada en alto (el Shot Info va a la izquierda):
+         el viewer del centro queda libre. Antes se abria centrada.
+         Rombo rojo de keyshot (el de PipeSync) a la derecha de la celda New
+         Status en los shots keyshot, leidos de pipesync_stats.db con la misma
+         consulta que los markers rojos; la columna suma aire a los dos lados
+         para que el texto centrado no se encime con el rombo.
   v3.82: Los checkboxes "Only in review" y "Only for me" del header pasan a un
          icono de filtro (el de PipeSync) que abre un popup copiado del filtro
          de Tasks de PipeSync: los estados del contexto (studio o client) con
@@ -1184,6 +1192,24 @@ _FILTER_ICON_ACTIVE = os.path.join(_ICONS_DIR, "filter_active.svg")
 _FILTER_ICON_SIZE = 14
 
 
+def _host_screen_geometry():
+    """Area util (sin la barra de tareas) del monitor donde esta NKS.
+
+    Mismo criterio que el Shot Info (LGA_NKS_Flow_Shot_info): la pantalla de
+    la ventana principal del host, no la primaria.
+    """
+    screen = None
+    try:
+        main_window = hiero.ui.mainWindow()
+        handle = main_window.windowHandle() if main_window is not None else None
+        screen = handle.screen() if handle is not None else None
+    except Exception:
+        screen = None
+    if screen is None:
+        screen = QtWidgets.QApplication.primaryScreen()
+    return screen.availableGeometry()
+
+
 def _normalize_status_code(code):
     code = str(code or "").strip().lower()
     return _STATUS_FILTER_ALIASES.get(code, code)
@@ -1269,6 +1295,15 @@ _TOOLTIPS = {
 _COL_V_FLOW = 2
 _COL_V_NKS = 3
 _COL_DOWNLOAD = 4
+_COL_NEW_STATUS = 6
+
+# Rombo de keyshot en la celda New Status: el mismo de la tabla del Prod tab
+# de PipeSync (ShotMarks::paintKeyshotDiamond): rojo #FF4444, cuadrado de 9 px.
+# Es DATA (marca de keyshot), no color de control.
+_KEYSHOT_COLOR = "#FF4444"
+_KEYSHOT_DIAMOND_SIZE = 9
+_KEYSHOT_RIGHT_PAD = 8  # aire entre el rombo y el borde derecho de la celda
+_KEYSHOT_CELL_ROOM = _KEYSHOT_DIAMOND_SIZE + _KEYSHOT_RIGHT_PAD
 
 # Flecha de descarga, el mismo glifo que el boton de EXR Publish de PipeSync
 # (download.svg, viewBox 358). Se dibuja con QPainter para no viajar un SVG
@@ -1840,6 +1875,8 @@ class GUI_Table(QtWidgets.QDialog):
             c for c in self._filter_codes if c in self._my_review_codes
         }
         self._status_filter = self._load_status_filter()
+        # Keyshots de PipeSync, leidos al agregar la primera fila.
+        self._keyshot_set = None
         self.initUI()
         register_flow_pull_window(self)
         self.last_selected_index = (
@@ -1855,7 +1892,9 @@ class GUI_Table(QtWidgets.QDialog):
             self.table.setRowCount(0)
             self.row_background_colors = []
             self.row_navigation_data = []
-            delegate = ColorMixDelegate(self.table, self.row_background_colors)
+            delegate = ColorMixDelegate(
+                self.table, self.row_background_colors, self._row_is_keyshot
+            )
             self.table.setItemDelegate(delegate)
             changes_exist = self.hiero_ops.process_selected_clips(
                 self.table, self.sg_manager
@@ -1881,6 +1920,7 @@ class GUI_Table(QtWidgets.QDialog):
                 self.apply_review_filter()
                 self.adjust_window_size()
                 self.show()
+                self.snap_to_right()
                 # Estado inicial de "always on top" via Win32. Se difiere con
                 # singleShot(0) para que corra DESPUES de que Qt termine de procesar
                 # el show (si no, Qt reposiciona la ventana y pisa el topmost).
@@ -2209,20 +2249,7 @@ class GUI_Table(QtWidgets.QDialog):
             lambda checked: _save_window_setting("shot_info", checked)
         )
         header_row.addWidget(self.shot_info_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
-        # Aire antes del filtro: Shot Info es otra cosa.
-        header_row.addSpacing(Metric.SPACING * 2)
-        # Filtro de vista: un icono que abre el popup de estados (el de Tasks
-        # de PipeSync). Reemplaza a los checkboxes "Only in review" y "Only for
-        # me", que ahora viven adentro del popup.
-        self.filter_btn = QtWidgets.QPushButton()
-        self.filter_btn.setStyleSheet(Style.BTN_ICON)
-        self.filter_btn.setIconSize(QtCore.QSize(_FILTER_ICON_SIZE, _FILTER_ICON_SIZE))
-        self.filter_btn.setFixedSize(28, 24)
-        self.filter_btn.setCursor(Qt.PointingHandCursor)
-        self.filter_btn.clicked.connect(self.open_status_filter)
-        header_row.addWidget(self.filter_btn, 0, Qt.AlignRight | Qt.AlignVCenter)
-        self._update_filter_button()
-        # Mas aire despues del filtro: lo que sigue es opcion de la ventana.
+        # Aire entre los dos checkboxes.
         header_row.addSpacing(Metric.SPACING * 2)
         self.keep_on_top_chk = QtWidgets.QCheckBox("Keep on top")
         # Checkbox con texto: lgaLabeled le da aire entre el cuadrito y la
@@ -2233,6 +2260,18 @@ class GUI_Table(QtWidgets.QDialog):
             lambda _state: self._set_keep_on_top(self.keep_on_top_chk.isChecked())
         )
         header_row.addWidget(self.keep_on_top_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
+        # El filtro va ultimo, a la derecha de los checkboxes. Es un icono que
+        # abre el popup de estados (el de Tasks de PipeSync) y reemplaza a los
+        # checkboxes "Only in review" y "Only for me", que viven en el popup.
+        header_row.addSpacing(Metric.SPACING * 2)
+        self.filter_btn = QtWidgets.QPushButton()
+        self.filter_btn.setStyleSheet(Style.BTN_ICON)
+        self.filter_btn.setIconSize(QtCore.QSize(_FILTER_ICON_SIZE, _FILTER_ICON_SIZE))
+        self.filter_btn.setFixedSize(28, 24)
+        self.filter_btn.setCursor(Qt.PointingHandCursor)
+        self.filter_btn.clicked.connect(self.open_status_filter)
+        header_row.addWidget(self.filter_btn, 0, Qt.AlignRight | Qt.AlignVCenter)
+        self._update_filter_button()
         layout.addLayout(header_row)
 
         self.table = QTableWidget(0, 7, self)
@@ -2279,7 +2318,9 @@ class GUI_Table(QtWidgets.QDialog):
             + Style.SCROLLBAR
         )
         # Asigna el delegado personalizado
-        delegate = ColorMixDelegate(self.table, self.row_background_colors)
+        delegate = ColorMixDelegate(
+            self.table, self.row_background_colors, self._row_is_keyshot
+        )
         self.table.setItemDelegate(delegate)
         # Minimo explicito de 1 px: sin minimo propio Qt usa el minimumSizeHint
         # del scroll area, mas alto que una fila, y una tabla de UNA fila
@@ -2356,6 +2397,46 @@ class GUI_Table(QtWidgets.QDialog):
         if _load_window_setting("only_in_review") and self._filter_review:
             return set(self._filter_review)
         return codes
+
+    # -- keyshot -------------------------------------------------------------
+    def _keyshot_shots(self):
+        """(proyecto, shot) en minusculas de los keyshots de PipeSync.
+
+        Se lee una vez por ventana, de la misma DB y con la misma consulta que
+        los markers rojos (LGA_NKS_KeyshotMarkers.load_keyshot_shots). Sin DB
+        legible queda vacio: la tabla se ve igual, sin rombos.
+        """
+        if self._keyshot_set is None:
+            self._keyshot_set = set()
+            try:
+                import LGA_NKS_Shared.LGA_NKS_KeyshotMarkers as keyshot_markers
+
+                found = keyshot_markers.load_keyshot_shots(
+                    get_pipesync_db_path("pipesync_stats.db")
+                )
+                self._keyshot_set = found or set()
+                debug_print(f"[Keyshot] {len(self._keyshot_set)} shots keyshot en la DB")
+            except Exception as e:
+                debug_print(f"[Keyshot] No se pudo leer los keyshots: {e}")
+        return self._keyshot_set
+
+    def is_keyshot_file(self, file_path):
+        if not file_path:
+            return False
+        try:
+            resolved = _resolve_shot_for_keyshot(file_path)
+        except Exception as e:
+            debug_print(f"[Keyshot] No se pudo resolver el shot de {file_path}: {e}")
+            return False
+        if not resolved:
+            return False
+        key = tuple(str(part).strip().lower() for part in resolved)
+        return key in self._keyshot_shots()
+
+    def _row_is_keyshot(self, row):
+        if row >= len(self.row_navigation_data):
+            return False
+        return bool(self.row_navigation_data[row].get("keyshot"))
 
     def _filter_is_active(self):
         return self._status_filter != set(self._filter_codes)
@@ -2597,6 +2678,13 @@ class GUI_Table(QtWidgets.QDialog):
         # corrige si la ventana nueva se sale de la pantalla.
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.resizeColumnsToContents()
+        if any(self._row_is_keyshot(r) for r in range(self.table.rowCount())):
+            # Aire para el rombo de keyshot a los DOS lados: el texto va
+            # centrado y el rombo, a la derecha; sin el aire se le encima.
+            self.table.setColumnWidth(
+                _COL_NEW_STATUS,
+                self.table.columnWidth(_COL_NEW_STATUS) + 2 * _KEYSHOT_CELL_ROOM,
+            )
         width = self.table.verticalHeader().width() - 30
         for i in range(self.table.columnCount()):
             width += self.table.columnWidth(i) + 20
@@ -2615,16 +2703,15 @@ class GUI_Table(QtWidgets.QDialog):
         checkbox_w = (
             self.shot_info_chk.sizeHint().width()
             + Metric.SPACING * 2
-            + self.filter_btn.width()
-            + Metric.SPACING * 2
             + self.keep_on_top_chk.sizeHint().width()
+            + Metric.SPACING * 2
+            + self.filter_btn.width()
         )
         header_spacing = 12
         min_content_w = title_w + checkbox_w + header_spacing + layout_hmargins
         width = max(width, min_content_w)
 
-        screen = QApplication.primaryScreen()
-        screen_rect = screen.availableGeometry()
+        screen_rect = _host_screen_geometry()
         max_width = screen_rect.width() * 0.8
         final_width = min(width, max_width)
 
@@ -2673,9 +2760,13 @@ class GUI_Table(QtWidgets.QDialog):
             f"tabla_real={self.table.height()} viewport={self.table.viewport().height()}"
         )
         if recenter:
+            # Contra el borde derecho de la pantalla de NKS, centrada en alto:
+            # el viewer, al centro, queda libre (el Shot Info va a la izquierda).
+            # El marco todavia no existe antes del primer show: snap_to_right()
+            # vuelve a calcularlo con el marco real despues del show.
             self.move(
-                (screen_rect.width() - final_width) // 2,
-                (screen_rect.height() - final_height) // 2,
+                screen_rect.left() + screen_rect.width() - int(final_width),
+                screen_rect.top() + (screen_rect.height() - int(final_height)) // 2,
             )
             return
         # Sin recentrar: si al crecer se sale por abajo o por la derecha, se sube
@@ -2687,6 +2778,25 @@ class GUI_Table(QtWidgets.QDialog):
         y = max(y, screen_rect.top())
         if (x, y) != (frame.x(), frame.y()):
             self.move(x, y)
+
+    def snap_to_right(self):
+        """Pega el MARCO de la ventana al borde derecho de la pantalla de NKS.
+
+        Se llama despues del show: recien ahi frameGeometry incluye la barra
+        de titulo y los bordes, y el x calculado antes con el ancho del
+        contenido dejaba el marco asomando del borde.
+        """
+        area = _host_screen_geometry()
+        frame = self.frameGeometry()
+        x = area.left() + area.width() - frame.width()
+        y = area.top() + max(0, (area.height() - frame.height()) // 2)
+        if (x, y) != (frame.x(), frame.y()):
+            self.move(x, y)
+        debug_print(
+            f"[WindowSize] snap_to_right: area={area.x()},{area.y()} "
+            f"{area.width()}x{area.height()} marco={frame.width()}x{frame.height()} "
+            f"-> ({x}, {y})"
+        )
 
     def keyPressEvent(self, event):
         """Cierra la ventana cuando se presiona la tecla ESC."""
@@ -2705,14 +2815,49 @@ class GUI_Table(QtWidgets.QDialog):
 
 class ColorMixDelegate(QStyledItemDelegate):
     def __init__(
-        self, table_widget, background_colors, mix_color=(88, 88, 88), parent=None
+        self,
+        table_widget,
+        background_colors,
+        is_keyshot_row=None,
+        mix_color=(88, 88, 88),
+        parent=None,
     ):
         super(ColorMixDelegate, self).__init__(parent)
         self.table_widget = table_widget
         self.background_colors = background_colors
+        self.is_keyshot_row = is_keyshot_row
         self.mix_color = mix_color
 
     def paint(self, painter, option, index):
+        self._paint_cell(painter, option, index)
+        if (
+            index.column() == _COL_NEW_STATUS
+            and self.is_keyshot_row
+            and self.is_keyshot_row(index.row())
+        ):
+            self.paint_keyshot_diamond(painter, option.rect)
+
+    @staticmethod
+    def paint_keyshot_diamond(painter, cell_rect):
+        """Rombo rojo de keyshot, a la derecha de la celda y centrado en alto."""
+        size = float(_KEYSHOT_DIAMOND_SIZE)
+        half = size / 2.0
+        cx = cell_rect.right() + 1 - _KEYSHOT_RIGHT_PAD - half
+        cy = cell_rect.top() + cell_rect.height() / 2.0
+        path = QtGui.QPainterPath()
+        path.moveTo(cx, cy - half)
+        path.lineTo(cx + half, cy)
+        path.lineTo(cx, cy + half)
+        path.lineTo(cx - half, cy)
+        path.closeSubpath()
+        painter.save()
+        painter.setRenderHint(QtGui.QPainter.Antialiasing, True)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor(_KEYSHOT_COLOR))
+        painter.drawPath(path)
+        painter.restore()
+
+    def _paint_cell(self, painter, option, index):
         if not (option.state & QStyle.State_Selected):
             super(ColorMixDelegate, self).paint(painter, option, index)
             return
@@ -2924,6 +3069,8 @@ class HieroOperations:
                 "timeline_out": timeline_out,
                 # Codigo de Flow del New Status; decide si el click abre Shot Info.
                 "status_code": status_code,
+                # Shot keyshot de PipeSync: rombo rojo en la celda New Status.
+                "keyshot": gui_table.is_keyshot_file(file_path),
             }
         )
         table.resizeColumnsToContents()
