@@ -60,13 +60,16 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
   Clicking a result row jumps to that shot. With **Shot Info** ticked, it also
   shows Shot Info for that shot and task, and the results window keeps the
   focus.
-  **Only in review** (on by default) lists only the shots whose New Status is a
-  review; untick it to see every change. **Only for me** narrows it to the
-  shots waiting for your own review (Lega sees Review Lega, Sebas sees Review
-  Sebas). If the filters leave nothing to show, a message replaces the table.
-  Both only filter the list: the pull updates all clips either way.
-  All the checkboxes, including **Shot Info** and **Keep on top**, are
-  remembered between pulls and sessions.
+  The **filter** icon opens the list of task statuses (the same one as in
+  PipeSync, with the statuses of the current context and how many shots are in
+  each). Tick the statuses you want to see and press **Apply**; Shift+click a
+  status to show only that one. **Only in review** (the default) keeps just
+  the per-person reviews (Review Lega, Review Javi, Review Juano, Review
+  Charly...), and **Only for me** just your own. The icon turns colored while
+  some status is hidden. If the filter leaves nothing to show, a message
+  replaces the table. It only filters the list: the pull updates all clips
+  either way. The filter, **Shot Info** and **Keep on top** are remembered
+  between pulls and sessions.
   Every pull also puts a red marker in the middle of each keyshot of the
   timeline (the shots with the red diamond in PipeSync), rebuilt from scratch
   each time so they follow the shots if the edit moves.

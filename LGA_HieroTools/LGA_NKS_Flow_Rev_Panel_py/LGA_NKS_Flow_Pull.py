@@ -1,11 +1,24 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.81 | Lega
+  LGA_NKS_Flow_Pull v3.82 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
+
+  v3.82: Los checkboxes "Only in review" y "Only for me" del header pasan a un
+         icono de filtro (el de PipeSync) que abre un popup copiado del filtro
+         de Tasks de PipeSync: los estados del contexto (studio o client) con
+         su color, separados por grupo y con cuantas filas del Pull hay en
+         cada uno; Shift+click deja un estado solo; nada se aplica hasta
+         Apply. Arriba quedan los dos atajos: Only in review deja solo los
+         reviews por persona y Only for me solo el propio; son excluyentes y
+         cada uno se tilda solo si la lista es exactamente la suya. El filtro
+         se guarda por contexto en FlowPull.ini (status_filter_<modo>); quien
+         no tiene uno arranca con lo que tenian los checkboxes viejos. Antes
+         "Only in review" buscaba la palabra "review" en el nombre y dejaba
+         pasar Review Hold, Review Dir y Review Prod.
 
   v3.81: Al terminar, en cada Pull, reconstruye los markers rojos de keyshot
          del timeline entero (LGA_NKS_KeyshotMarkers): borra los rojos y pone
@@ -637,8 +650,10 @@ from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
+    PERSONAL_REVIEW_CODES,
     get_personal_review_colors,
     get_status_info,
+    get_task_status_codes,
     get_task_status_dict,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
@@ -649,7 +664,10 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     apply_ui_font,
     semibold_css,
 )
-from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import (
+    refresh_custom_tooltip,
+    set_custom_tooltip,
+)
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 QApplication = QtWidgets.QApplication
 QWidget = QtWidgets.QWidget
@@ -1123,8 +1141,10 @@ _FLOWPULL_CONFIG_DIR_NAME = "LGA"
 _FLOWPULL_CONFIG_SUBDIR_NAME = "HieroTools"
 _FLOWPULL_CONFIG_FILE_NAME = "FlowPull.ini"
 _FLOWPULL_SECTION = "FlowPullWindow"
-# Los tres checkboxes del header persisten igual: clave del INI -> valor con el
-# que arranca quien todavia no lo toco nunca.
+# Los checkboxes del header persisten igual: clave del INI -> valor con el
+# que arranca quien todavia no lo toco nunca. only_in_review y only_for_me ya no
+# son checkboxes (v3.82, pasaron al popup del filtro): se leen solo una vez, para
+# armar el filtro de estados de quien todavia no tiene uno guardado.
 _FLOWPULL_DEFAULTS = {
     "keep_on_top": True,
     "only_in_review": True,
@@ -1140,28 +1160,80 @@ _TITLE_PROJECT_COLOR = UIColor.INFO
 _TITLE_SEP_COLOR = UIColor.PATH_SEPARATOR
 _TITLE_SEQ_COLOR = UIColor.ENTITY
 
-# Palabra que tiene que aparecer en el New Status para que la fila se vea con
-# "Only in review" prendido. Se compara contra el nombre visible (sin distinguir
-# mayusculas), no contra el codigo de Flow: asi entra cualquier estado nuevo de
-# review sin tocar una lista de codigos.
-_REVIEW_STATUS_WORD = "review"
+# ── Filtro de estados (popup del icono de filtro) ─────────────────────────────
+# La lista de estados del popup es la del sitio de Flow del contexto activo
+# (studio o client), en el orden de Flow y de PipeSync. Lo elegido se guarda
+# por contexto en FlowPull.ini: cada sitio tiene sus propios estados.
+_STATUS_FILTER_KEY = "status_filter_{mode}"
+# Codigos que la DB puede traer con otro nombre para el mismo estado.
+_STATUS_FILTER_ALIASES = {"review_charly": "revcha", "pbshed": "check"}
+# Grupos del popup, separados por una linea, como en PipeSync
+# (StatusContextPolicy::statusGroup): sin empezar / en el estudio / afuera.
+_STATUS_GROUP_NOT_STARTED = ("noread", "omit")
+_STATUS_GROUP_IN_STUDIO = (
+    "ready", "progre", "corr", "rev_su", "revcha", "revjua", "revjav",
+    "revleg", "revhld",
+)
+# Iconos del boton de filtro: los mismos de PipeSync. El activo (degradado)
+# avisa que hay estados ocultos.
+_ICONS_DIR = os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "LGA_NKS_Shared", "icons"
+)
+_FILTER_ICON = os.path.join(_ICONS_DIR, "filter.svg")
+_FILTER_ICON_ACTIVE = os.path.join(_ICONS_DIR, "filter_active.svg")
+_FILTER_ICON_SIZE = 14
+
+
+def _normalize_status_code(code):
+    code = str(code or "").strip().lower()
+    return _STATUS_FILTER_ALIASES.get(code, code)
+
+
+def _status_group(code):
+    if code in _STATUS_GROUP_NOT_STARTED:
+        return 0
+    return 1 if code in _STATUS_GROUP_IN_STUDIO else 2
+
+
+def _status_filter_codes(mode):
+    """Estados del popup para el contexto, en el orden del sitio de Flow."""
+    return list(get_task_status_codes(mode))
+
+
+def _status_filter_review_codes(mode):
+    """Lo que deja "Only in review": los reviews por persona del contexto."""
+    return [c for c in _status_filter_codes(mode) if c in PERSONAL_REVIEW_CODES]
+
 
 # Tooltips de la ventana, fuera del widget para que pasar a bilingue sea un
 # cambio de datos. Se muestran con el tooltip propio de los packs
 # (set_custom_tooltip), nunca con el nativo. Formato de las apps LGA: una
 # oracion por renglon (<br>), y sin rotulo "Click:" cuando hay una sola accion.
 _TOOLTIPS = {
+    # {current}: resumen de lo que se ve.
+    "status_filter": {
+        "es": (
+            "Filtra los shots por su New Status.<br>"
+            "Ahora: {current}."
+        ),
+    },
+    "status_filter_row": {
+        "es": (
+            "Click: suma o saca este estado.<br>"
+            "Shift+click: deja solo este estado."
+        ),
+    },
     "only_in_review": {
         "es": (
-            "Muestra solo los shots cuyo New Status es un review<br>"
-            "(Review Lega, Review Hold, etc.).<br>"
+            "Deja solo los reviews por persona<br>"
+            "(Review Lega, Review Javi, Review Juano, etc.).<br>"
             "Es solo la vista: el Pull actualiza todos los clips igual."
         ),
     },
     "only_for_me": {
         "es": (
-            "Muestra solo los shots cuyo New Status es tu review<br>"
-            "(Lega ve Review Lega, Sebas ve Review Sebas).<br>"
+            "Deja solo tu review<br>"
+            "(Lega ve Review Lega, Javi ve Review Javi).<br>"
             "El usuario sale del perfil de PipeSync."
         ),
     },
@@ -1241,24 +1313,24 @@ _DOWNLOAD_CLIP_SCRIPT = os.path.join(
     "LGA_NKS_FileManagerS3_DownloadClip.py",
 )
 
-# Mensaje que reemplaza a la tabla cuando los filtros no dejan ninguna fila.
-# (titulo, detalle). {n}: filas que apareceran al destildar; {s}: plural de {n}.
-# El detalle dice QUE destildar: desde ese mensaje es lo unico que queda por hacer.
+# Mensaje que reemplaza a la tabla cuando el filtro no deja ninguna fila.
+# (titulo, detalle). {n}: filas que estan ocultas; {s}: plural de {n}.
+# El detalle dice donde se cambia: desde ese mensaje es lo unico que queda.
 _EMPTY_STATE_TEXTS = {
-    # Only for me prendido y hay otros cambios que ese filtro tapa.
+    # El filtro es exactamente "Only for me".
     "me": (
         "Nothing waiting for your review",
-        "Untick Only for me to see the other {n} change{s}.",
+        "Open the filter to see the other {n} change{s}.",
     ),
-    # Los dos prendidos y tampoco hay reviews de otros: destildar uno no alcanza.
-    "me_both": (
-        "Nothing waiting for your review",
-        "Untick both filters to see the other {n} change{s}.",
-    ),
-    # Solo Only in review, y el Pull no trajo ningun review.
+    # El filtro es exactamente "Only in review".
     "review": (
         "Nothing waiting for review",
-        "Untick Only in review to see the other {n} change{s}.",
+        "Open the filter to see the other {n} change{s}.",
+    ),
+    # Cualquier otra combinacion de estados.
+    "custom": (
+        "No shots in the selected statuses",
+        "Open the filter to see the other {n} change{s}.",
     ),
 }
 
@@ -1307,6 +1379,24 @@ def _load_window_setting(key):
 
 def _save_window_setting(key, value):
     """Guarda un checkbox de la ventana sin pisar las otras claves del INI."""
+    _save_window_text(key, "true" if value else "false")
+
+
+def _load_window_text(key):
+    """Lee un valor de texto de la ventana; None si nunca se guardo."""
+    try:
+        cfg = configparser.ConfigParser()
+        p = _flowpull_settings_path()
+        if p.exists():
+            cfg.read(str(p), encoding="utf-8")
+        return cfg.get(_FLOWPULL_SECTION, key, fallback=None)
+    except Exception as e:
+        debug_print(f"[Settings] No se pudo leer {key}: {e}")
+        return None
+
+
+def _save_window_text(key, value):
+    """Guarda un valor de la ventana sin pisar las otras claves del INI."""
     try:
         p = _flowpull_settings_path()
         cfg = configparser.ConfigParser()
@@ -1314,11 +1404,11 @@ def _save_window_setting(key, value):
             cfg.read(str(p), encoding="utf-8")
         if not cfg.has_section(_FLOWPULL_SECTION):
             cfg.add_section(_FLOWPULL_SECTION)
-        cfg.set(_FLOWPULL_SECTION, key, "true" if value else "false")
+        cfg.set(_FLOWPULL_SECTION, key, str(value))
         p.parent.mkdir(parents=True, exist_ok=True)
         with open(str(p), "w", encoding="utf-8") as fh:
             cfg.write(fh)
-        debug_print(f"[Settings] {key}={bool(value)} guardado en {p}")
+        debug_print(f"[Settings] {key}={value} guardado en {p}")
     except Exception as e:
         debug_print(f"[Settings] No se pudo guardar {key}: {e}")
 
@@ -1478,6 +1568,249 @@ def _shots_not_found_message(not_found, sg_manager, max_names=8):
     )
 
 
+class _ShiftSoloFilter(QtCore.QObject):
+    """Shift+click en el checkbox de un estado lo deja SOLO (apaga el resto).
+
+    Copia del CheckboxEventFilter del filtro de Tasks de PipeSync, sin la otra
+    mitad (Shift+click sobre el unico prendido volvia a prender todos): Lega no
+    quiere nunca "todos" desde el Shift. Se consume el press, asi que el
+    release no llega a togglear el checkbox.
+    """
+
+    def __init__(self, popup):
+        super(_ShiftSoloFilter, self).__init__(popup)
+        self._popup = popup
+
+    def eventFilter(self, obj, event):
+        if event.type() in (
+            QtCore.QEvent.MouseButtonPress,
+            QtCore.QEvent.MouseButtonDblClick,
+        ) and (event.modifiers() & Qt.ShiftModifier):
+            code = obj.property("lgaStatusCode")
+            if code:
+                self._popup.solo_status(str(code))
+                return True
+        return super(_ShiftSoloFilter, self).eventFilter(obj, event)
+
+
+class _RowCheckBox(QtWidgets.QCheckBox):
+    """Checkbox del popup que se toglea con un click en todo su ancho.
+
+    El de Qt solo acepta el click sobre el cuadrito y el texto; en el popup el
+    checkbox se estira hasta la cantidad y un click en ese hueco no hacia nada.
+    """
+
+    def hitButton(self, pos):
+        return self.rect().contains(pos)
+
+
+class StatusFilterPopup(QtWidgets.QFrame):
+    """Popup del icono de filtro: la ventanita de Tasks de PipeSync.
+
+    Arriba los dos atajos (Only in review, Only for me), que pisan la lista;
+    abajo los estados del contexto con su color y cuantas filas del Pull hay en
+    cada uno. Como en PipeSync, nada se aplica hasta Apply: cerrar el popup sin
+    Apply descarta lo tocado.
+
+    Es una ventana Qt.Popup hija del Pull: se cierra sola al hacer click afuera,
+    y al ser ventana "owned" queda arriba del Pull aunque este sea topmost.
+    """
+
+    def __init__(self, owner, codes, checked, counts, review_codes, my_codes, on_apply):
+        super(StatusFilterPopup, self).__init__(owner, Qt.Popup)
+        self.setObjectName("pullStatusFilter")
+        self._codes = list(codes)
+        self._review_set = set(review_codes)
+        self._my_set = set(my_codes)
+        self._on_apply = on_apply
+        self._checks = {}
+
+        # Style.FORM pinta todo en WINDOW; las filas y sus hijos van
+        # transparentes para que el hover de la fila se vea entero.
+        self.setStyleSheet(
+            Style.FORM
+            + "QFrame#pullStatusFilter { border: 1px solid %(border)s; }"
+            " QWidget#pullFilterRow { background: transparent;"
+            " border-radius: %(radius)dpx; }"
+            " QWidget#pullFilterRow:hover { background-color: %(hover)s; }"
+            " QWidget#pullFilterRow QCheckBox, QWidget#pullFilterRow QLabel"
+            " { background: transparent; }"
+            " QLabel#pullFilterCount { color: %(count)s; }"
+            " QFrame#pullFilterCountBar { background-color: %(bar)s; }"
+            " QFrame#pullFilterLine { background-color: %(bar)s; }"
+            % {
+                "border": UIColor.BORDER_STRONG,
+                "radius": Metric.RADIUS_SMALL,
+                "hover": UIColor.SURFACE_HOVER,
+                "count": UIColor.TEXT_DIM,
+                "bar": UIColor.BORDER_STRONG,
+            }
+        )
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(10, 10, 10, 10)
+        layout.setSpacing(0)
+
+        self.only_review_chk = self._add_row(layout, "Only in review", None, None)
+        set_custom_tooltip(self.only_review_chk, _tooltip("only_in_review"))
+        self.only_review_chk.setEnabled(bool(self._review_set))
+        self.only_review_chk.clicked.connect(
+            lambda on: self._apply_preset(self._review_set, on)
+        )
+        self.only_me_chk = self._add_row(layout, "Only for me", None, None)
+        if self._my_set:
+            set_custom_tooltip(self.only_me_chk, _tooltip("only_for_me"))
+        else:
+            self.only_me_chk.setEnabled(False)
+            set_custom_tooltip(self.only_me_chk, _tooltip("only_for_me_off"))
+        self.only_me_chk.clicked.connect(
+            lambda on: self._apply_preset(self._my_set, on)
+        )
+
+        layout.addWidget(self._make_line())
+        title = QtWidgets.QLabel("New Status")
+        title.setStyleSheet(
+            "QLabel { color: %s; padding: 2px 8px 4px 8px; %s }"
+            % (UIColor.TEXT_STRONG, semibold_css())
+        )
+        layout.addWidget(title)
+
+        shift_filter = _ShiftSoloFilter(self)
+        group = None
+        for code in self._codes:
+            g = _status_group(code)
+            if group is not None and g != group:
+                layout.addWidget(self._make_line())
+            group = g
+            info = get_status_info(code)
+            name = info[0] if info else code
+            color = info[1] if info else UIColor.TEXT_DIM
+            chk = self._add_row(layout, name, color, counts.get(code, 0))
+            chk.setProperty("lgaStatusCode", code)
+            # El valor va antes de conectar: _sync_presets usa apply_btn, que
+            # se crea despues.
+            chk.setChecked(code in checked)
+            chk.installEventFilter(shift_filter)
+            set_custom_tooltip(chk, _tooltip("status_filter_row"))
+            self._checks[code] = chk
+
+        layout.addSpacing(8)
+        self.apply_btn = QtWidgets.QPushButton("Apply")
+        self.apply_btn.setStyleSheet(Style.BTN_PRIMARY)
+        self.apply_btn.clicked.connect(self._apply)
+        layout.addWidget(self.apply_btn)
+
+        for chk in self._checks.values():
+            chk.toggled.connect(lambda _on: self._sync_presets())
+        self._sync_presets()
+        self.setMinimumWidth(235)
+        apply_ui_font(self)
+
+    # -- armado ---------------------------------------------------------------
+    def _make_line(self):
+        holder = QtWidgets.QWidget()
+        # Sin hoja propia: una regla "background" aca le ganaria a la del
+        # popup y dejaria la linea transparente. El fondo ya es el del popup.
+        h = QVBoxLayout(holder)
+        h.setContentsMargins(8, 5, 8, 5)
+        line = QtWidgets.QFrame()
+        line.setObjectName("pullFilterLine")
+        line.setFixedHeight(1)
+        h.addWidget(line)
+        return holder
+
+    def _add_row(self, layout, text, color, count):
+        """Fila del popup: [punto de color] checkbox [| cantidad]."""
+        row = QtWidgets.QWidget()
+        row.setObjectName("pullFilterRow")
+        row.setAttribute(Qt.WA_StyledBackground, True)
+        row.setAttribute(Qt.WA_Hover, True)
+        h = QtWidgets.QHBoxLayout(row)
+        h.setContentsMargins(8, 4, 8, 4)
+        h.setSpacing(6)
+        if color:
+            dot = QtWidgets.QFrame()
+            dot.setFixedSize(14, 14)
+            # El color del estado es DATA (el mismo de la celda New Status).
+            # El borde fino hace visible el negro de Not ready sobre el fondo.
+            dot.setStyleSheet(
+                "QFrame { background-color: %s; border: 1px solid %s;"
+                " border-radius: 7px; }" % (color, UIColor.BORDER_HOVER)
+            )
+            h.addWidget(dot)
+        chk = _RowCheckBox(text)
+        chk.setProperty("lgaLabeled", True)
+        h.addWidget(chk, 1)
+        if count is not None:
+            bar = QtWidgets.QFrame()
+            bar.setObjectName("pullFilterCountBar")
+            bar.setFixedSize(1, 11)
+            h.addWidget(bar)
+            label = QtWidgets.QLabel(str(count))
+            label.setObjectName("pullFilterCount")
+            label.setMinimumWidth(22)
+            h.addWidget(label)
+        layout.addWidget(row)
+        return chk
+
+    # -- logica ---------------------------------------------------------------
+    def checked_codes(self):
+        return {code for code, chk in self._checks.items() if chk.isChecked()}
+
+    def _set_checked(self, codes):
+        for code, chk in self._checks.items():
+            chk.blockSignals(True)
+            chk.setChecked(code in codes)
+            chk.blockSignals(False)
+        self._sync_presets()
+
+    def solo_status(self, code):
+        """Shift+click: solo ese estado."""
+        debug_print(f"[StatusFilter] Shift+click: solo '{code}'")
+        self._set_checked({code})
+
+    def _apply_preset(self, preset, on):
+        """Only in review / Only for me: pisan la lista. Apagarlos muestra todo."""
+        self._set_checked(set(preset) if on else set(self._codes))
+
+    def _sync_presets(self):
+        """Cada atajo queda tildado solo si la lista es exactamente la suya.
+
+        Asi los dos nunca estan prendidos juntos, y tocar un estado a mano
+        apaga el atajo que ya no describe lo que se ve.
+        """
+        current = self.checked_codes()
+        for chk, preset in (
+            (self.only_review_chk, self._review_set),
+            (self.only_me_chk, self._my_set),
+        ):
+            chk.blockSignals(True)
+            chk.setChecked(bool(preset) and current == preset)
+            chk.blockSignals(False)
+        # Sin ningun estado no hay nada que ver: Apply no tiene sentido.
+        self.apply_btn.setEnabled(bool(current))
+
+    def _apply(self):
+        codes = self.checked_codes()
+        self.close()
+        if self._on_apply:
+            self._on_apply(codes)
+
+    def popup_under(self, button):
+        """Abre el popup bajo el boton, alineado a su borde derecho y adentro
+        de la pantalla."""
+        self.adjustSize()
+        anchor = button.mapToGlobal(QtCore.QPoint(button.width(), button.height() + 2))
+        x = anchor.x() - self.width()
+        y = anchor.y()
+        screen = QtGui.QGuiApplication.screenAt(anchor) or QApplication.primaryScreen()
+        area = screen.availableGeometry()
+        x = max(area.left(), min(x, area.right() - self.width()))
+        if y + self.height() > area.bottom():
+            y = max(area.top(), button.mapToGlobal(QtCore.QPoint(0, 0)).y() - self.height() - 2)
+        self.move(x, y)
+        self.show()
+
+
 class GUI_Table(QtWidgets.QDialog):
     def __init__(self, sg_manager, parent=None):
         super(GUI_Table, self).__init__(parent)
@@ -1498,6 +1831,15 @@ class GUI_Table(QtWidgets.QDialog):
         # Codigos de review del usuario, para "Only for me". Mismo usuario que
         # usa HieroOperations para marcar las filas de review propias.
         self._my_review_codes = _current_user_review_status_codes()
+        # Filtro de estados (popup del icono): estados del contexto activo y
+        # los que se ven, persistidos por contexto.
+        self._filter_mode = get_context_mode()
+        self._filter_codes = _status_filter_codes(self._filter_mode)
+        self._filter_review = set(_status_filter_review_codes(self._filter_mode))
+        self._filter_mine = {
+            c for c in self._filter_codes if c in self._my_review_codes
+        }
+        self._status_filter = self._load_status_filter()
         self.initUI()
         register_flow_pull_window(self)
         self.last_selected_index = (
@@ -1867,37 +2209,20 @@ class GUI_Table(QtWidgets.QDialog):
             lambda checked: _save_window_setting("shot_info", checked)
         )
         header_row.addWidget(self.shot_info_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
-        # Aire antes de los filtros: Shot Info es otra cosa.
+        # Aire antes del filtro: Shot Info es otra cosa.
         header_row.addSpacing(Metric.SPACING * 2)
-        # Filtro de vista: abre como lo dejo el usuario la ultima vez (INI).
-        # El valor se pone ANTES de conectar la senal, para que cargar no guarde.
-        self.only_review_chk = QtWidgets.QCheckBox("Only in review")
-        self.only_review_chk.setProperty("lgaLabeled", True)
-        set_custom_tooltip(self.only_review_chk, _tooltip("only_in_review"))
-        self.only_review_chk.setChecked(_load_window_setting("only_in_review"))
-        self.only_review_chk.toggled.connect(
-            lambda checked: self._on_filter_toggled("only_in_review", checked)
-        )
-        header_row.addWidget(self.only_review_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
-        header_row.addSpacing(Metric.SPACING)
-        # Segundo filtro: solo el review del usuario. Tambien persiste.
-        self.only_me_chk = QtWidgets.QCheckBox("Only for me")
-        self.only_me_chk.setProperty("lgaLabeled", True)
-        if self._my_review_codes:
-            self.only_me_chk.setChecked(_load_window_setting("only_for_me"))
-            set_custom_tooltip(self.only_me_chk, _tooltip("only_for_me"))
-        else:
-            # Sin reviewer reconocido queda apagado y deshabilitado, pero NO se
-            # guarda: lo que el usuario eligio sigue en el INI para cuando su
-            # usuario vuelva a resolverse.
-            self.only_me_chk.setChecked(False)
-            self.only_me_chk.setEnabled(False)
-            set_custom_tooltip(self.only_me_chk, _tooltip("only_for_me_off"))
-        self.only_me_chk.toggled.connect(
-            lambda checked: self._on_filter_toggled("only_for_me", checked)
-        )
-        header_row.addWidget(self.only_me_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
-        # Mas aire despues de los filtros: lo que sigue es opcion de la ventana.
+        # Filtro de vista: un icono que abre el popup de estados (el de Tasks
+        # de PipeSync). Reemplaza a los checkboxes "Only in review" y "Only for
+        # me", que ahora viven adentro del popup.
+        self.filter_btn = QtWidgets.QPushButton()
+        self.filter_btn.setStyleSheet(Style.BTN_ICON)
+        self.filter_btn.setIconSize(QtCore.QSize(_FILTER_ICON_SIZE, _FILTER_ICON_SIZE))
+        self.filter_btn.setFixedSize(28, 24)
+        self.filter_btn.setCursor(Qt.PointingHandCursor)
+        self.filter_btn.clicked.connect(self.open_status_filter)
+        header_row.addWidget(self.filter_btn, 0, Qt.AlignRight | Qt.AlignVCenter)
+        self._update_filter_button()
+        # Mas aire despues del filtro: lo que sigue es opcion de la ventana.
         header_row.addSpacing(Metric.SPACING * 2)
         self.keep_on_top_chk = QtWidgets.QCheckBox("Keep on top")
         # Checkbox con texto: lgaLabeled le da aire entre el cuadrito y la
@@ -2012,66 +2337,131 @@ class GUI_Table(QtWidgets.QDialog):
         self.empty_state = box
         return box
 
-    def _row_is_review(self, row):
-        """True si el New Status (columna 6) de la fila es algun review."""
-        item = self.table.item(row, 6)
-        text = item.text() if item else ""
-        return _REVIEW_STATUS_WORD in text.lower()
+    # -- filtro de estados ---------------------------------------------------
+    def _load_status_filter(self):
+        """Estados visibles guardados para este contexto.
 
-    def _row_is_mine(self, row):
-        """True si el New Status de la fila es el review del usuario actual.
-
-        Va por codigo de Flow (row_navigation_data), no por nombre: un Push
-        actualiza ese codigo junto con el texto de la celda.
+        Quien nunca uso el popup arranca como lo tenia con los checkboxes
+        viejos: "Only for me" si estaba prendido y hay review propio, si no
+        "Only in review" (el default de siempre), y si no, todos.
         """
+        codes = set(self._filter_codes)
+        raw = _load_window_text(_STATUS_FILTER_KEY.format(mode=self._filter_mode))
+        if raw is not None:
+            saved = {c.strip() for c in raw.split(",") if c.strip()} & codes
+            if saved:
+                return saved
+        if _load_window_setting("only_for_me") and self._filter_mine:
+            return set(self._filter_mine)
+        if _load_window_setting("only_in_review") and self._filter_review:
+            return set(self._filter_review)
+        return codes
+
+    def _filter_is_active(self):
+        return self._status_filter != set(self._filter_codes)
+
+    def _row_status_code(self, row):
         if row >= len(self.row_navigation_data):
-            return False
-        code = str(self.row_navigation_data[row].get("status_code") or "").lower()
-        return code in self._my_review_codes
+            return ""
+        return _normalize_status_code(self.row_navigation_data[row].get("status_code"))
+
+    def _row_passes_filter(self, row):
+        """La fila se ve si su New Status esta tildado en el popup.
+
+        Un codigo que el contexto no lista (data vieja o del otro sitio) solo se
+        ve con el filtro sin restricciones: no hay casilla que lo prenda.
+        """
+        code = self._row_status_code(row)
+        if code in self._filter_codes:
+            return code in self._status_filter
+        return not self._filter_is_active()
+
+    def _filter_summary(self):
+        if not self._filter_is_active():
+            return "all statuses"
+        if self._filter_mine and self._status_filter == self._filter_mine:
+            return "Only for me"
+        if self._filter_review and self._status_filter == self._filter_review:
+            return "Only in review"
+        names = []
+        for code in self._filter_codes:
+            if code in self._status_filter:
+                info = get_status_info(code)
+                names.append(info[0] if info else code)
+        return ", ".join(names)
+
+    def _update_filter_button(self):
+        active = self._filter_is_active()
+        self.filter_btn.setIcon(
+            QtGui.QIcon(_FILTER_ICON_ACTIVE if active else _FILTER_ICON)
+        )
+        refresh_custom_tooltip(
+            self.filter_btn,
+            _tooltip("status_filter").format(current=_escape_html(self._filter_summary())),
+        )
+
+    def open_status_filter(self):
+        counts = {}
+        for row in range(self.table.rowCount()):
+            code = self._row_status_code(row)
+            counts[code] = counts.get(code, 0) + 1
+        self._filter_popup = StatusFilterPopup(
+            self,
+            self._filter_codes,
+            self._status_filter,
+            counts,
+            self._filter_review,
+            self._filter_mine,
+            self._on_status_filter_applied,
+        )
+        self._filter_popup.popup_under(self.filter_btn)
+
+    def _on_status_filter_applied(self, codes):
+        """Apply del popup: se guarda (por contexto) y se refiltra."""
+        self._status_filter = set(codes) & set(self._filter_codes)
+        _save_window_text(
+            _STATUS_FILTER_KEY.format(mode=self._filter_mode),
+            ",".join(c for c in self._filter_codes if c in self._status_filter),
+        )
+        self._update_filter_button()
+        self.apply_review_filter()
+        if self.isVisible():
+            # Se ajusta el tamano sin recentrar, para no mover la ventana.
+            self.adjust_window_size(recenter=False)
 
     def apply_review_filter(self):
-        """Oculta o muestra filas segun "Only in review" y "Only for me". Solo vista.
+        """Oculta o muestra filas segun el filtro de estados. Solo vista.
 
         Se ocultan con setRowHidden y no se sacan: row_navigation_data y
         row_background_colors van por indice de fila, y el Push busca la fila
-        a actualizar recorriendo todas. "Only for me" ya implica review, asi
-        que con el prendido el otro filtro no cambia nada.
+        a actualizar recorriendo todas.
         Si no queda ninguna fila visible, el stack muestra el mensaje vacio.
         """
-        only_review = self.only_review_chk.isChecked()
-        only_me = self.only_me_chk.isChecked() and bool(self._my_review_codes)
         total = self.table.rowCount()
         visibles = 0
         for row in range(total):
-            hidden = (only_review and not self._row_is_review(row)) or (
-                only_me and not self._row_is_mine(row)
-            )
+            hidden = not self._row_passes_filter(row)
             self.table.setRowHidden(row, hidden)
             if not hidden:
                 visibles += 1
 
         if total and not visibles:
-            # Cuantas filas volverian al destildar Only for me (con Only in
-            # review como esta). Si son cero, el mensaje no puede prometerlas.
-            sin_only_me = sum(
-                1
-                for row in range(total)
-                if not (only_review and not self._row_is_review(row))
-            )
-            if only_me and sin_only_me:
-                clave, n = "me", sin_only_me
-            elif only_me:
-                clave, n = "me_both", total
+            if self._filter_mine and self._status_filter == self._filter_mine:
+                clave = "me"
+            elif self._filter_review and self._status_filter == self._filter_review:
+                clave = "review"
             else:
-                clave, n = "review", total
+                clave = "custom"
             titulo, detalle = _EMPTY_STATE_TEXTS[clave]
             self.empty_title.setText(titulo)
-            self.empty_detail.setText(detalle.format(n=n, s="" if n == 1 else "s"))
+            self.empty_detail.setText(
+                detalle.format(n=total, s="" if total == 1 else "s")
+            )
             self._show_results_page(self.empty_state)
         else:
             self._show_results_page(self.table)
         debug_print(
-            f"Filtros Only in review={only_review} Only for me={only_me}: "
+            f"Filtro de estados ({self._filter_mode}) = {self._filter_summary()}: "
             f"{visibles}/{total} filas visibles"
         )
 
@@ -2095,14 +2485,6 @@ class GUI_Table(QtWidgets.QDialog):
             else:
                 widget.setSizePolicy(Policy.Ignored, Policy.Ignored)
         self.results_stack.setCurrentWidget(page)
-
-    def _on_filter_toggled(self, setting_key, checked):
-        """El usuario toco un filtro: se guarda ESA clave y se refiltra."""
-        _save_window_setting(setting_key, checked)
-        self.apply_review_filter()
-        if self.isVisible():
-            # Se ajusta el tamano sin recentrar, para no mover la ventana.
-            self.adjust_window_size(recenter=False)
 
     def update_title(self):
         """Setea el titulo ProjectName / SeqNumber con los colores del Import Shot."""
@@ -2211,7 +2593,7 @@ class GUI_Table(QtWidgets.QDialog):
 
     def adjust_window_size(self, recenter=True):
         # Ajustes para cambiar el tamano y posicion de la ventana de acuerdo a la pantalla.
-        # recenter=False (toggle de "Only in review") conserva la posicion y solo
+        # recenter=False (Apply del filtro de estados) conserva la posicion y solo
         # corrige si la ventana nueva se sale de la pantalla.
         self.table.horizontalHeader().setStretchLastSection(False)
         self.table.resizeColumnsToContents()
@@ -2233,9 +2615,7 @@ class GUI_Table(QtWidgets.QDialog):
         checkbox_w = (
             self.shot_info_chk.sizeHint().width()
             + Metric.SPACING * 2
-            + self.only_review_chk.sizeHint().width()
-            + Metric.SPACING
-            + self.only_me_chk.sizeHint().width()
+            + self.filter_btn.width()
             + Metric.SPACING * 2
             + self.keep_on_top_chk.sizeHint().width()
         )
@@ -2260,7 +2640,7 @@ class GUI_Table(QtWidgets.QDialog):
         frame = self.table.frameWidth() * 2
         rows_height = 0
         for i in range(self.table.rowCount()):
-            # Las filas que oculta "Only in review" no ocupan alto.
+            # Las filas que oculta el filtro de estados no ocupan alto.
             if not self.table.isRowHidden(i):
                 rows_height += self.table.rowHeight(i)
         header_h = max(

@@ -28,45 +28,62 @@ nueva.
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).
 
-   El header de la ventana de resultados trae **Only in review**, a la izquierda de
-   **Keep on top**. Arranca prendido la primera vez y oculta las
-   filas cuyo New Status no contiene "review" en el nombre visible (Review Lega,
-   Review Hold, Pending Review...). Por qué: después de un Pull lo que se va a
-   mirar son los shots en review; el resto de los cambios ya quedó aplicado en el
-   timeline. Es solo vista, el Pull colorea y sube versiones igual. Se compara
-   contra el nombre y no contra códigos para que un estado de review nuevo entre
-   sin tocar una lista. Las filas se ocultan con `setRowHidden`, no se borran:
-   la navegación y la actualización tras un Push van por índice de fila. Una fila
-   que un Push saca de review sigue visible hasta volver a tocar el checkbox.
+   **Filtro de estados (v3.82).** En el header, entre **Shot Info** y **Keep on
+   top**, un icono de filtro abre un popup copiado del filtro de Tasks de
+   PipeSync (`ShotsFilter::setupUIFilterMenu`): los estados de task del sitio
+   de Flow del contexto activo, en el orden de Flow (`get_task_status_codes`),
+   cada uno con el punto del color de la celda New Status y cuántas filas del
+   Pull hay en ese estado, separados en los mismos tres grupos que PipeSync
+   (sin empezar / en el estudio / afuera, `_status_group`). Los íconos son los
+   de PipeSync (`LGA_NKS_Shared/icons/filter.svg` y `filter_active.svg`); el
+   activo (degradado) avisa que hay estados ocultos.
+   - **Nada se aplica hasta Apply**, como en PipeSync: cerrar el popup sin Apply
+     descarta lo tocado (el popup se arma de nuevo en cada apertura).
+   - **Shift+click** en un estado lo deja solo. A diferencia de PipeSync, no hay
+     Shift+click que prenda todos: Lega no lo quiere nunca.
+   - **Only in review** y **Only for me** viven arriba del popup como atajos que
+     pisan la lista: el primero deja los reviews por persona del contexto
+     (`PERSONAL_REVIEW_CODES` ∩ estados del sitio: en studio Sebas, Charly,
+     Juano, Javi y Lega; en client Review Lega y Review Prod), el segundo solo el
+     review propio. Cada uno se tilda solo si la lista es exactamente la suya,
+     así nunca están los dos prendidos y tocar un estado a mano apaga el que ya
+     no describe lo que se ve. Destildar un atajo prende todos los estados.
+     Antes "Only in review" buscaba la palabra "review" en el nombre y dejaba
+     pasar Review Hold, Review Dir y Review Prod; ahora va por código.
+   - Una fila con un código que el contexto no lista (data vieja o del otro
+     sitio; `review_charly` y `pbshed` se traducen antes) solo se ve con todos
+     los estados prendidos: no hay casilla que la prenda.
+   - El checkbox del popup se toglea en todo su ancho (`_RowCheckBox.hitButton`):
+     el de Qt solo acepta el click sobre el cuadrito y el texto, y la fila se
+     estira hasta la cantidad.
+   - Es una ventana `Qt.Popup` hija del Pull: se cierra al hacer click afuera y,
+     al ser ventana "owned", queda arriba del Pull aunque éste sea topmost.
 
-   A su derecha, **Only for me** (apagado la primera vez) deja solo las
-   filas cuyo New Status es el review del usuario. Acá sí se compara el código de
-   Flow de la fila (`revleg`, `rev_su`...) contra los del usuario, porque el dato
-   es de quién es el review y no si la palabra aparece. Si el usuario no es un
-   reviewer conocido, el checkbox queda deshabilitado.
+   Por qué existe el filtro: después de un Pull lo que se va a mirar son los
+   shots en review; el resto de los cambios ya quedó aplicado en el timeline.
+   Es solo vista, el Pull colorea y sube versiones igual. Las filas se ocultan
+   con `setRowHidden`, no se borran: la navegación y la actualización tras un
+   Push van por índice de fila. Una fila que un Push cambia de estado sigue
+   visible hasta el próximo Apply.
 
    **Shot Info** (apagado por default) decide si el click en una fila abre el
    Shot Info. Antes lo decidía una lista de reviewers en el código y sólo para
    las filas del review propio; ahora cada uno lo elige.
 
-   El texto de **Keep on top** se acortó (antes «Keep this window on top») para
-   que el header entre con el botón y los cuatro checkboxes.
-
-   **Los cuatro checkboxes del header persisten igual.** Only in review, Only
-   for me, Shot Info y Keep on top se guardan al tocarlos en
+   **Persistencia.** Shot Info y Keep on top se guardan al tocarlos en
    `%APPDATA%/LGA/HieroTools/FlowPull.ini`, sección `[FlowPullWindow]`, claves
-   `only_in_review`, `only_for_me`, `shot_info` y `keep_on_top`; la ventana abre
-   como quedó.
-   Los defaults (`_FLOWPULL_DEFAULTS`) valen solo hasta el primer toque. Por qué:
-   cada reviewer mira el Pull siempre igual, y volver a tildar lo mismo en cada
-   Pull era el paso que sobraba. Dos cosas que no se deducen del código:
-   - Se guarda **solo la clave que el usuario tocó**, y el valor se carga antes
-     de conectar la señal, así abrir la ventana no escribe el INI.
-   - Si el usuario no se resuelve como reviewer, Only for me se muestra apagado
-     y deshabilitado **sin guardar ese apagado**: lo elegido sigue en el INI para
-     cuando el perfil de PipeSync vuelva a resolverse.
+   `shot_info` y `keep_on_top`; el filtro de estados, al apretar Apply, en
+   `status_filter_studio` / `status_filter_client` (lista de códigos separada
+   por comas): cada sitio de Flow tiene sus propios estados. Quien todavía no
+   tiene filtro guardado arranca con lo que tenían los checkboxes viejos
+   (`only_for_me` si estaba prendido y hay review propio, si no
+   `only_in_review`, default prendido); esas dos claves ya no se escriben.
+   Por qué: cada reviewer mira el Pull siempre igual, y volver a elegir lo mismo
+   en cada Pull era el paso que sobraba. Si el usuario no se resuelve como
+   reviewer, Only for me se muestra deshabilitado.
 
-   Test: `tests/test_flow_pull_window_settings.py`.
+   Test: `tests/test_flow_pull_window_settings.py`. Capturas: fixtures
+   `h3_flow_pull.py` y `h3b_flow_pull_only_me.py` del harness de UI.
 
    **De dónde sale el usuario:** de `get_normal_login()` (perfil PipeSync normal),
    igual que los botones Prev/Next Rev del ViewerTL. No del contexto activo: en
@@ -74,9 +91,9 @@ nueva.
    reconocía los reviews de quien está en la máquina, ni para este filtro ni para
    las filas de review propio ni para el Shot Info automático.
 
-   Si los filtros no dejan ninguna fila, un mensaje reemplaza a la tabla y dice
-   qué destildar. El número que muestra son las filas que realmente van a
-   aparecer: con los dos filtros prendidos y reviews de otros, cuenta solo esos.
+   Si el filtro no deja ninguna fila, un mensaje reemplaza a la tabla (con su
+   propio título cuando el filtro es Only for me u Only in review) y dice cuántos
+   cambios hay ocultos y que se ven abriendo el filtro.
 
    Dos trampas de Qt en esa ventana, las dos por tamaños mínimos: un
    `QStackedWidget` toma el mínimo de su página más grande aunque esté oculta
@@ -193,9 +210,13 @@ Esas responsabilidades pertenecen a Flow | S3 y Assignee.
   - `handle_color_button_click()` y `handle_color_button_shift_click()` enrutan Flow Push.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_Status_Config.py`
   - `PUSH_BUTTONS` y `get_push_buttons(mode)` son la fuente única de labels, códigos, colores y orden.
+  - `get_task_status_codes(mode)` da los estados del popup de filtro del Pull; `PERSONAL_REVIEW_CODES`, los de "Only in review".
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
   - `FPT_Hiero()` y `ShotGridManager` resuelven consulta, comparación y aplicación al timeline.
   - `pintar_markers_keyshot()` reconstruye los markers de keyshot al final de cada Pull.
+  - `GUI_Table.open_status_filter()` abre `StatusFilterPopup`; `_on_status_filter_applied()` guarda y refiltra; `apply_review_filter()` oculta filas con `_row_passes_filter()`; `_load_status_filter()` lee el INI o migra los checkboxes viejos.
+  - `StatusFilterPopup` (con `_ShiftSoloFilter` y `_RowCheckBox`): el popup, los atajos `_apply_preset()` / `_sync_presets()` y `solo_status()`.
+  - `_load_window_text()` / `_save_window_text()` y `_load_window_setting()` / `_save_window_setting()`: persistencia en `FlowPull.ini`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_KeyshotMarkers.py`
   - `rebuild_keyshot_markers()` lee `pipesync_stats.db`, borra los markers rojos y repinta.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py`
