@@ -756,6 +756,119 @@ def fetch_flow_project(sg, project_name, task_key_of):
     return True, shots, stats
 
 
+def fetch_shotpipe_project(project_name, task_key_of, context="studio"):
+    """Equivalente ShotPipe de `fetch_flow_project`, usando `ShotPipe.exe --cmd` (sin shotgun_api3)."""
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+            ShotPipeCliError,
+            inspect_project,
+            resolve_project,
+            run_command,
+        )
+    except ImportError:
+        from LGA_NKS_ShotPipeCli import (
+            ShotPipeCliError,
+            inspect_project,
+            resolve_project,
+            run_command,
+        )
+
+    project = resolve_project(project_name, context=context)
+    if not project:
+        return False, {}, {}
+
+    project_id = int(project["id"])
+    snapshot = run_command(
+        "project.triple_check_snapshot",
+        {"project_id": project_id},
+        context=context,
+    ).data or {}
+
+    raw_shots = snapshot.get("shots") or []
+    seq_by_id = {}
+    for sq in snapshot.get("sequences") or []:
+        if sq.get("id") is not None:
+            seq_by_id[int(sq["id"])] = str(sq.get("code") or "")
+
+    if not seq_by_id and any(s.get("sequence_id") and not s.get("sequence_code") for s in raw_shots):
+        try:
+            inspected = inspect_project(project_id, context=context)
+            for sq in inspected.get("sequences") or []:
+                if sq.get("id") is not None:
+                    seq_by_id[int(sq["id"])] = str(sq.get("code") or "")
+        except ShotPipeCliError:
+            pass
+
+    shots = {}
+    shot_by_id = {}
+    for s in raw_shots:
+        code = s.get("code") or ""
+        if not code:
+            continue
+        seq_name = str(s.get("sequence_code") or "").strip()
+        if not seq_name and s.get("sequence_id") is not None:
+            seq_name = seq_by_id.get(int(s["sequence_id"]), "")
+        status = s.get("status") or ""
+        entry = shots.get(code.lower())
+        if entry is not None:
+            entry["ids"].append(s["id"])
+            if not entry["sequence"]:
+                entry["sequence"] = seq_name
+            if entry["status"].lower() in OMITTED_SHOT_STATUSES and status:
+                entry["status"] = status
+        else:
+            entry = {
+                "code": code,
+                "sequence": seq_name,
+                "status": status,
+                "tasks": {},
+                "ids": [s["id"]],
+            }
+            shots[code.lower()] = entry
+        shot_by_id[s["id"]] = entry
+
+    task_by_id = {}
+    for t in snapshot.get("tasks") or []:
+        shot = shot_by_id.get(t.get("shot_id"))
+        key = task_key_of(t.get("content"))
+        if not shot or not key:
+            continue
+        task = shot["tasks"].setdefault(key, {"status": "", "versions": []})
+        task["status"] = t.get("status") or task["status"]
+        task_by_id[t["id"]] = task
+
+    stats = {
+        "versions": 0,
+        "without_task": 0,
+        "unassigned": 0,
+        "duplicates": sorted(
+            (e["code"], sorted(e["ids"])) for e in shots.values() if len(e["ids"]) > 1
+        ),
+    }
+    for v in snapshot.get("versions") or []:
+        stats["versions"] += 1
+        task = task_by_id.get(v.get("task_id"))
+        if task is None and not v.get("task_id"):
+            stats["without_task"] += 1
+            shot = shot_by_id.get(v.get("shot_id"))
+            match = _RE_TASK_TOKEN.search(v.get("code") or "")
+            key = task_key_of(match.group(1)) if match else None
+            if shot and key:
+                task = shot["tasks"].get(key)
+        if task is None:
+            stats["unassigned"] += 1
+            continue
+        created = v.get("created_at") or ""
+        task["versions"].append(
+            {
+                "code": v.get("code") or "",
+                "created_at": str(created),
+                "status": v.get("status") or "",
+            }
+        )
+    return True, shots, stats
+
+
 # Token de task de un version_code: el bloque antes del ultimo `_vNNN`.
 _RE_TASK_TOKEN = re.compile(r"_([A-Za-z0-9]+)_v\d+(?!.*_v\d)", re.IGNORECASE)
 

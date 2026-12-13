@@ -174,7 +174,10 @@ QTimer = QtCore.QTimer
 # Agregar la ruta de shotgun_api3 al sys.path
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 sys.path.insert(0, str(shared_dir))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 # Importar el modulo de configuracion segura
 sys.path.append(str(shared_dir))
@@ -216,7 +219,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     REVIEWER_KEY_TO_NAME,
     get_available_reviewers,
 )
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
     VendorAccessError,
     add_project_users,
@@ -2710,30 +2713,49 @@ class CreateShotWorker(QRunnable):
         try:
             debug_print("=== Iniciando creacion de shots ===")
 
-            # Obtener credenciales de Flow DENTRO del worker
-            self.signals.step_update.emit("Obteniendo credenciales...")
-            operation_mode, credentials = load_in_stable_context(
-                get_context_mode, get_flow_credentials_secure,
-                expected_mode=self.context_mode,
-            )
-            sg_url, sg_login, sg_password = credentials
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+            use_shotpipe = is_shotpipe_backend()
+            if use_shotpipe:
+                operation_mode = get_context_mode()
+                if self.context_mode is not None and operation_mode != self.context_mode:
+                    raise ContextChangedError(
+                        "The Studio/Client context changed before the operation. Nothing was written."
+                    )
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
+                        ShotPipeShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
+
+                self.signals.step_update.emit("Conectando a ShotPipe...")
+                sg_manager = ShotPipeShotManager(
+                    context_mode=operation_mode, logger=debug_print
                 )
-                return
-            # Crear manager ShotGrid DENTRO del worker
-            self.signals.step_update.emit("Conectando a ShotGrid...")
-            sg_manager = ShotGridManager(
-                sg_url, sg_login, sg_password, context_mode=operation_mode
-            )
-            if not sg_manager.sg:
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudo inicializar la conexión a ShotGrid."
+            else:
+                # Obtener credenciales de Flow DENTRO del worker
+                self.signals.step_update.emit("Obteniendo credenciales...")
+                operation_mode, credentials = load_in_stable_context(
+                    get_context_mode, get_flow_credentials_secure,
+                    expected_mode=self.context_mode,
                 )
-                return
+                sg_url, sg_login, sg_password = credentials
+                if not all([sg_url, sg_login, sg_password]):
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                    )
+                    return
+                # Crear manager ShotGrid DENTRO del worker
+                self.signals.step_update.emit("Conectando a ShotGrid...")
+                sg_manager = ShotGridManager(
+                    sg_url, sg_login, sg_password, context_mode=operation_mode
+                )
+                if not sg_manager.sg:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudo inicializar la conexión a ShotGrid."
+                    )
+                    return
 
             # Usar clips_info que ya se obtuvieron en el hilo principal
             # NO obtenerlos de nuevo aquí porque las funciones del módulo centralizado
@@ -2750,12 +2772,18 @@ class CreateShotWorker(QRunnable):
             # Sequence, el worker termina y la UI pide confirmacion; un segundo
             # worker vuelve a validar y recien entonces la crea.
             try:
-                missing_sequences = find_missing_sequences(
-                    sg_manager.sg,
-                    clips_info,
-                    self.shot_config.get("sequence_name"),
-                    sg_manager.get_project_id,
-                )
+                if use_shotpipe:
+                    missing_sequences = sg_manager.find_missing_sequences(
+                        clips_info,
+                        self.shot_config.get("sequence_name"),
+                    )
+                else:
+                    missing_sequences = find_missing_sequences(
+                        sg_manager.sg,
+                        clips_info,
+                        self.shot_config.get("sequence_name"),
+                        sg_manager.get_project_id,
+                    )
             except SequencePreflightError as exc:
                 debug_print(f"Preflight de Sequences abortado: {exc}")
                 self.signals.debug_output.emit()
@@ -2892,27 +2920,44 @@ class ShotExistenceCheckWorker(QRunnable):
     def run(self):
         try:
             debug_print("=== Iniciando chequeo de existencia de shots ===")
-            operation_mode, credentials = load_in_stable_context(
-                get_context_mode, get_flow_credentials_secure,
-                expected_mode=self.context_mode,
-            )
-            sg_url, sg_login, sg_password = credentials
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
-                )
-                return
+            if is_shotpipe_backend():
+                operation_mode = get_context_mode()
+                if self.context_mode is not None and operation_mode != self.context_mode:
+                    raise ContextChangedError(
+                        "The Studio/Client context changed before the operation. Nothing was written."
+                    )
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
+                        ShotPipeShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
 
-            sg_manager = ShotGridManager(
-                sg_url, sg_login, sg_password, context_mode=operation_mode
-            )
-            if not sg_manager.sg:
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudo inicializar la conexión a ShotGrid."
+                sg_manager = ShotPipeShotManager(
+                    context_mode=operation_mode, logger=debug_print
                 )
-                return
+            else:
+                operation_mode, credentials = load_in_stable_context(
+                    get_context_mode, get_flow_credentials_secure,
+                    expected_mode=self.context_mode,
+                )
+                sg_url, sg_login, sg_password = credentials
+                if not all([sg_url, sg_login, sg_password]):
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                    )
+                    return
+
+                sg_manager = ShotGridManager(
+                    sg_url, sg_login, sg_password, context_mode=operation_mode
+                )
+                if not sg_manager.sg:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudo inicializar la conexión a ShotGrid."
+                    )
+                    return
 
             existing = []
             for clip_info in self.clips_info:

@@ -148,15 +148,26 @@ from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, is_widget_alive, iter_live_widgets
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+    BACKEND_PIPESYNC,
+    BACKEND_SHOTPIPE,
+    get_backend_mode,
     get_context_mode,
     find_context_ini,
     get_override_ini_path,
+    normalize_backend_mode,
+    write_backend_mode,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
     SWITCH_USER_LOGIN,
     get_normal_login,
     notify as notify_context_change,
+    notify_backend_change,
 )
+from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import invalidate_session_cache
+from LGA_NKS_Shared.LGA_NKS_ColorManagement_Config import (
+    refresh_cache as refresh_color_management_cache,
+)
+from LGA_NKS_Shared.LGA_NKS_Vendors_Config import refresh_vendors_cache
 from LGA_NKS_Shared.LGA_NKS_Project_Colors_Config import (
     get_project_colors_db_path,
     load_project_colors as load_project_colors_from_db,
@@ -1314,6 +1325,85 @@ class ProjectsPanel(QtWidgets.QWidget):
             self.ctx_client_btn.setStyleSheet(Style.PILL_INACTIVE)
         self.ctx_client_btn.setToolTip("Contexto Client (PipeSyncClient)")
         self.ctx_studio_btn.setToolTip("Contexto Studio (PipeSync normal)")
+        self._refresh_backend_toggle()
+
+    def _refresh_backend_toggle(self):
+        """Actualiza el estilo y estado habilitado del toggle PipeSync | ShotPipe."""
+        pipesync_btn = getattr(self, "backend_pipesync_btn", None)
+        shotpipe_btn = getattr(self, "backend_shotpipe_btn", None)
+        if pipesync_btn is None or shotpipe_btn is None:
+            return
+        current_mode = get_context_mode()
+        current_backend = get_backend_mode()
+
+        if current_mode == "client":
+            pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
+            pipesync_btn.setEnabled(True)
+            pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
+            pipesync_btn.setToolTip("PipeSync activo (obligatorio en contexto Client / ersovfx)")
+
+            shotpipe_btn.setStyleSheet(
+                Style.PILL_INACTIVE + "\nQPushButton:disabled { color: #555555; }"
+            )
+            shotpipe_btn.setEnabled(False)
+            shotpipe_btn.setCursor(QtCore.Qt.ArrowCursor)
+            shotpipe_btn.setToolTip(
+                "ShotPipe no está disponible en contexto Client (ersovfx): "
+                "el cliente permanece conectado a PipeSync / Flow."
+            )
+            return
+
+        shotpipe_btn.setEnabled(True)
+        shotpipe_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        pipesync_btn.setEnabled(True)
+        pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
+
+        if current_backend == BACKEND_SHOTPIPE:
+            shotpipe_btn.setStyleSheet(Style.PILL_ACTIVE)
+            pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
+        else:
+            pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
+            shotpipe_btn.setStyleSheet(Style.PILL_INACTIVE)
+
+        pipesync_btn.setToolTip("Usar backend PipeSync (Flow / ShotGrid)")
+        shotpipe_btn.setToolTip("Usar backend ShotPipe (ShotReview)")
+
+    def _write_backend_mode(self, backend):
+        ini_path = write_backend_mode(backend, ini_path=self._get_context_ini_path())
+        os.environ["LGA_HIEROTOOLS_CONTEXT_INI"] = str(ini_path)
+        debug_print(f"Backend actualizado a '{backend}' en {ini_path}")
+        return ini_path
+
+    def set_backend_mode(self, backend):
+        """Cambia el backend entre PipeSync y ShotPipe si el contexto lo permite."""
+        target_backend = normalize_backend_mode(backend)
+        current_mode = get_context_mode()
+        if current_mode == "client" and target_backend == BACKEND_SHOTPIPE:
+            self._refresh_backend_toggle()
+            debug_print("Bloqueado cambio a ShotPipe en contexto client (se fuerza PipeSync)")
+            return
+
+        current_backend = get_backend_mode()
+        if target_backend == current_backend:
+            self._refresh_backend_toggle()
+            return
+
+        try:
+            self._write_backend_mode(target_backend)
+            invalidate_session_cache()
+            refresh_color_management_cache()
+            refresh_vendors_cache()
+            load_project_colors()
+            self._reload_after_context_switch()
+            self._refresh_backend_toggle()
+            notify_backend_change(target_backend)
+            debug_print(f"Backend cambiado a '{target_backend}' desde toggle")
+        except Exception as e:
+            debug_print(f"Error al cambiar backend: {e}")
+            self._refresh_backend_toggle()
+            show_warning(
+                self, "Error al cambiar backend", f"No se pudo cambiar el backend:\n{e}"
+            )
 
     def _write_context_mode(self, mode):
         ini_path = self._get_context_ini_path()
@@ -1350,12 +1440,19 @@ class ProjectsPanel(QtWidgets.QWidget):
             timeline_memory.remember_context(current_mode)
         except Exception as e:
             debug_print(f"Error guardando el timeline del contexto '{current_mode}': {e}")
+        previous_backend = get_backend_mode()
         try:
             self._write_context_mode(new_mode)
+            invalidate_session_cache()
+            refresh_color_management_cache()
+            refresh_vendors_cache()
             # El escaneo corre en otro hilo y arranca ya, en paralelo con el switch.
             # Si termina con la UI congelada, ScanManager difiere el display.
             self._reload_after_context_switch()
             self._refresh_context_toggle()
+            new_backend = get_backend_mode()
+            if new_backend != previous_backend:
+                notify_backend_change(new_backend)
             debug_print(f"Contexto cambiado a '{new_mode}' desde toggle")
             # Diferido: el toggle se repinta antes del switch, que tarda medio segundo.
             QtCore.QTimer.singleShot(0, lambda: self._finish_context_switch(new_mode))

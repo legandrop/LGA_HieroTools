@@ -65,6 +65,7 @@ STATS_DB_FILENAME = "pipesync_stats.db"
 # sync de PipeSync se note sin tener que reiniciar Hiero.
 _cache_color_management = None
 _cache_stamp = None
+_cache_db_path = None
 _cache_checked_at = None
 
 # Cada cuanto, como maximo, se vuelve a mirar el estado de la DB. Mismo motivo
@@ -201,19 +202,25 @@ def load_project_color_management():
     `color_management` configurado (o vino invalido). Un proyecto ausente de
     la DB directamente no aparece en el dict.
     """
-    global _cache_color_management, _cache_stamp, _cache_checked_at
+    global _cache_color_management, _cache_stamp, _cache_db_path, _cache_checked_at
 
+    db_path = get_color_management_db_path()
     ahora = time.monotonic()
     if (
         _cache_color_management is not None
         and _cache_checked_at is not None
+        and db_path == _cache_db_path
         and (ahora - _cache_checked_at) < _STAMP_TTL_SEGUNDOS
     ):
         return _cache_color_management
 
     _cache_checked_at = ahora
-    stamp = _db_stamp(get_color_management_db_path())
-    if _cache_color_management is not None and stamp == _cache_stamp:
+    stamp = _db_stamp(db_path)
+    if (
+        _cache_color_management is not None
+        and db_path == _cache_db_path
+        and stamp == _cache_stamp
+    ):
         return _cache_color_management
 
     color_management, leyo_ok = _load_color_management_uncached()
@@ -227,14 +234,16 @@ def load_project_color_management():
 
     _cache_color_management = color_management
     _cache_stamp = stamp
+    _cache_db_path = db_path
     return _cache_color_management
 
 
 def refresh_cache():
     """Fuerza la relectura de la DB en la proxima consulta."""
-    global _cache_color_management, _cache_stamp, _cache_checked_at
+    global _cache_color_management, _cache_stamp, _cache_db_path, _cache_checked_at
     _cache_color_management = None
     _cache_stamp = None
+    _cache_db_path = None
     _cache_checked_at = None
 
 

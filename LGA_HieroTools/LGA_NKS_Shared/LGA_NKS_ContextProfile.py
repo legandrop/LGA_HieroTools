@@ -36,6 +36,12 @@ from pathlib import Path
 MODE_STUDIO = "studio"
 MODE_CLIENT = "client"
 
+BACKEND_PIPESYNC = "pipesync"
+BACKEND_SHOTPIPE = "shotpipe"
+ENV_BACKEND = "LGA_HIEROTOOLS_BACKEND"
+INI_BACKEND_SECTION = "Backend"
+INI_BACKEND_KEY = "provider"
+
 ENV_CONTEXT_INI = "LGA_HIEROTOOLS_CONTEXT_INI"
 CONTEXT_FILE_NAME = "LGA_HieroTools_context.ini"
 # "context.ini" es un nombre historico del INI suelto; se sigue leyendo.
@@ -45,6 +51,18 @@ DEFAULT_CONTEXT_FILES = (CONTEXT_FILE_NAME, "context.ini")
 def _normalize_mode(raw_mode):
     mode = (raw_mode or "").strip().lower()
     return MODE_CLIENT if mode == MODE_CLIENT else MODE_STUDIO
+
+
+def normalize_backend_mode(raw_backend):
+    backend = (raw_backend or "").strip().lower()
+    return BACKEND_SHOTPIPE if backend == BACKEND_SHOTPIPE else BACKEND_PIPESYNC
+
+
+def get_backend_label(backend=None):
+    resolved = (
+        normalize_backend_mode(backend) if backend is not None else get_backend_mode()
+    )
+    return "ShotPipe" if resolved == BACKEND_SHOTPIPE else "PipeSync"
 
 
 def _startup_root():
@@ -129,8 +147,88 @@ def is_client_context():
     return get_context_mode() == MODE_CLIENT
 
 
-def get_pipesync_profile_folder():
-    return "PipeSyncClient" if is_client_context() else "PipeSync"
+def get_configured_backend_mode():
+    """Lee el backend configurado en env/INI sin aplicar el bloqueo de `client`."""
+    env_backend = (os.getenv(ENV_BACKEND) or "").strip()
+    if env_backend:
+        return normalize_backend_mode(env_backend)
+
+    for ini_path in _candidate_context_paths():
+        try:
+            resolved = ini_path.resolve()
+        except Exception:
+            continue
+        if not (resolved.exists() and resolved.is_file()):
+            continue
+        parser = configparser.ConfigParser()
+        try:
+            parser.read(resolved, encoding="utf-8")
+        except Exception:
+            continue
+        candidates = [
+            parser.get(INI_BACKEND_SECTION, INI_BACKEND_KEY, fallback=""),
+            parser.get(INI_BACKEND_SECTION, "backend", fallback=""),
+            parser.get(INI_BACKEND_SECTION, "mode", fallback=""),
+            parser.get("Context", "backend", fallback=""),
+            parser.get("DEFAULT", "backend", fallback=""),
+        ]
+        for value in candidates:
+            if value:
+                return normalize_backend_mode(value)
+    return BACKEND_PIPESYNC
+
+
+def get_backend_mode():
+    """Devuelve 'pipesync' o 'shotpipe'. En contexto `client`, fuerza 'pipesync'."""
+    if is_client_context():
+        return BACKEND_PIPESYNC
+    return get_configured_backend_mode()
+
+
+def is_shotpipe_backend():
+    return get_backend_mode() == BACKEND_SHOTPIPE
+
+
+def write_backend_mode(backend_mode, ini_path=None):
+    """Persiste el backend elegido en el INI local preservando la seccion [Context]."""
+    normalized = normalize_backend_mode(backend_mode)
+    if is_client_context() and normalized == BACKEND_SHOTPIPE:
+        raise ValueError(
+            "El contexto Client (ersovfx) debe permanecer en PipeSync."
+        )
+
+    target_path = Path(ini_path) if ini_path else get_override_ini_path()
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+
+    parser = configparser.ConfigParser()
+    if target_path.exists():
+        try:
+            parser.read(str(target_path), encoding="utf-8")
+        except Exception:
+            pass
+    if not parser.has_section(INI_BACKEND_SECTION):
+        parser.add_section(INI_BACKEND_SECTION)
+    parser.set(
+        INI_BACKEND_SECTION,
+        INI_BACKEND_KEY,
+        "ShotPipe" if normalized == BACKEND_SHOTPIPE else "PipeSync",
+    )
+
+    with open(target_path, "w", encoding="utf-8") as ini_file:
+        parser.write(ini_file)
+    return target_path
+
+
+def get_pipesync_profile_folder(mode=None, backend=None):
+    resolved_mode = _normalize_mode(mode) if mode is not None else get_context_mode()
+    if resolved_mode == MODE_CLIENT:
+        return "PipeSyncClient"
+    resolved_backend = (
+        normalize_backend_mode(backend) if backend is not None else get_backend_mode()
+    )
+    if resolved_backend == BACKEND_SHOTPIPE:
+        return "ShotPipe"
+    return "PipeSync"
 
 
 def get_lga_appdata_root():
@@ -142,29 +240,47 @@ def get_lga_appdata_root():
     return Path.home() / ".config" / "LGA"
 
 
-def get_pipesync_config_dir():
-    return get_lga_appdata_root() / get_pipesync_profile_folder()
+def get_pipesync_config_dir(mode=None, backend=None):
+    return get_lga_appdata_root() / get_pipesync_profile_folder(
+        mode=mode, backend=backend
+    )
 
 
-def get_secure_config_path():
-    return get_pipesync_config_dir() / "config.secure"
+def get_secure_config_path(mode=None, backend=None):
+    return get_pipesync_config_dir(mode=mode, backend=backend) / "config.secure"
 
 
-def get_key_path():
-    return get_pipesync_config_dir() / ".key"
+def get_key_path(mode=None, backend=None):
+    return get_pipesync_config_dir(mode=mode, backend=backend) / ".key"
 
 
-def _default_cache_dir():
+def get_shotpipe_default_cache_dir():
+    """Directorio de cache default de ShotPipe Studio segun plataforma."""
+    if sys.platform == "win32":
+        return get_lga_appdata_root() / "ShotPipe" / "cache"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "LGA" / "ShotPipe"
+    return Path.home() / ".cache" / "LGA" / "ShotPipe"
+
+
+def _default_cache_dir(mode=None, backend=None):
+    resolved_mode = _normalize_mode(mode) if mode is not None else get_context_mode()
+    resolved_backend = (
+        normalize_backend_mode(backend) if backend is not None else get_backend_mode()
+    )
+    if resolved_mode != MODE_CLIENT and resolved_backend == BACKEND_SHOTPIPE:
+        return get_shotpipe_default_cache_dir()
+
     if sys.platform == "win32":
         # Mantenemos compatibilidad con el layout histórico del entorno portable.
-        if is_client_context():
+        if resolved_mode == MODE_CLIENT:
             return Path("C:/Portable/LGA/PipeSync_Client/cacheClient")
         return Path("C:/Portable/LGA/PipeSync/cache")
     if sys.platform == "darwin":
-        if is_client_context():
+        if resolved_mode == MODE_CLIENT:
             return Path.home() / "Library" / "Caches" / "LGA" / "PipeSyncClient"
         return Path.home() / "Library" / "Caches" / "LGA" / "PipeSync"
-    if is_client_context():
+    if resolved_mode == MODE_CLIENT:
         return Path.home() / ".cache" / "LGA" / "PipeSyncClient"
     return Path.home() / ".cache" / "LGA" / "PipeSync"
 

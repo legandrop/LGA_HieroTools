@@ -48,6 +48,7 @@ STATS_DB_FILENAME = "pipesync_stats.db"
 # que un sync de PipeSync se note sin tener que reiniciar Hiero.
 _cache_vendors = None
 _cache_stamp = None
+_cache_db_path = None
 _cache_checked_at = None
 
 # Cada cuanto, como maximo, se vuelve a mirar el estado de la DB. Sin esto, el
@@ -169,19 +170,21 @@ def load_project_vendors():
     Un proyecto sin vendors configurados aparece con lista vacia; un proyecto que
     no esta en la DB no aparece. Esa diferencia importa: ver get_vendor_codes().
     """
-    global _cache_vendors, _cache_stamp, _cache_checked_at
+    global _cache_vendors, _cache_stamp, _cache_db_path, _cache_checked_at
 
+    db_path = get_vendors_db_path()
     ahora = time.monotonic()
     if (
         _cache_vendors is not None
         and _cache_checked_at is not None
+        and db_path == _cache_db_path
         and (ahora - _cache_checked_at) < _STAMP_TTL_SEGUNDOS
     ):
         return _cache_vendors
 
     _cache_checked_at = ahora
-    stamp = _db_stamp(get_vendors_db_path())
-    if _cache_vendors is not None and stamp == _cache_stamp:
+    stamp = _db_stamp(db_path)
+    if _cache_vendors is not None and db_path == _cache_db_path and stamp == _cache_stamp:
         return _cache_vendors
 
     vendors, leyo_ok = _load_vendors_uncached()
@@ -194,14 +197,16 @@ def load_project_vendors():
 
     _cache_vendors = vendors
     _cache_stamp = stamp
+    _cache_db_path = db_path
     return _cache_vendors
 
 
 def refresh_vendors_cache():
     """Fuerza la relectura de la DB en la proxima consulta."""
-    global _cache_vendors, _cache_stamp, _cache_checked_at
+    global _cache_vendors, _cache_stamp, _cache_db_path, _cache_checked_at
     _cache_vendors = None
     _cache_stamp = None
+    _cache_db_path = None
     _cache_checked_at = None
 
 

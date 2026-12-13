@@ -64,9 +64,18 @@ QFont = QtGui.QFont
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, current_dir)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared"))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 from SecureConfig_Reader import get_flow_credentials
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
+from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+    ShotPipeCliError,
+    find_shot_and_tasks as sp_find_shot_and_tasks,
+    run_command as sp_run_command,
+)
 from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
     extract_project_name,
@@ -654,13 +663,6 @@ class ShotTaskDiscoveryWorker(QRunnable):
     @Slot()
     def run(self):
         try:
-            sg_url, sg_login, sg_password = get_flow_credentials_secure()
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
-                )
-                return
-
             project_name = extract_project_name_from_path(self.file_path)
             if project_name:
                 debug_print(f"Project name (from path): {project_name}")
@@ -669,6 +671,46 @@ class ShotTaskDiscoveryWorker(QRunnable):
                 debug_print(f"Project name (from filename fallback): {project_name}")
             shot_code = extract_shot_code(self.base_name)
             default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
+
+            if is_shotpipe_backend():
+                project, shot, tasks, _inspect = sp_find_shot_and_tasks(
+                    project_name, shot_code, context=get_context_mode()
+                )
+                if not project:
+                    self.signals.error.emit(
+                        f"No se encontró el proyecto '{project_name}' en ShotPipe."
+                    )
+                    return
+                if not shot:
+                    self.signals.ready.emit(
+                        {
+                            "project_name": project_name,
+                            "shot_code": shot_code,
+                            "shot_name": shot_code,
+                            "shot_exists": False,
+                            "tasks": [],
+                            "default_task": default_task,
+                        }
+                    )
+                    return
+                self.signals.ready.emit(
+                    {
+                        "project_name": project_name,
+                        "shot_code": shot_code,
+                        "shot_name": shot.get("code", shot_code),
+                        "shot_exists": True,
+                        "tasks": prepare_tasks_for_selection(tasks),
+                        "default_task": default_task,
+                    }
+                )
+                return
+
+            sg_url, sg_login, sg_password = get_flow_credentials_secure()
+            if not all([sg_url, sg_login, sg_password]):
+                self.signals.error.emit(
+                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                )
+                return
 
             sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
             if not sg_manager.sg:
@@ -727,6 +769,28 @@ class ClearSelectedTasksWorker(QRunnable):
     @Slot()
     def run(self):
         try:
+            if is_shotpipe_backend():
+                ctx = get_context_mode()
+                for task in self.tasks:
+                    task_name = task["name"]
+                    self.signals.task_started.emit(task_name)
+                    try:
+                        sp_run_command(
+                            "task.set_people",
+                            {"task_id": int(task["id"]), "responsible_ids": []},
+                            context=ctx,
+                        )
+                    except ShotPipeCliError as exc:
+                        self.signals.error.emit(f"{task_name}: {exc}")
+                        return
+                    self.update_local_database(self.project_name, self.shot_name, task_name)
+
+                tasks_list = ", ".join(task["name"] for task in self.tasks)
+                self.signals.finished.emit(
+                    True, f"Asignados eliminados de {self.shot_name}/{tasks_list}"
+                )
+                return
+
             sg_url, sg_login, sg_password = get_flow_credentials_secure()
             if not all([sg_url, sg_login, sg_password]):
                 self.signals.error.emit(

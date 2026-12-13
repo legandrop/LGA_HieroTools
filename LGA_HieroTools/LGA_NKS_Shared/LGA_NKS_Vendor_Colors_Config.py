@@ -57,6 +57,7 @@ VENDOR_SEPARATOR_PATTERN = re.compile(r"\s*(?:[,/+&;]|\by\b|\band\b)\s*", re.IGN
 # cada _STAMP_TTL_SEGUNDOS.
 _cache = None
 _cache_stamp = None
+_cache_db_path = None
 _cache_checked_at = None
 _STAMP_TTL_SEGUNDOS = 2.0
 
@@ -152,21 +153,25 @@ def _read_db(db_path):
 
 def load_vendor_colors():
     """{PROYECTO: {CLAVE: '#RRGGBB'}} del contexto activo, cacheado."""
-    global _cache, _cache_stamp, _cache_checked_at
+    global _cache, _cache_stamp, _cache_db_path, _cache_checked_at
+    db_path = get_pipesync_db_path(STATS_DB_FILENAME)
     now = time.monotonic()
-    if (_cache is not None and _cache_checked_at is not None
-            and now - _cache_checked_at < _STAMP_TTL_SEGUNDOS):
+    if (
+        _cache is not None
+        and _cache_checked_at is not None
+        and db_path == _cache_db_path
+        and now - _cache_checked_at < _STAMP_TTL_SEGUNDOS
+    ):
         return _cache
     _cache_checked_at = now
-    db_path = get_pipesync_db_path(STATS_DB_FILENAME)
     stamp = _db_stamp(db_path)
-    if _cache is not None and stamp == _cache_stamp:
+    if _cache is not None and db_path == _cache_db_path and stamp == _cache_stamp:
         return _cache
     colors, ok = _read_db(db_path)
     if not ok:
         _cache_checked_at = None
         return _cache if _cache is not None else {}
-    _cache, _cache_stamp = colors, stamp
+    _cache, _cache_stamp, _cache_db_path = colors, stamp, db_path
     return _cache
 
 

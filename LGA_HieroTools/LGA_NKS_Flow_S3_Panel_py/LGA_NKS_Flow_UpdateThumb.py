@@ -125,8 +125,19 @@ sys.path.insert(0, str(shared_dir))
 # importlib (spec_from_file_location), que no agrega su carpeta a sys.path.
 panel_dir = Path(__file__).parent
 sys.path.insert(0, str(panel_dir))
-import shotgun_api3  # noqa: E402
+try:
+    import shotgun_api3  # noqa: E402
+except ImportError:
+    shotgun_api3 = None
 from SecureConfig_Reader import get_flow_credentials  # noqa: E402
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend  # noqa: E402
+from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (  # noqa: E402
+    ShotPipeCliError,
+    download_media as sp_download_media,
+    find_shot_and_tasks as sp_find_shot_and_tasks,
+    run_command as sp_run_command,
+    upload_file as sp_upload_file,
+)
 from LGA_NKS_Flow_NamingUtils import (  # noqa: E402
     extract_shot_code,
     extract_project_name,
@@ -420,6 +431,72 @@ class LoadShotWorker(QRunnable):
 
     @Slot()
     def run(self):
+        is_slate = self.target == TARGET_SLATE_FRAME
+        if is_shotpipe_backend():
+            try:
+                ctx = get_context_mode()
+                _project, shot, _tasks, _inspect = sp_find_shot_and_tasks(
+                    self.project_name, self.shot_code, context=ctx
+                )
+                if not shot:
+                    self.signals.failed.emit(
+                        f"Shot '{self.shot_code}' does not exist in project "
+                        f"'{self.project_name}' in ShotPipe."
+                    )
+                    return
+                shot_id = int(shot["id"])
+                media_url = (
+                    shot.get("slate_frame_url") if is_slate else shot.get("thumb_url")
+                ) or ""
+                if not media_url and (
+                    (is_slate and shot.get("slate_frame_key"))
+                    or (not is_slate and shot.get("thumb_key"))
+                ):
+                    try:
+                        passes = sp_run_command(
+                            "media.refresh_passes",
+                            {"shot_ids": [shot_id]},
+                            context=ctx,
+                        )
+                        shot_passes = (passes.data.get("shots") or {}).get(
+                            str(shot_id)
+                        ) or {}
+                        media_url = (
+                            shot_passes.get("slate_frame_url")
+                            if is_slate
+                            else shot_passes.get("thumb_url")
+                        ) or ""
+                    except Exception as exc:
+                        debug_print(f"[ShotPipe] media.refresh_passes fallo: {exc}")
+
+                current_thumb_path = None
+                if media_url:
+                    prefix = "LGA_ShotPipeSlateCur_" if is_slate else "LGA_ShotPipeThumbCur_"
+                    fd, temp_path = tempfile.mkstemp(prefix=prefix, suffix=".jpg")
+                    os.close(fd)
+                    try:
+                        sp_download_media(media_url, temp_path, context=ctx)
+                        if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                            current_thumb_path = temp_path
+                        else:
+                            _safe_remove(temp_path)
+                    except Exception as exc:
+                        debug_print(f"[ShotPipe] Error descargando media actual: {exc}")
+                        _safe_remove(temp_path)
+
+                self.signals.loaded.emit(
+                    {
+                        "shot_id": shot_id,
+                        "code": shot.get("code", self.shot_code),
+                        "current_thumb_path": current_thumb_path,
+                    }
+                )
+            except ShotPipeCliError as exc:
+                self.signals.failed.emit(f"Error searching the shot in ShotPipe: {exc}")
+            except Exception as exc:
+                self.signals.failed.emit(f"Error searching the shot in ShotPipe: {exc}")
+            return
+
         try:
             url, login, password = get_flow_credentials()
             if not url or not login or not password:
@@ -429,7 +506,6 @@ class LoadShotWorker(QRunnable):
             if not manager.sg:
                 self.signals.failed.emit("Could not connect to Flow.")
                 return
-            is_slate = self.target == TARGET_SLATE_FRAME
             try:
                 shot = manager.find_shot(
                     self.project_name,
@@ -487,6 +563,29 @@ class UploadThumbWorker(QRunnable):
 
     @Slot()
     def run(self):
+        config = TARGETS[self.target]
+        if is_shotpipe_backend():
+            upload_kind = (
+                "slate_frame" if self.target == TARGET_SLATE_FRAME else "thumb"
+            )
+            try:
+                sp_upload_file(
+                    self.thumbnail_path,
+                    upload_kind,
+                    payload={"shot_id": int(self.shot_id)},
+                    context=get_context_mode(),
+                )
+                debug_print(
+                    f"[ShotPipe] Upload {self.target} shot_id={self.shot_id}: ok=True"
+                )
+                self.signals.finished.emit(True, config["done"])
+            except Exception as exc:
+                debug_print(
+                    f"[ShotPipe] Upload {self.target} shot_id={self.shot_id} failed: {exc}"
+                )
+                self.signals.finished.emit(False, f"{config['upload_failed']}\n{exc}")
+            return
+
         try:
             url, login, password = get_flow_credentials()
             if not url or not login or not password:
@@ -496,7 +595,6 @@ class UploadThumbWorker(QRunnable):
             if not manager.sg:
                 self.signals.finished.emit(False, "Could not connect to Flow.")
                 return
-            config = TARGETS[self.target]
             if self.target == TARGET_SLATE_FRAME:
                 ok = manager.upload_slate_frame(
                     self.shot_id, self.thumbnail_path, self.shot_code

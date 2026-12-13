@@ -1198,6 +1198,163 @@ class RefreshNoteAttachmentsWorker(QRunnable):
         self.signals.result_ready.emit(result)
 
 
+class ShotPipeRefreshNoteAttachmentsWorker(QRunnable):
+    """Refresca attachments de una nota en modo ShotPipe usando `--download-media`."""
+
+    def __init__(self, note_db_id, db_path, cache_dir=None):
+        super(ShotPipeRefreshNoteAttachmentsWorker, self).__init__()
+        self.note_db_id = note_db_id
+        self.db_path = db_path
+        self.cache_dir = cache_dir
+        self.signals = RefreshNoteAttachmentsSignals()
+
+    @Slot()
+    def run(self):
+        try:
+            from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+                download_media,
+                run_command,
+            )
+        except ImportError as exc:
+            self.signals.error.emit(str(exc), self.note_db_id)
+            return
+
+        if not self.db_path or not os.path.exists(self.db_path):
+            self.signals.error.emit(
+                f"pipesync.db de ShotPipe no encontrada: {self.db_path}",
+                self.note_db_id,
+            )
+            return
+
+        note_sg_id = None
+        attachment_info = []
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+            conn.row_factory = sqlite3.Row
+            row = conn.execute(
+                "SELECT note_sg_id, attachment_info FROM version_notes WHERE id = ?",
+                (self.note_db_id,),
+            ).fetchone()
+            if not row:
+                self.signals.result_ready.emit(
+                    {
+                        "note_id": self.note_db_id,
+                        "status": "stale_note",
+                        "message": "La nota ya no existe en la DB local.",
+                    }
+                )
+                return
+            note_sg_id = row["note_sg_id"]
+            raw_info = row["attachment_info"]
+            if raw_info:
+                try:
+                    parsed = json.loads(raw_info)
+                    if isinstance(parsed, list):
+                        attachment_info = parsed
+                except (TypeError, ValueError):
+                    attachment_info = []
+        except Exception as exc:
+            self.signals.error.emit(str(exc), self.note_db_id)
+            return
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+
+        if not note_sg_id:
+            self.signals.result_ready.emit(
+                {
+                    "note_id": self.note_db_id,
+                    "status": "no_sg_id",
+                    "message": "Nota local pendiente de sync (sin note_sg_id).",
+                }
+            )
+            return
+
+        try:
+            refreshed = run_command(
+                "media.refresh_passes",
+                {"note_ids": [int(note_sg_id)]},
+                context="studio",
+            )
+            note_passes = (refreshed.data.get("note_attachments") or {}).get(
+                str(note_sg_id)
+            )
+            if isinstance(note_passes, list) and note_passes:
+                attachment_info = note_passes
+        except Exception as exc:
+            debug_print(
+                f"media.refresh_passes fallo para note_sg_id={note_sg_id}: {exc}",
+                level="warning",
+            )
+
+        if not attachment_info:
+            self.signals.result_ready.emit(
+                {
+                    "note_id": self.note_db_id,
+                    "status": "no_attachments",
+                    "attachment_info": [],
+                    "local_attachment_paths": [],
+                }
+            )
+            return
+
+        base_cache = Path(self.cache_dir) if self.cache_dir else Path(self.db_path).parent
+        attach_dir = base_cache / "note_attachments"
+        attach_dir.mkdir(parents=True, exist_ok=True)
+
+        downloaded_paths = []
+        updated_info = []
+        failed_count = 0
+        for idx, entry in enumerate(attachment_info):
+            if not isinstance(entry, dict):
+                continue
+            item = dict(entry)
+            url = str(
+                item.get("url")
+                or item.get("download_url")
+                or item.get("thumb_url")
+                or ""
+            ).strip()
+            raw_name = str(item.get("name") or item.get("filename") or f"att_{idx}.jpg")
+            safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", raw_name) or f"att_{idx}.jpg"
+            dest_path = attach_dir / f"note_{note_sg_id}_{idx}_{safe_name}"
+            if url:
+                try:
+                    download_media(url, str(dest_path), context="studio")
+                    if dest_path.exists() and dest_path.stat().st_size > 0:
+                        downloaded_paths.append(str(dest_path))
+                except Exception as exc:
+                    failed_count += 1
+                    debug_print(
+                        f"Error descargando attachment {idx} de note {note_sg_id}: {exc}",
+                        level="warning",
+                    )
+            else:
+                failed_count += 1
+            updated_info.append(item)
+
+        if not downloaded_paths and failed_count:
+            self.signals.error.emit(
+                "No se pudieron descargar los attachments desde ShotPipe.",
+                self.note_db_id,
+            )
+            return
+
+        status = "partial" if failed_count else "downloaded"
+        self.signals.result_ready.emit(
+            {
+                "note_id": self.note_db_id,
+                "status": status,
+                "attachment_info": updated_info,
+                "local_attachment_paths": downloaded_paths,
+            }
+        )
+
+
 app = None
 window = None
 
@@ -2322,8 +2479,27 @@ class GUIWindow(QWidget):
         return thumbs_w
 
     def _on_thumbnail_shift_click(self, note_db_id):
-        """Dispara el refresh de attachments de una nota desde Flow (Shift+Click)."""
+        """Dispara el refresh de attachments de una nota desde Flow o ShotPipe (Shift+Click)."""
         if not note_db_id:
+            return
+
+        try:
+            from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
+        except ImportError:
+            is_shotpipe_backend = lambda: False
+
+        if is_shotpipe_backend():
+            db_path = get_pipesync_db_path("pipesync.db")
+            cache_dir = str(Path(db_path).parent) if db_path else ""
+            debug_print(
+                f"Shift+Click (ShotPipe): refrescando attachments para note_id={note_db_id}"
+            )
+            worker = ShotPipeRefreshNoteAttachmentsWorker(
+                note_db_id, db_path, cache_dir=cache_dir
+            )
+            worker.signals.result_ready.connect(self._handle_refresh_note_attachments_result)
+            worker.signals.error.connect(self._handle_refresh_note_attachments_error)
+            QThreadPool.globalInstance().start(worker)
             return
 
         install_root = _resolve_pipesync_install_root()

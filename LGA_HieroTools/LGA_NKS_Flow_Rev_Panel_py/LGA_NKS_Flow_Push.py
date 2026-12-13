@@ -403,9 +403,30 @@ def debug_resumen_print(message):
 
 def call_flow_connector(operation, **kwargs):
     """
-    Llama al conector de Flow usando el Python personalizado
-    Esta es la función más simple posible para delegar operaciones de red
+    Llama al conector de Flow usando el Python personalizado, o al ejecutor de
+    ShotPipe cuando el backend activo es ShotPipe.
     """
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+            get_context_mode,
+            is_shotpipe_backend,
+        )
+
+        if is_shotpipe_backend():
+            try:
+                from LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_ShotPipe_Push import (
+                    execute_shotpipe_push_operation,
+                )
+            except ImportError:
+                from LGA_NKS_ShotPipe_Push import execute_shotpipe_push_operation
+
+            return execute_shotpipe_push_operation(
+                operation, context=get_context_mode(), **kwargs
+            )
+    except Exception as exc:
+        debug_print(f"Error en dispatch ShotPipe ({operation}): {exc}")
+        return {"success": False, "error": str(exc)}
+
     import shutil
     
     try:
@@ -3307,20 +3328,26 @@ def Push_Task_Status(
         f"Push solicitado: estado='{button_name}', shot='{base_name}'"
     )
 
-    is_valid, error_text, _state = validate_push_preflight()
+    is_valid, error_text, state = validate_push_preflight()
     if not is_valid:
         debug_print(f"Preflight Push falló:\n{error_text}")
-        show_warning(None, "PipeSync no configurado", error_text)
+        title = (
+            "ShotPipe no configurado"
+            if isinstance(state, dict) and state.get("backend") == "shotpipe"
+            else "PipeSync no configurado"
+        )
+        show_warning(None, title, error_text)
         return False
 
-    # Verificar que tengamos las credenciales disponibles
-    sg_url, sg_login, sg_password = get_flow_credentials()
+    if not (isinstance(state, dict) and state.get("backend") == "shotpipe"):
+        # Verificar que tengamos las credenciales disponibles
+        sg_url, sg_login, sg_password = get_flow_credentials()
 
-    if not sg_url or not sg_login or not sg_password:
-        debug_print(
-            "No se pudieron obtener las credenciales de Flow desde la configuración encriptada."
-        )
-        return False  # Retornar False si faltan credenciales
+        if not sg_url or not sg_login or not sg_password:
+            debug_print(
+                "No se pudieron obtener las credenciales de Flow desde la configuración encriptada."
+            )
+            return False  # Retornar False si faltan credenciales
 
     # PRIMERO: Verificar versiones del timeline ANTES de abrir el diálogo de notas
     sg_status = status_translation.get(button_name, None)

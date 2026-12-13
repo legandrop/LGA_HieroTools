@@ -1,0 +1,797 @@
+"""
+____________________________________________________________________
+
+  LGA_NKS_ShotPipeCli v1.00 | Lega
+
+  Wrapper limpio, robusto y tipado sobre el CLI headless de ShotPipe
+  (`ShotPipe.exe`) para operar en modo `ShotPipe` sin `shotgun_api3`.
+
+  Subcomandos soportados:
+    - `--session-info [--context studio|client]`
+    - `--cmd <action> --payload-json <json>|--payload <file>`
+    - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
+    - `--download-media <url_o_/m/...> --out <path>`
+
+____________________________________________________________________
+"""
+
+from dataclasses import dataclass, field
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
+
+
+DEFAULT_SHOTREVIEW_URL = "https://shotreview.wanka.tv"
+ENV_SHOTPIPE_EXE = "SHOTPIPE_EXE"
+VALID_UPLOAD_KINDS = ("thumb", "slate_frame", "attachment")
+_CMDLINE_PAYLOAD_LIMIT = 6000
+_SESSION_CACHE_TTL_SEC = 10.0
+
+_session_cache_lock = threading.Lock()
+_session_cache: Dict[Tuple[str, str], Tuple[float, "ShotPipeSessionInfo"]] = {}
+
+
+class ShotPipeCliError(RuntimeError):
+    """Error estructurado emitido al invocar el CLI headless de ShotPipe."""
+
+    def __init__(
+        self,
+        message: str,
+        action: str = "",
+        http_status: int = 0,
+        error_code: str = "",
+        details: Any = None,
+        raw: Optional[Dict[str, Any]] = None,
+    ):
+        super().__init__(message)
+        self.action = action
+        self.http_status = int(http_status or 0)
+        self.error_code = str(error_code or "")
+        self.details = details
+        self.raw = raw or {}
+
+
+@dataclass
+class ShotPipeSessionInfo:
+    """Respuesta tipada de `ShotPipe.exe --session-info`."""
+
+    ok: bool = False
+    has_session: bool = False
+    has_stored_session: bool = False
+    device_approved: bool = False
+    device_pending: bool = False
+    device_id: str = ""
+    email: str = ""
+    login: str = ""
+    person_id: int = 0
+    person_name: str = ""
+    roles: List[str] = field(default_factory=list)
+    db_path: str = ""
+    stats_db_path: str = ""
+    playlists_db_path: str = ""
+    cache_dir: str = ""
+    backend_url: str = DEFAULT_SHOTREVIEW_URL
+    context: str = "studio"
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ShotPipeSessionInfo":
+        payload = dict(data or {})
+        raw_roles = payload.get("roles")
+        roles = [str(r) for r in raw_roles] if isinstance(raw_roles, list) else []
+        try:
+            person_id = int(payload.get("person_id") or 0)
+        except (TypeError, ValueError):
+            person_id = 0
+        backend_url = str(payload.get("backend_url") or DEFAULT_SHOTREVIEW_URL).strip()
+        if not backend_url:
+            backend_url = DEFAULT_SHOTREVIEW_URL
+        return cls(
+            ok=bool(payload.get("ok", False)),
+            has_session=bool(payload.get("has_session", False)),
+            has_stored_session=bool(payload.get("has_stored_session", False)),
+            device_approved=bool(payload.get("device_approved", False)),
+            device_pending=bool(payload.get("device_pending", False)),
+            device_id=str(payload.get("device_id") or ""),
+            email=str(payload.get("email") or ""),
+            login=str(payload.get("login") or ""),
+            person_id=person_id,
+            person_name=str(payload.get("person_name") or ""),
+            roles=roles,
+            db_path=str(payload.get("db_path") or ""),
+            stats_db_path=str(payload.get("stats_db_path") or ""),
+            playlists_db_path=str(payload.get("playlists_db_path") or ""),
+            cache_dir=str(payload.get("cache_dir") or ""),
+            backend_url=backend_url,
+            context=str(payload.get("context") or "studio"),
+            raw=payload,
+        )
+
+    def to_dict(self) -> Dict[str, Any]:
+        return dict(self.raw)
+
+
+@dataclass
+class ShotPipeCommandResult:
+    """Respuesta tipada de `ShotPipe.exe --cmd <action>`."""
+
+    ok: bool
+    action: str
+    http_status: int = 0
+    error_code: str = ""
+    error: str = ""
+    details: Any = None
+    data: Dict[str, Any] = field(default_factory=dict)
+    raw: Dict[str, Any] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, payload: Dict[str, Any], default_action: str = "") -> "ShotPipeCommandResult":
+        raw = dict(payload or {})
+        raw_data = raw.get("data")
+        if not isinstance(raw_data, dict):
+            # Algunas respuestas devuelven los campos directamente en la raiz
+            raw_data = {
+                k: v
+                for k, v in raw.items()
+                if k not in ("ok", "action", "http_status", "error_code", "error", "details")
+            }
+        try:
+            http_status = int(raw.get("http_status") or 0)
+        except (TypeError, ValueError):
+            http_status = 0
+        return cls(
+            ok=bool(raw.get("ok", False)),
+            action=str(raw.get("action") or default_action or ""),
+            http_status=http_status,
+            error_code=str(raw.get("error_code") or ""),
+            error=str(raw.get("error") or ""),
+            details=raw.get("details"),
+            data=raw_data,
+            raw=raw,
+        )
+
+
+def _normalize_context(context: Optional[str]) -> str:
+    value = str(context or "studio").strip().lower()
+    return "client" if value == "client" else "studio"
+
+
+def get_shotpipe_binary_candidates(
+    environ: Optional[Dict[str, str]] = None,
+    platform_name: Optional[str] = None,
+) -> List[str]:
+    """Devuelve candidatos al binario `ShotPipe.exe` / `LGA ShotPipe` en orden."""
+    env = os.environ if environ is None else environ
+    plat = sys.platform if platform_name is None else platform_name
+    candidates: List[str] = []
+
+    env_exe = str(env.get(ENV_SHOTPIPE_EXE, "") or "").strip()
+    if env_exe:
+        candidates.append(env_exe)
+
+    if str(plat).startswith("win"):
+        candidates.append(r"C:\Portable\LGA_ShotPipe\ShotPipe.exe")
+        local_app_data = str(env.get("LOCALAPPDATA", "") or "").strip()
+        if local_app_data:
+            candidates.append(
+                os.path.join(local_app_data, "Programs", "LGA", "ShotPipe", "ShotPipe.exe")
+            )
+        candidates.append(r"C:\Portable\LGA_PipeSync_2\build\ShotPipe.exe")
+    elif plat == "darwin":
+        candidates.append("/Applications/LGA ShotPipe.app/Contents/MacOS/LGA ShotPipe")
+
+    deduped: List[str] = []
+    seen = set()
+    for path in candidates:
+        norm = os.path.normcase(os.path.normpath(path))
+        if norm not in seen:
+            seen.add(norm)
+            deduped.append(path)
+    return deduped
+
+
+def find_shotpipe_binary(
+    exists: Callable[[str], bool] = os.path.isfile,
+    environ: Optional[Dict[str, str]] = None,
+    platform_name: Optional[str] = None,
+) -> Optional[str]:
+    """Busca el ejecutable de ShotPipe respetando el orden canonico."""
+    for candidate in get_shotpipe_binary_candidates(environ=environ, platform_name=platform_name):
+        if candidate and exists(candidate):
+            return candidate
+    return None
+
+
+def invalidate_session_cache() -> None:
+    """Limpia la cache en memoria de `--session-info`."""
+    with _session_cache_lock:
+        _session_cache.clear()
+
+
+def _parse_json_stdout(stdout_text: str, stderr_text: str = "", action: str = "") -> Dict[str, Any]:
+    text = (stdout_text or "").strip()
+    if text:
+        try:
+            parsed = json.loads(text)
+            if isinstance(parsed, dict):
+                return parsed
+        except ValueError:
+            pass
+        for line in reversed(text.splitlines()):
+            candidate = line.strip()
+            if not candidate.startswith("{"):
+                continue
+            try:
+                parsed = json.loads(candidate)
+                if isinstance(parsed, dict):
+                    return parsed
+            except ValueError:
+                continue
+
+    err_preview = (stderr_text or stdout_text or "").strip()
+    if len(err_preview) > 400:
+        err_preview = err_preview[:400] + "..."
+    raise ShotPipeCliError(
+        f"ShotPipe CLI devolvio una salida JSON invalida{f' ({err_preview})' if err_preview else ''}.",
+        action=action,
+        error_code="invalid_json",
+    )
+
+
+def _format_cli_error_message(raw: Dict[str, Any], action: str = "", fallback: str = "") -> str:
+    error_text = str(raw.get("error") or "").strip()
+    error_code = str(raw.get("error_code") or "").strip()
+    http_status = raw.get("http_status")
+    prefix = f"[{action}] " if action else ""
+    if error_text and error_code:
+        if error_code in error_text:
+            base = error_text
+        else:
+            base = f"{error_text} ({error_code})"
+    elif error_text:
+        base = error_text
+    elif error_code:
+        base = f"Error ShotPipe: {error_code}"
+    else:
+        base = fallback or "La operacion en ShotPipe fallo sin detalle."
+    if http_status:
+        return f"{prefix}{base} [HTTP {http_status}]"
+    return f"{prefix}{base}"
+
+
+def _run_shotpipe_process(
+    args: List[str],
+    timeout_sec: float = 35.0,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+    action: str = "",
+) -> Tuple[int, Dict[str, Any]]:
+    exe = exe_path or find_shotpipe_binary()
+    if not exe:
+        checked = ", ".join(get_shotpipe_binary_candidates())
+        raise ShotPipeCliError(
+            f"No se encontro ShotPipe.exe. Rutas verificadas: {checked}",
+            action=action,
+            error_code="binary_not_found",
+        )
+
+    cmd = [exe] + list(args)
+    runner = run_fn or subprocess.run
+    kwargs: Dict[str, Any] = {
+        "capture_output": True,
+        "timeout": max(1.0, float(timeout_sec)),
+    }
+    if sys.platform.startswith("win"):
+        creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        if creationflags:
+            kwargs["creationflags"] = creationflags
+
+    try:
+        completed = runner(cmd, **kwargs)
+    except subprocess.TimeoutExpired as exc:
+        raise ShotPipeCliError(
+            f"Timeout ejecutando ShotPipe CLI ({action or args[0]} tras {timeout_sec:.1f}s).",
+            action=action,
+            error_code="timeout",
+        ) from exc
+    except OSError as exc:
+        raise ShotPipeCliError(
+            f"No se pudo ejecutar ShotPipe CLI ({exe}): {exc}",
+            action=action,
+            error_code="exec_failed",
+        ) from exc
+
+    stdout_bytes = getattr(completed, "stdout", b"") or b""
+    stderr_bytes = getattr(completed, "stderr", b"") or b""
+    stdout_text = (
+        stdout_bytes.decode("utf-8", errors="replace")
+        if isinstance(stdout_bytes, (bytes, bytearray))
+        else str(stdout_bytes)
+    )
+    stderr_text = (
+        stderr_bytes.decode("utf-8", errors="replace")
+        if isinstance(stderr_bytes, (bytes, bytearray))
+        else str(stderr_bytes)
+    )
+    parsed = _parse_json_stdout(stdout_text, stderr_text=stderr_text, action=action)
+    returncode = int(getattr(completed, "returncode", 0) or 0)
+    return returncode, parsed
+
+
+def get_session_info(
+    context: Optional[str] = "studio",
+    force_refresh: bool = False,
+    timeout_ms: int = 5000,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+    as_dict: bool = False,
+) -> Any:
+    """Consulta `ShotPipe.exe --session-info` (cache breve salvo force_refresh)."""
+    norm_ctx = _normalize_context(context)
+    resolved_exe = exe_path or find_shotpipe_binary()
+    if not resolved_exe:
+        checked = ", ".join(get_shotpipe_binary_candidates())
+        raise ShotPipeCliError(
+            f"No se encontro ShotPipe.exe. Rutas verificadas: {checked}",
+            action="session_info",
+            error_code="binary_not_found",
+        )
+
+    cache_key = (os.path.normcase(os.path.normpath(resolved_exe)), norm_ctx)
+    now = time.monotonic()
+    if not force_refresh and run_fn is None:
+        with _session_cache_lock:
+            cached = _session_cache.get(cache_key)
+            if cached and (now - cached[0]) < _SESSION_CACHE_TTL_SEC:
+                info = cached[1]
+                return info.to_dict() if as_dict else info
+
+    _rc, raw = _run_shotpipe_process(
+        ["--session-info", "--context", norm_ctx],
+        timeout_sec=max(5.0, float(timeout_ms) / 1000.0 + 3.0),
+        exe_path=resolved_exe,
+        run_fn=run_fn,
+        action="session_info",
+    )
+    info = ShotPipeSessionInfo.from_dict(raw)
+    if run_fn is None:
+        with _session_cache_lock:
+            _session_cache[cache_key] = (time.monotonic(), info)
+    return info.to_dict() if as_dict else info
+
+
+def run_command(
+    action: str,
+    payload: Optional[Dict[str, Any]] = None,
+    context: Optional[str] = "studio",
+    idempotency_key: Optional[str] = None,
+    timeout_ms: int = 30000,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+    raise_on_error: bool = True,
+) -> ShotPipeCommandResult:
+    """Ejecuta `ShotPipe.exe --cmd <action>` con payload JSON y parseo tipado."""
+    action_name = str(action or "").strip()
+    if not action_name:
+        raise ShotPipeCliError("Se requiere el nombre de accion para --cmd.", error_code="invalid")
+
+    norm_ctx = _normalize_context(context)
+    payload_obj = dict(payload) if payload is not None else {}
+    payload_str = json.dumps(payload_obj, ensure_ascii=False)
+
+    args = [
+        "--cmd",
+        action_name,
+        "--context",
+        norm_ctx,
+        "--timeout-ms",
+        str(int(timeout_ms)),
+    ]
+    if idempotency_key:
+        args.extend(["--idempotency-key", str(idempotency_key)])
+
+    temp_payload_path = None
+    try:
+        if len(payload_str) > _CMDLINE_PAYLOAD_LIMIT:
+            fd, temp_payload_path = tempfile.mkstemp(prefix="LGA_ShotPipeCmd_", suffix=".json")
+            os.close(fd)
+            with open(temp_payload_path, "w", encoding="utf-8") as handle:
+                handle.write(payload_str)
+            args.extend(["--payload", temp_payload_path])
+        else:
+            args.extend(["--payload-json", payload_str])
+
+        returncode, raw = _run_shotpipe_process(
+            args,
+            timeout_sec=max(5.0, float(timeout_ms) / 1000.0 + 5.0),
+            exe_path=exe_path,
+            run_fn=run_fn,
+            action=action_name,
+        )
+    finally:
+        if temp_payload_path and os.path.exists(temp_payload_path):
+            try:
+                os.remove(temp_payload_path)
+            except OSError:
+                pass
+
+    result = ShotPipeCommandResult.from_dict(raw, default_action=action_name)
+    if (not result.ok or returncode != 0) and raise_on_error:
+        raise ShotPipeCliError(
+            _format_cli_error_message(raw, action=action_name),
+            action=action_name,
+            http_status=result.http_status,
+            error_code=result.error_code or ("cli_error" if returncode else ""),
+            details=result.details,
+            raw=raw,
+        )
+    return result
+
+
+def upload_file(
+    file_path: str,
+    upload_kind: str,
+    payload: Optional[Dict[str, Any]] = None,
+    context: Optional[str] = "studio",
+    timeout_ms: int = 60000,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+    raise_on_error: bool = True,
+) -> Dict[str, Any]:
+    """Ejecuta `ShotPipe.exe --upload-file <path> --upload-kind ... --payload-json ...`."""
+    kind = str(upload_kind or "").strip().lower()
+    if kind not in VALID_UPLOAD_KINDS:
+        raise ShotPipeCliError(
+            f"upload_kind invalido '{upload_kind}'. Esperado: {', '.join(VALID_UPLOAD_KINDS)}.",
+            action=f"upload:{kind}",
+            error_code="invalid",
+        )
+    if not file_path or not os.path.isfile(file_path):
+        raise ShotPipeCliError(
+            f"No existe el archivo a subir: {file_path}",
+            action=f"upload:{kind}",
+            error_code="invalid_file",
+        )
+
+    norm_ctx = _normalize_context(context)
+    payload_obj = dict(payload) if payload is not None else {}
+    if kind in ("thumb", "slate_frame") and "kind" not in payload_obj:
+        payload_obj["kind"] = kind
+    payload_str = json.dumps(payload_obj, ensure_ascii=False)
+
+    args = [
+        "--upload-file",
+        str(file_path),
+        "--upload-kind",
+        kind,
+        "--payload-json",
+        payload_str,
+        "--context",
+        norm_ctx,
+    ]
+    returncode, raw = _run_shotpipe_process(
+        args,
+        timeout_sec=max(10.0, float(timeout_ms) / 1000.0 + 5.0),
+        exe_path=exe_path,
+        run_fn=run_fn,
+        action=f"upload:{kind}",
+    )
+    if (not bool(raw.get("ok")) or returncode != 0) and raise_on_error:
+        raise ShotPipeCliError(
+            _format_cli_error_message(raw, action=f"upload:{kind}"),
+            action=f"upload:{kind}",
+            http_status=int(raw.get("http_status") or 0),
+            error_code=str(raw.get("error_code") or "upload_failed"),
+            details=raw.get("details"),
+            raw=raw,
+        )
+    return raw
+
+
+def download_media(
+    url_or_path: str,
+    out_path: str,
+    context: Optional[str] = "studio",
+    timeout_ms: int = 60000,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+    raise_on_error: bool = True,
+) -> Dict[str, Any]:
+    """Ejecuta `ShotPipe.exe --download-media <url_or_path> --out <out_path>`."""
+    target = str(url_or_path or "").strip()
+    dest = str(out_path or "").strip()
+    if not target or not dest:
+        raise ShotPipeCliError(
+            "--download-media requiere url/ruta y destino --out.",
+            action="download_media",
+            error_code="invalid",
+        )
+
+    out_dir = os.path.dirname(os.path.abspath(dest))
+    if out_dir:
+        os.makedirs(out_dir, exist_ok=True)
+
+    norm_ctx = _normalize_context(context)
+    args = [
+        "--download-media",
+        target,
+        "--out",
+        dest,
+        "--context",
+        norm_ctx,
+    ]
+    returncode, raw = _run_shotpipe_process(
+        args,
+        timeout_sec=max(10.0, float(timeout_ms) / 1000.0 + 5.0),
+        exe_path=exe_path,
+        run_fn=run_fn,
+        action="download_media",
+    )
+    if (not bool(raw.get("ok")) or returncode != 0) and raise_on_error:
+        raise ShotPipeCliError(
+            _format_cli_error_message(raw, action="download_media"),
+            action="download_media",
+            http_status=int(raw.get("http_status") or 0),
+            error_code=str(raw.get("error_code") or "download_failed"),
+            details=raw.get("details"),
+            raw=raw,
+        )
+    return raw
+
+
+# ---------------------------------------------------------------------------
+# Helpers de alto nivel sobre comandos de ShotPipe (cero shotgun_api3)
+# ---------------------------------------------------------------------------
+
+def get_shotreview_base_url(
+    context: Optional[str] = "studio",
+    session_info: Optional[ShotPipeSessionInfo] = None,
+) -> str:
+    """Devuelve la URL base de ShotReview para abrir shots/tasks en el navegador."""
+    info = session_info
+    if info is None:
+        try:
+            info = get_session_info(context=context)
+        except ShotPipeCliError:
+            info = None
+    url = (info.backend_url if info else "") or DEFAULT_SHOTREVIEW_URL
+    url = str(url).strip().rstrip("/")
+    if not (url.startswith("http://") or url.startswith("https://")):
+        return DEFAULT_SHOTREVIEW_URL
+    return url
+
+
+def build_shotreview_url(
+    entity_type: str,
+    entity_id: int,
+    context: Optional[str] = "studio",
+    session_info: Optional[ShotPipeSessionInfo] = None,
+) -> str:
+    """Construye la URL canonica de ShotReview para un shot o una task."""
+    base = get_shotreview_base_url(context=context, session_info=session_info)
+    kind = str(entity_type or "").strip().lower()
+    if kind == "task":
+        return f"{base}/tasks/{int(entity_id)}"
+    if kind == "shot":
+        return f"{base}/shots/{int(entity_id)}"
+    raise ValueError(f"Tipo de entidad no soportado para URL ShotReview: {entity_type}")
+
+
+def list_projects(
+    project_ids: Optional[Iterable[int]] = None,
+    context: Optional[str] = "studio",
+) -> List[Dict[str, Any]]:
+    payload: Dict[str, Any] = {}
+    if project_ids is not None:
+        payload["project_ids"] = [int(pid) for pid in project_ids]
+    res = run_command("project.list", payload=payload, context=context)
+    projects = res.data.get("projects")
+    return list(projects) if isinstance(projects, list) else []
+
+
+def resolve_project(
+    project_name: str,
+    context: Optional[str] = "studio",
+) -> Optional[Dict[str, Any]]:
+    """Busca un proyecto en ShotPipe por nombre o code (case-insensitive)."""
+    needle = str(project_name or "").strip().lower()
+    if not needle:
+        return None
+    projects = list_projects(context=context)
+    for proj in projects:
+        if str(proj.get("name") or "").strip().lower() == needle:
+            return proj
+    for proj in projects:
+        if str(proj.get("code") or "").strip().lower() == needle:
+            return proj
+    return None
+
+
+def inspect_project(project_id: int, context: Optional[str] = "studio") -> Dict[str, Any]:
+    """Obtiene el snapshot estructural de un proyecto (`project.inspect`)."""
+    res = run_command("project.inspect", {"project_id": int(project_id)}, context=context)
+    return dict(res.data or {})
+
+
+def list_people(context: Optional[str] = "studio") -> Dict[str, Any]:
+    """Obtiene directorio de personas, vendors y proyectos (`people.list`)."""
+    res = run_command("people.list", {}, context=context)
+    return dict(res.data or {})
+
+
+def priority_from_shotpipe_value(value: Any) -> Optional[str]:
+    """Mapea el campo numerico/string de ShotReview al token HieroTools (`'high'` o `None`)."""
+    if str(value).strip().lower() in ("1", "high"):
+        return "high"
+    return None
+
+
+def priority_to_shotpipe_value(value: Any) -> int:
+    """Mapea `'high'`/True/1 -> 1, `'normal'`/None/0 -> 0."""
+    if isinstance(value, bool):
+        return 1 if value else 0
+    if str(value or "").strip().lower() in ("1", "high", "true"):
+        return 1
+    return 0
+
+
+def _person_dict(person_row: Optional[Dict[str, Any]], person_id: int) -> Dict[str, Any]:
+    if not person_row:
+        return {"type": "HumanUser", "id": int(person_id), "name": ""}
+    return {
+        "type": "HumanUser",
+        "id": int(person_row.get("id") or person_id),
+        "name": str(person_row.get("name") or ""),
+        "login": str(person_row.get("login") or ""),
+        "email": str(person_row.get("email") or ""),
+        "short_name": str(person_row.get("short_name") or ""),
+        "vendor_id": person_row.get("vendor_id"),
+    }
+
+
+def normalize_task_record(
+    task_row: Dict[str, Any],
+    people_by_id: Optional[Dict[int, Dict[str, Any]]] = None,
+    task_people_rows: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Normaliza una fila `tasks` + `task_people` de ShotPipe al shape ShotGrid/HieroTools."""
+    tid = int(task_row["id"])
+    pmap = people_by_id or {}
+    assignees: List[Dict[str, Any]] = []
+    reviewers: List[Dict[str, Any]] = []
+    watchers: List[Dict[str, Any]] = []
+
+    if task_people_rows is not None:
+        for tp in task_people_rows:
+            if int(tp.get("task_id") or 0) != tid:
+                continue
+            pid = int(tp.get("person_id") or 0)
+            if pid <= 0:
+                continue
+            role = str(tp.get("relation") or tp.get("role") or "").strip().lower()
+            entry = _person_dict(pmap.get(pid), pid)
+            if role == "responsible":
+                assignees.append(entry)
+            elif role == "reviewer":
+                reviewers.append(entry)
+            elif role == "watcher":
+                watchers.append(entry)
+    else:
+        for pid in task_row.get("responsible_ids") or []:
+            assignees.append(_person_dict(pmap.get(int(pid)), int(pid)))
+        for pid in task_row.get("reviewer_ids") or []:
+            reviewers.append(_person_dict(pmap.get(int(pid)), int(pid)))
+        for pid in task_row.get("watcher_ids") or []:
+            watchers.append(_person_dict(pmap.get(int(pid)), int(pid)))
+
+    return {
+        "type": "Task",
+        "id": tid,
+        "shot_id": task_row.get("shot_id"),
+        "project_id": task_row.get("project_id"),
+        "content": str(task_row.get("content") or ""),
+        "step_code": str(task_row.get("step_code") or ""),
+        "sg_status_list": str(task_row.get("status") or ""),
+        "status": str(task_row.get("status") or ""),
+        "est_in_mins": task_row.get("est_mins"),
+        "est_mins": task_row.get("est_mins"),
+        "start_date": task_row.get("start_date"),
+        "due_date": task_row.get("due_date"),
+        "description": str(task_row.get("description") or ""),
+        "sg_description": str(task_row.get("description") or ""),
+        "sg_entrega": str(task_row.get("delivery_name") or ""),
+        "sg_notas_de_entrega": str(task_row.get("delivery_notes") or ""),
+        "sg_keyshot": str(task_row.get("keyshot") or ""),
+        "sg_comentarios_de_coord": str(task_row.get("coord_notes") or ""),
+        "assigned_vendor_id": task_row.get("assigned_vendor_id"),
+        "task_assignees": assignees,
+        "task_reviewers": reviewers,
+        "addressings_cc": watchers,
+    }
+
+
+def normalize_shot_record(
+    shot_row: Dict[str, Any],
+    project: Optional[Dict[str, Any]] = None,
+    sequences_by_id: Optional[Dict[int, Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """Normaliza una fila `shots` de ShotPipe al shape ShotGrid/HieroTools."""
+    sid = int(shot_row["id"])
+    seq_id = shot_row.get("sequence_id")
+    seq_info = None
+    if seq_id and sequences_by_id and int(seq_id) in sequences_by_id:
+        seq_row = sequences_by_id[int(seq_id)]
+        seq_info = {"type": "Sequence", "id": int(seq_row["id"]), "name": str(seq_row.get("code") or "")}
+    proj_info = None
+    if project:
+        proj_info = {"type": "Project", "id": int(project["id"]), "name": str(project.get("name") or "")}
+
+    return {
+        "type": "Shot",
+        "id": sid,
+        "code": str(shot_row.get("code") or ""),
+        "description": str(shot_row.get("description") or ""),
+        "sg_status_list": str(shot_row.get("status") or ""),
+        "status": str(shot_row.get("status") or ""),
+        "sg_prioridad": priority_from_shotpipe_value(shot_row.get("priority")),
+        "priority": shot_row.get("priority"),
+        "vendor_id": shot_row.get("vendor_id"),
+        "sg_sequence": seq_info,
+        "project": proj_info,
+        "thumb_key": shot_row.get("thumb_key"),
+        "slate_frame_key": shot_row.get("slate_frame_key"),
+        "image": shot_row.get("thumb_url") or shot_row.get("thumb_key"),
+        "thumb_url": shot_row.get("thumb_url"),
+        "slate_frame_url": shot_row.get("slate_frame_url"),
+    }
+
+
+def find_shot_and_tasks(
+    project_name: str,
+    shot_code: str,
+    context: Optional[str] = "studio",
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]], List[Dict[str, Any]], Dict[str, Any]]:
+    """Busca un shot y sus tasks usando `project.list` + `project.inspect`."""
+    project = resolve_project(project_name, context=context)
+    if not project:
+        return None, None, [], {}
+
+    inspect_data = inspect_project(int(project["id"]), context=context)
+    sequences = inspect_data.get("sequences") or []
+    shots = inspect_data.get("shots") or []
+    tasks = inspect_data.get("tasks") or []
+    task_people = inspect_data.get("task_people") or []
+    people = inspect_data.get("people") or []
+
+    seq_by_id = {int(sq["id"]): sq for sq in sequences if sq.get("id") is not None}
+    people_by_id = {int(p["id"]): p for p in people if p.get("id") is not None}
+
+    target_code = str(shot_code or "").strip().lower()
+    matched_shot_row = None
+    for s in shots:
+        if str(s.get("code") or "").strip().lower() == target_code:
+            matched_shot_row = s
+            break
+    if not matched_shot_row:
+        return project, None, [], inspect_data
+
+    shot_id = int(matched_shot_row["id"])
+    shot_norm = normalize_shot_record(matched_shot_row, project=project, sequences_by_id=seq_by_id)
+    tasks_norm = [
+        normalize_task_record(t, people_by_id=people_by_id, task_people_rows=task_people)
+        for t in tasks
+        if int(t.get("shot_id") or 0) == shot_id
+    ]
+    return project, shot_norm, tasks_norm, inspect_data
+
+
+def list_versions_for_task(task_id: int, context: Optional[str] = "studio") -> List[Dict[str, Any]]:
+    """Lista las versiones asociadas a una task en ShotPipe."""
+    res = run_command("version.list_for_task", {"task_id": int(task_id)}, context=context)
+    versions = res.data.get("versions")
+    return list(versions) if isinstance(versions, list) else []

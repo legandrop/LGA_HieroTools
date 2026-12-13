@@ -35,6 +35,7 @@ SWITCH_USER_LOGIN = "lega@wanka.tv"
 # None = todavia no se resolvio. "" = se resolvio y no hay login.
 _normal_login = None
 _bus = None
+_backend_bus = None
 
 
 def _read_normal_login():
@@ -116,6 +117,37 @@ def notify(mode):
         return False
     try:
         _get_bus().contextChanged.emit(str(mode))
+    except Exception:
+        return False
+    return True
+
+
+def _get_backend_bus():
+    """Instancia el bus del switch de backend (PipeSync | ShotPipe)."""
+    global _backend_bus
+    if _backend_bus is None:
+        from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+
+        class _BackendBus(QtCore.QObject):
+            backendChanged = QtCore.Signal(str)
+
+        _backend_bus = _BackendBus()
+    return _backend_bus
+
+
+def subscribe_backend_change(callback):
+    """Conecta `callback(backend)` al cambio de backend PipeSync/ShotPipe."""
+    try:
+        _get_backend_bus().backendChanged.connect(callback)
+    except Exception:
+        return False
+    return True
+
+
+def notify_backend_change(backend):
+    """Emite el cambio de backend ('pipesync' | 'shotpipe') a los suscriptores."""
+    try:
+        _get_backend_bus().backendChanged.emit(str(backend))
     except Exception:
         return False
     return True

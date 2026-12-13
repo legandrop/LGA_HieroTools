@@ -315,7 +315,6 @@ from pathlib import Path
 
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 sys.path.insert(0, str(shared_dir))
-import shotgun_api3
 
 # Importar utilidades de naming desde shareds de dominio Flow
 flow_shared_dir = shared_dir
@@ -417,11 +416,22 @@ def _current_flow_user():
     """
     login = None
     try:
-        from LGA_NKS_Shared.LGA_NKS_ContextSwitch import get_normal_login
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
 
-        login = get_normal_login()
+        if is_shotpipe_backend():
+            from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import get_session_info
+
+            info = get_session_info(context="studio")
+            login = (info.email or info.login or "").strip() or None
     except Exception as e:
-        debug_print(f"No se pudo leer el login del perfil normal: {e}")
+        debug_print(f"No se pudo leer el login de ShotPipe: {e}")
+    if not login:
+        try:
+            from LGA_NKS_Shared.LGA_NKS_ContextSwitch import get_normal_login
+
+            login = get_normal_login()
+        except Exception as e:
+            debug_print(f"No se pudo leer el login del perfil normal: {e}")
     if not login:
         try:
             from LGA_NKS_Shared.SecureConfig_Reader import get_flow_credentials

@@ -28,14 +28,23 @@ from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
 QMessageBox = QtWidgets.QMessageBox
 QApplication = QtWidgets.QApplication
 
-# Agregar la ruta de shotgun_api3 al sys.path
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 sys.path.insert(0, str(shared_dir))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 # Importar el modulo de configuracion segura
 sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
+from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+    ShotPipeCliError,
+    find_shot_and_tasks as sp_find_shot_and_tasks,
+    priority_to_shotpipe_value,
+    run_command as sp_run_command,
+)
 
 # Importar utilidades de naming
 from LGA_NKS_Flow_NamingUtils import (
@@ -59,6 +68,47 @@ def debug_print(message):
     """Imprime un mensaje de debug si la variable DEBUG es True."""
     if DEBUG:
         print(message)
+
+
+class ShotPipePriorityManager:
+    """Equivalente ShotPipe para consultar y alternar prioridad de shots."""
+
+    def __init__(self, context_mode="studio"):
+        self.context_mode = context_mode
+        self._shots_by_id = {}
+
+    def find_shot(self, project_name, shot_code):
+        _project, shot, _tasks, _inspect = sp_find_shot_and_tasks(
+            project_name, shot_code, context=self.context_mode
+        )
+        if shot:
+            self._shots_by_id[int(shot["id"])] = shot
+        return shot
+
+    def toggle_shot_priority(self, shot_id):
+        shot = self._shots_by_id.get(int(shot_id))
+        if not shot:
+            return None, f"Error: No se encontró el shot con ID {shot_id}"
+        current_priority = (shot.get("sg_prioridad") or "").lower()
+        if current_priority == "high":
+            new_priority_token = None
+            new_priority_num = priority_to_shotpipe_value(0)
+            message = "Prioridad cambiada de ALTA a NORMAL"
+        else:
+            new_priority_token = "high"
+            new_priority_num = priority_to_shotpipe_value("high")
+            message = "Prioridad cambiada de NORMAL a ALTA"
+        try:
+            sp_run_command(
+                "shot.set_priority",
+                {"shot_id": int(shot_id), "priority": new_priority_num},
+                context=self.context_mode,
+            )
+            shot["sg_prioridad"] = new_priority_token
+            shot["priority"] = new_priority_num
+            return new_priority_token, message
+        except ShotPipeCliError as exc:
+            return None, f"Error al cambiar prioridad en ShotPipe: {exc}"
 
 
 class ShotGridManager:
@@ -219,23 +269,26 @@ def toggle_shot_priority_from_selected_clip():
         )
         return
 
-    # Obtener credenciales de Flow
-    sg_url, sg_login, sg_password = get_flow_credentials_secure()
-    if not all([sg_url, sg_login, sg_password]):
-        show_warning(
-            None,
-            "Error",
-            "No se pudieron obtener las credenciales de Flow desde SecureConfig.",
-        )
-        return
+    if is_shotpipe_backend():
+        sg_manager = ShotPipePriorityManager(context_mode=get_context_mode())
+    else:
+        # Obtener credenciales de Flow
+        sg_url, sg_login, sg_password = get_flow_credentials_secure()
+        if not all([sg_url, sg_login, sg_password]):
+            show_warning(
+                None,
+                "Error",
+                "No se pudieron obtener las credenciales de Flow desde SecureConfig.",
+            )
+            return
 
-    # Crear manager ShotGrid
-    sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
-    if not sg_manager.sg:
-        show_warning(
-            None, "Error", "No se pudo inicializar la conexión a ShotGrid."
-        )
-        return
+        # Crear manager ShotGrid
+        sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
+        if not sg_manager.sg:
+            show_warning(
+                None, "Error", "No se pudo inicializar la conexión a ShotGrid."
+            )
+            return
 
     # Procesar cada clip
     results = []
@@ -258,7 +311,10 @@ def toggle_shot_priority_from_selected_clip():
 
         # Cambiar prioridad
         new_priority, message = sg_manager.toggle_shot_priority(shot["id"])
-        if new_priority is not None:
+        # Nota: sg_manager.toggle_shot_priority devuelve None cuando pasa de ALTA a NORMAL
+        # y None tambien cuando falla; distinguir revisando el prefijo de error.
+        succeeded = not str(message or "").startswith("Error")
+        if succeeded:
             results.append(
                 {
                     "shot_code": shot_code,

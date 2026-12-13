@@ -93,14 +93,23 @@ def get_user_config_dir():
     return config_path
 
 
-# Agregar la ruta de shotgun_api3 desde Shared
+# Agregar la ruta de LGA_NKS_Shared al sys.path
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 sys.path.insert(0, str(shared_dir))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 # --- INICIO: Importar el módulo de configuración segura ---
 sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
+from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+    ShotPipeCliError,
+    build_shotreview_url,
+    find_shot_and_tasks as sp_find_shot_and_tasks,
+)
 # --- FIN: Importar el módulo de configuración segura ---
 
 # Importar funciones de nomenclatura compartidas
@@ -217,8 +226,29 @@ class ShotSelectionDialog(QDialog):
 
 
 
+class ShotPipeManager:
+    """Equivalente ShotPipe para resolver URLs en ShotReview sin shotgun_api3."""
+
+    def __init__(self, context_mode="studio"):
+        self.context_mode = context_mode
+
+    def find_shot_and_tasks(self, project_name, shot_code):
+        _project, shot, tasks, _inspect = sp_find_shot_and_tasks(
+            project_name, shot_code, context=self.context_mode
+        )
+        return shot, tasks
+
+    def get_task_url(self, task_id):
+        return build_shotreview_url("task", task_id, context=self.context_mode)
+
+    def get_shot_url(self, shot_id):
+        return build_shotreview_url("shot", shot_id, context=self.context_mode)
+
+
 class ShotGridManager:
     def __init__(self, url, login, password):
+        if shotgun_api3 is None:
+            raise RuntimeError("shotgun_api3 no disponible.")
         self.sg = shotgun_api3.Shotgun(url, login=login, password=password)
 
     def find_shot_and_tasks(self, project_name, shot_code):
@@ -393,7 +423,40 @@ class ShowInFlowWorker(QRunnable):
     def run(self):
         """Procesa el clip en un hilo secundario."""
         file_path, exr_name = self.clip_info
-        
+
+        if is_shotpipe_backend():
+            try:
+                sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                hiero_ops = HieroOperations(sp_manager)
+                base_name, hiero_version_number = hiero_ops.parse_exr_name(exr_name)
+                debug_print(
+                    f"[ShotPipe] Parsed base name: {base_name}, version number: {hiero_version_number}"
+                )
+                project_name = extract_project_name_from_path(file_path) or extract_project_name(base_name)
+                shot_code = extract_shot_code(base_name)
+                shot, tasks = sp_manager.find_shot_and_tasks(project_name, shot_code)
+                if shot == "MULTIPLE_SHOTS":
+                    self.signals.result_ready.emit(("MULTIPLE_SHOTS", tasks), self.clip_info)
+                    return
+                if shot:
+                    comp_task = _task_preferida(tasks)
+                    target_url = (
+                        sp_manager.get_task_url(comp_task["id"])
+                        if comp_task
+                        else sp_manager.get_shot_url(shot["id"])
+                    )
+                    self.signals.result_ready.emit(("OPEN_URL", target_url), self.clip_info)
+                    return
+                self.signals.error.emit(
+                    f"No se encontro el shot '{shot_code}' en ShotPipe ({project_name}).",
+                    self.clip_info,
+                )
+            except ShotPipeCliError as exc:
+                self.signals.error.emit(str(exc), self.clip_info)
+            except Exception as exc:
+                self.signals.error.emit(f"Error consultando ShotPipe: {exc}", self.clip_info)
+            return
+
         # Leer credenciales desde el archivo .dat usando la funcion adaptada
         url, login, password = get_flow_credentials()
         if not url or not login or not password:
@@ -511,6 +574,17 @@ def show_in_flow_from_selected_clip():
                 selected_shot, selected_tasks = shots_with_tasks[dialog.result_value]
                 debug_print(f"Shot seleccionado: {selected_shot['id']}")
 
+                if is_shotpipe_backend():
+                    sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                    comp_task = _task_preferida(selected_tasks)
+                    target_url = (
+                        sp_manager.get_task_url(comp_task["id"])
+                        if comp_task
+                        else sp_manager.get_shot_url(selected_shot["id"])
+                    )
+                    webbrowser.open(target_url)
+                    return
+
                 # Buscar task Comp y abrir URL
                 url, login, password = get_flow_credentials()
                 if url and login and password:
@@ -609,6 +683,11 @@ def show_shot_in_flow_from_selected_clip():
                 selected_shot, selected_tasks = shots_with_tasks[dialog.result_value]
                 debug_print(f"Shot seleccionado: {selected_shot['id']}")
 
+                if is_shotpipe_backend():
+                    sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                    webbrowser.open(sp_manager.get_shot_url(selected_shot["id"]))
+                    return
+
                 # Abrir URL del shot directamente (no buscar task Comp)
                 url, login, password = get_flow_credentials()
                 if url and login and password:
@@ -680,6 +759,33 @@ class ShowShotInFlowWorker(QRunnable):
     def run(self):
         """Procesa el clip en un hilo secundario."""
         file_path, exr_name = self.clip_info
+
+        if is_shotpipe_backend():
+            try:
+                sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                hiero_ops = HieroOperations(sp_manager)
+                base_name, _ver = hiero_ops.parse_exr_name(exr_name)
+                project_name = extract_project_name_from_path(file_path) or extract_project_name(base_name)
+                shot_code = extract_shot_code(base_name)
+                shot, tasks = sp_manager.find_shot_and_tasks(project_name, shot_code)
+                if shot == "MULTIPLE_SHOTS":
+                    self.signals.result_ready.emit(("MULTIPLE_SHOTS", tasks), self.clip_info)
+                    return
+                if shot:
+                    self.signals.result_ready.emit(
+                        ("OPEN_URL", sp_manager.get_shot_url(shot["id"])),
+                        self.clip_info,
+                    )
+                    return
+                self.signals.error.emit(
+                    f"No se encontro el shot '{shot_code}' en ShotPipe ({project_name}).",
+                    self.clip_info,
+                )
+            except ShotPipeCliError as exc:
+                self.signals.error.emit(str(exc), self.clip_info)
+            except Exception as exc:
+                self.signals.error.emit(f"Error consultando ShotPipe: {exc}", self.clip_info)
+            return
 
         # Leer credenciales desde el archivo .dat usando la funcion adaptada
         url, login, password = get_flow_credentials()

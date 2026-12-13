@@ -73,6 +73,11 @@ from LGA_NKS_Flow_CreateShot_Folders import (
     calculate_shot_base_path,
     create_folders_for_shot_tasks,
 )
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
+from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+    download_media as sp_download_media,
+    run_command as sp_run_command,
+)
 
 
 def _download_thumbnail(image_url):
@@ -114,6 +119,66 @@ class LoadShotInfoWorker(QRunnable):
             debug_print(
                 f"Iniciando carga de informacion del shot: {self.project_name} / {self.shot_code}"
             )
+            if is_shotpipe_backend():
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
+                        ShotPipeShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
+
+                ctx = get_context_mode()
+                sg_manager = ShotPipeShotManager(context_mode=ctx, logger=debug_print)
+                project_id = sg_manager.get_project_id(self.project_name)
+                if not project_id:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        f"No se encontró el proyecto '{self.project_name}' en ShotPipe."
+                    )
+                    return
+                shot, tasks, _ = sg_manager.find_shot_and_tasks(
+                    self.project_name,
+                    self.shot_code,
+                    shot_config=None,
+                    thumbnail_path=None,
+                    create_if_missing=False,
+                )
+                if not shot:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        f"El shot '{self.shot_code}' no existe en ShotPipe (usa Create Shot)."
+                    )
+                    return
+
+                media_url = shot.get("thumb_url") or ""
+                if not media_url and shot.get("thumb_key"):
+                    try:
+                        passes = sp_run_command(
+                            "media.refresh_passes",
+                            {"shot_ids": [int(shot["id"])]},
+                            context=ctx,
+                        )
+                        shot_passes = (passes.data.get("shots") or {}).get(
+                            str(shot["id"])
+                        ) or {}
+                        media_url = shot_passes.get("thumb_url") or ""
+                    except Exception:
+                        media_url = ""
+                local_thumb = None
+                if media_url:
+                    fd, temp_path = tempfile.mkstemp(prefix="LGA_ModifyThumb_", suffix=".jpg")
+                    os.close(fd)
+                    try:
+                        sp_download_media(media_url, temp_path, context=ctx)
+                        if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                            local_thumb = temp_path
+                    except Exception as exc:
+                        debug_print(f"[ShotPipe] Error descargando thumb actual: {exc}")
+                shot["_local_thumb_path"] = local_thumb
+                self.signals.loaded.emit(shot, tasks or [], project_id)
+                self.signals.debug_output.emit()
+                return
+
             sg_url, sg_login, sg_password = get_flow_credentials_secure()
             if not all([sg_url, sg_login, sg_password]):
                 self.signals.debug_output.emit()
@@ -198,19 +263,35 @@ class ModifyShotWorker(QRunnable):
             )
             self.signals.step_update.emit("Preparando modificación del shot...")
 
-            sg_url, sg_login, sg_password = get_flow_credentials_secure()
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
-                )
-                return
+            if is_shotpipe_backend():
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
+                        ShotPipeShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
 
-            sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
-            if not sg_manager.sg:
-                self.signals.debug_output.emit()
-                self.signals.error.emit("No se pudo inicializar la conexión a ShotGrid.")
-                return
+                sg_manager = ShotPipeShotManager(
+                    context_mode=get_context_mode(), logger=debug_print
+                )
+                sg_manager._shot_project_map[int(self.shot_data["id"])] = int(
+                    self.project_id
+                )
+                sg_manager._inspect(int(self.project_id))
+            else:
+                sg_url, sg_login, sg_password = get_flow_credentials_secure()
+                if not all([sg_url, sg_login, sg_password]):
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                    )
+                    return
+
+                sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
+                if not sg_manager.sg:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit("No se pudo inicializar la conexión a ShotGrid.")
+                    return
 
             shot_id = self.shot_data["id"]
             existing_task_map = {task["content"]: task for task in self.existing_tasks}
