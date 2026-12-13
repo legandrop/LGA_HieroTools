@@ -104,9 +104,9 @@ except ImportError:
 # --- INICIO: Importar el módulo de configuración segura ---
 sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
     build_shotreview_url,
     find_shot_and_tasks as sp_find_shot_and_tasks,
 )
@@ -226,8 +226,8 @@ class ShotSelectionDialog(QDialog):
 
 
 
-class ShotPipeManager:
-    """Equivalente ShotPipe para resolver URLs en ShotReview sin shotgun_api3."""
+class ShotSyncManager:
+    """Equivalente ShotSync para resolver URLs en ShotReview sin shotgun_api3."""
 
     def __init__(self, context_mode="studio"):
         self.context_mode = context_mode
@@ -424,13 +424,13 @@ class ShowInFlowWorker(QRunnable):
         """Procesa el clip en un hilo secundario."""
         file_path, exr_name = self.clip_info
 
-        if is_shotpipe_backend():
+        if is_shotsync_backend():
             try:
-                sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                sp_manager = ShotSyncManager(context_mode=get_context_mode())
                 hiero_ops = HieroOperations(sp_manager)
                 base_name, hiero_version_number = hiero_ops.parse_exr_name(exr_name)
                 debug_print(
-                    f"[ShotPipe] Parsed base name: {base_name}, version number: {hiero_version_number}"
+                    f"[ShotSync] Parsed base name: {base_name}, version number: {hiero_version_number}"
                 )
                 project_name = extract_project_name_from_path(file_path) or extract_project_name(base_name)
                 shot_code = extract_shot_code(base_name)
@@ -448,13 +448,13 @@ class ShowInFlowWorker(QRunnable):
                     self.signals.result_ready.emit(("OPEN_URL", target_url), self.clip_info)
                     return
                 self.signals.error.emit(
-                    f"No se encontro el shot '{shot_code}' en ShotPipe ({project_name}).",
+                    f"No se encontro el shot '{shot_code}' en ShotSync ({project_name}).",
                     self.clip_info,
                 )
-            except ShotPipeCliError as exc:
+            except ShotSyncCliError as exc:
                 self.signals.error.emit(str(exc), self.clip_info)
             except Exception as exc:
-                self.signals.error.emit(f"Error consultando ShotPipe: {exc}", self.clip_info)
+                self.signals.error.emit(f"Error consultando ShotSync: {exc}", self.clip_info)
             return
 
         # Leer credenciales desde el archivo .dat usando la funcion adaptada
@@ -574,8 +574,8 @@ def show_in_flow_from_selected_clip():
                 selected_shot, selected_tasks = shots_with_tasks[dialog.result_value]
                 debug_print(f"Shot seleccionado: {selected_shot['id']}")
 
-                if is_shotpipe_backend():
-                    sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                if is_shotsync_backend():
+                    sp_manager = ShotSyncManager(context_mode=get_context_mode())
                     comp_task = _task_preferida(selected_tasks)
                     target_url = (
                         sp_manager.get_task_url(comp_task["id"])
@@ -683,8 +683,8 @@ def show_shot_in_flow_from_selected_clip():
                 selected_shot, selected_tasks = shots_with_tasks[dialog.result_value]
                 debug_print(f"Shot seleccionado: {selected_shot['id']}")
 
-                if is_shotpipe_backend():
-                    sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                if is_shotsync_backend():
+                    sp_manager = ShotSyncManager(context_mode=get_context_mode())
                     webbrowser.open(sp_manager.get_shot_url(selected_shot["id"]))
                     return
 
@@ -760,9 +760,9 @@ class ShowShotInFlowWorker(QRunnable):
         """Procesa el clip en un hilo secundario."""
         file_path, exr_name = self.clip_info
 
-        if is_shotpipe_backend():
+        if is_shotsync_backend():
             try:
-                sp_manager = ShotPipeManager(context_mode=get_context_mode())
+                sp_manager = ShotSyncManager(context_mode=get_context_mode())
                 hiero_ops = HieroOperations(sp_manager)
                 base_name, _ver = hiero_ops.parse_exr_name(exr_name)
                 project_name = extract_project_name_from_path(file_path) or extract_project_name(base_name)
@@ -778,13 +778,13 @@ class ShowShotInFlowWorker(QRunnable):
                     )
                     return
                 self.signals.error.emit(
-                    f"No se encontro el shot '{shot_code}' en ShotPipe ({project_name}).",
+                    f"No se encontro el shot '{shot_code}' en ShotSync ({project_name}).",
                     self.clip_info,
                 )
-            except ShotPipeCliError as exc:
+            except ShotSyncCliError as exc:
                 self.signals.error.emit(str(exc), self.clip_info)
             except Exception as exc:
-                self.signals.error.emit(f"Error consultando ShotPipe: {exc}", self.clip_info)
+                self.signals.error.emit(f"Error consultando ShotSync: {exc}", self.clip_info)
             return
 
         # Leer credenciales desde el archivo .dat usando la funcion adaptada

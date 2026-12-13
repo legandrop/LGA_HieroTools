@@ -73,8 +73,8 @@ from LGA_NKS_Flow_CreateShot_Folders import (
     calculate_shot_base_path,
     create_folders_for_shot_tasks,
 )
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     download_media as sp_download_media,
     run_command as sp_run_command,
 )
@@ -119,21 +119,21 @@ class LoadShotInfoWorker(QRunnable):
             debug_print(
                 f"Iniciando carga de informacion del shot: {self.project_name} / {self.shot_code}"
             )
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 try:
-                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
-                        ShotPipeShotManager,
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
                     )
                 except ImportError:
-                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
 
                 ctx = get_context_mode()
-                sg_manager = ShotPipeShotManager(context_mode=ctx, logger=debug_print)
+                sg_manager = ShotSyncShotManager(context_mode=ctx, logger=debug_print)
                 project_id = sg_manager.get_project_id(self.project_name)
                 if not project_id:
                     self.signals.debug_output.emit()
                     self.signals.error.emit(
-                        f"No se encontró el proyecto '{self.project_name}' en ShotPipe."
+                        f"No se encontró el proyecto '{self.project_name}' en ShotSync."
                     )
                     return
                 shot, tasks, _ = sg_manager.find_shot_and_tasks(
@@ -146,7 +146,7 @@ class LoadShotInfoWorker(QRunnable):
                 if not shot:
                     self.signals.debug_output.emit()
                     self.signals.error.emit(
-                        f"El shot '{self.shot_code}' no existe en ShotPipe (usa Create Shot)."
+                        f"El shot '{self.shot_code}' no existe en ShotSync (usa Create Shot)."
                     )
                     return
 
@@ -173,7 +173,7 @@ class LoadShotInfoWorker(QRunnable):
                         if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
                             local_thumb = temp_path
                     except Exception as exc:
-                        debug_print(f"[ShotPipe] Error descargando thumb actual: {exc}")
+                        debug_print(f"[ShotSync] Error descargando thumb actual: {exc}")
                 shot["_local_thumb_path"] = local_thumb
                 self.signals.loaded.emit(shot, tasks or [], project_id)
                 self.signals.debug_output.emit()
@@ -263,15 +263,15 @@ class ModifyShotWorker(QRunnable):
             )
             self.signals.step_update.emit("Preparando modificación del shot...")
 
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 try:
-                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
-                        ShotPipeShotManager,
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
                     )
                 except ImportError:
-                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
 
-                sg_manager = ShotPipeShotManager(
+                sg_manager = ShotSyncShotManager(
                     context_mode=get_context_mode(), logger=debug_print
                 )
                 sg_manager._shot_project_map[int(self.shot_data["id"])] = int(

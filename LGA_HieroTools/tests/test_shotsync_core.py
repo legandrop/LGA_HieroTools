@@ -1,4 +1,4 @@
-"""Pruebas unitarias del nucleo ShotPipe: CLI wrapper, ContextProfile, paths, IPC, preflight y guard A4."""
+"""Pruebas unitarias del nucleo ShotSync: CLI wrapper, ContextProfile, paths, IPC, preflight y guard A4."""
 
 import json
 import os
@@ -22,46 +22,46 @@ import LGA_NKS_Shared.LGA_NKS_ContextProfile as ctx_profile
 import LGA_NKS_Shared.LGA_NKS_PipeSyncEvents as ps_events
 import LGA_NKS_Shared.LGA_NKS_PipeSyncPaths as ps_paths
 import LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight as ps_preflight
-import LGA_NKS_Shared.LGA_NKS_ShotPipeCli as sp_cli
+import LGA_NKS_Shared.LGA_NKS_ShotSyncCli as sp_cli
 import LGA_NKS_Shared.LGA_NKS_AssignmentSaga as saga
 import LGA_NKS_Shared.LGA_NKS_ColorManagement_Config as cm_cfg
 import LGA_NKS_Shared.LGA_NKS_Vendors_Config as vendors_cfg
 import LGA_NKS_Shared.LGA_NKS_Vendor_Colors_Config as vendor_colors_cfg
 
 
-class ShotPipeBinaryLookupTests(unittest.TestCase):
+class ShotSyncBinaryLookupTests(unittest.TestCase):
     def test_binary_candidates_order_windows(self):
-        env = {"SHOTPIPE_EXE": r"D:\Custom\ShotPipe.exe", "LOCALAPPDATA": r"C:\Users\u\AppData\Local"}
-        cands = sp_cli.get_shotpipe_binary_candidates(environ=env, platform_name="win32")
+        env = {"SHOTSYNC_EXE": r"D:\Custom\ShotSync.exe", "LOCALAPPDATA": r"C:\Users\u\AppData\Local"}
+        cands = sp_cli.get_shotsync_binary_candidates(environ=env, platform_name="win32")
         self.assertEqual(
             cands,
             [
-                r"D:\Custom\ShotPipe.exe",
-                r"C:\Portable\LGA_ShotPipe\ShotPipe.exe",
-                r"C:\Users\u\AppData\Local\Programs\LGA\ShotPipe\ShotPipe.exe",
-                r"C:\Portable\LGA_PipeSync_2\build\ShotPipe.exe",
+                r"D:\Custom\ShotSync.exe",
+                r"C:\Portable\LGA_ShotSync\ShotSync.exe",
+                r"C:\Users\u\AppData\Local\Programs\LGA\ShotSync\ShotSync.exe",
+                r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe",
             ],
         )
 
     def test_binary_candidates_macos(self):
-        cands = sp_cli.get_shotpipe_binary_candidates(environ={}, platform_name="darwin")
+        cands = sp_cli.get_shotsync_binary_candidates(environ={}, platform_name="darwin")
         self.assertEqual(
             cands,
-            ["/Applications/LGA ShotPipe.app/Contents/MacOS/LGA ShotPipe"],
+            ["/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync"],
         )
 
-    def test_find_shotpipe_binary_picks_first_existing(self):
+    def test_find_shotsync_binary_picks_first_existing(self):
         env = {"LOCALAPPDATA": r"C:\Users\u\AppData\Local"}
-        existing = {r"C:\Portable\LGA_PipeSync_2\build\ShotPipe.exe"}
-        found = sp_cli.find_shotpipe_binary(
+        existing = {r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe"}
+        found = sp_cli.find_shotsync_binary(
             exists=lambda p: p in existing,
             environ=env,
             platform_name="win32",
         )
-        self.assertEqual(found, r"C:\Portable\LGA_PipeSync_2\build\ShotPipe.exe")
+        self.assertEqual(found, r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe")
 
 
-class ShotPipeCliExecutionTests(unittest.TestCase):
+class ShotSyncCliExecutionTests(unittest.TestCase):
     def setUp(self):
         sp_cli.invalidate_session_cache()
 
@@ -82,9 +82,9 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
                 "person_id": 7,
                 "person_name": "Lega",
                 "roles": ["admin", "supervisor"],
-                "db_path": r"C:\Portable\LGA\ShotPipe\cache\pipesync.db",
-                "stats_db_path": r"C:\Portable\LGA\ShotPipe\cache\pipesync_stats.db",
-                "cache_dir": r"C:\Portable\LGA\ShotPipe\cache",
+                "db_path": r"C:\Portable\LGA\ShotSync\cache\pipesync.db",
+                "stats_db_path": r"C:\Portable\LGA\ShotSync\cache\pipesync_stats.db",
+                "cache_dir": r"C:\Portable\LGA\ShotSync\cache",
                 "backend_url": "https://shotreview.wanka.tv/",
                 "context": "studio",
             }
@@ -95,7 +95,7 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
         info = sp_cli.get_session_info(
             context="studio",
             force_refresh=True,
-            exe_path=r"C:\Fake\ShotPipe.exe",
+            exe_path=r"C:\Fake\ShotSync.exe",
             run_fn=fake_run,
         )
         self.assertTrue(info.ok)
@@ -103,7 +103,7 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
         self.assertTrue(info.device_approved)
         self.assertEqual(info.person_id, 7)
         self.assertEqual(info.roles, ["admin", "supervisor"])
-        self.assertEqual(calls[0][0][:3], [r"C:\Fake\ShotPipe.exe", "--session-info", "--context"])
+        self.assertEqual(calls[0][0][:3], [r"C:\Fake\ShotSync.exe", "--session-info", "--context"])
         if sys.platform.startswith("win"):
             self.assertEqual(calls[0][1].get("creationflags"), getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -126,7 +126,7 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
         res = sp_cli.run_command(
             "note.create",
             {"content": big_text},
-            exe_path=r"C:\Fake\ShotPipe.exe",
+            exe_path=r"C:\Fake\ShotSync.exe",
             run_fn=fake_run,
         )
         self.assertTrue(res.ok)
@@ -151,11 +151,11 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
                 stderr=b"",
             )
 
-        with self.assertRaises(sp_cli.ShotPipeCliError) as ctx:
+        with self.assertRaises(sp_cli.ShotSyncCliError) as ctx:
             sp_cli.run_command(
                 "shot.set_status",
                 {"shot_id": 1, "status": "revleg"},
-                exe_path=r"C:\Fake\ShotPipe.exe",
+                exe_path=r"C:\Fake\ShotSync.exe",
                 run_fn=fake_run,
             )
         self.assertEqual(ctx.exception.http_status, 403)
@@ -183,13 +183,13 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
                 str(img),
                 "slate_frame",
                 {"shot_id": 12},
-                exe_path=r"C:\Fake\ShotPipe.exe",
+                exe_path=r"C:\Fake\ShotSync.exe",
                 run_fn=fake_upload_run,
             )
             self.assertEqual(up["media_key"], "slates/1/a.jpg")
 
             def fake_dl_run(cmd, **kwargs):
-                self.assertEqual(cmd[:3], [r"C:\Fake\ShotPipe.exe", "--download-media", "/m/abc"])
+                self.assertEqual(cmd[:3], [r"C:\Fake\ShotSync.exe", "--download-media", "/m/abc"])
                 return subprocess.CompletedProcess(
                     cmd,
                     0,
@@ -200,12 +200,12 @@ class ShotPipeCliExecutionTests(unittest.TestCase):
             dl = sp_cli.download_media(
                 "/m/abc",
                 str(out),
-                exe_path=r"C:\Fake\ShotPipe.exe",
+                exe_path=r"C:\Fake\ShotSync.exe",
                 run_fn=fake_dl_run,
             )
             self.assertEqual(dl["bytes"], 7)
 
-            fake_session = sp_cli.ShotPipeSessionInfo(backend_url="https://shotreview.wanka.tv/")
+            fake_session = sp_cli.ShotSyncSessionInfo(backend_url="https://shotreview.wanka.tv/")
             self.assertEqual(
                 sp_cli.build_shotreview_url("task", 42, session_info=fake_session),
                 "https://shotreview.wanka.tv/tasks/42",
@@ -234,37 +234,37 @@ class ContextAndBackendProfileTests(unittest.TestCase):
         self.env_patch.stop()
         self.tmp.cleanup()
 
-    def test_default_backend_is_pipesync_and_persists_shotpipe_in_studio(self):
+    def test_default_backend_is_pipesync_and_persists_shotsync_in_studio(self):
         self.assertEqual(ctx_profile.get_context_mode(), "studio")
         self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
 
-        ctx_profile.write_backend_mode("shotpipe", ini_path=self.ini_path)
-        self.assertEqual(ctx_profile.get_backend_mode(), "shotpipe")
-        self.assertTrue(ctx_profile.is_shotpipe_backend())
-        self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "ShotPipe")
+        ctx_profile.write_backend_mode("shotsync", ini_path=self.ini_path)
+        self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
+        self.assertTrue(ctx_profile.is_shotsync_backend())
+        self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "ShotSync")
 
-    def test_client_context_forces_pipesync_and_blocks_shotpipe_write(self):
-        self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotPipe\n", encoding="utf-8")
+    def test_client_context_forces_pipesync_and_blocks_shotsync_write(self):
+        self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         self.assertEqual(ctx_profile.get_context_mode(), "client")
-        # Aunque el INI diga ShotPipe, en client fuerza pipesync
+        # Aunque el INI diga ShotSync, en client fuerza pipesync
         self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
-        self.assertFalse(ctx_profile.is_shotpipe_backend())
+        self.assertFalse(ctx_profile.is_shotsync_backend())
         self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "PipeSyncClient")
         with self.assertRaises(ValueError):
-            ctx_profile.write_backend_mode("shotpipe", ini_path=self.ini_path)
+            ctx_profile.write_backend_mode("shotsync", ini_path=self.ini_path)
 
     def test_ipc_event_channel_routing(self):
         self.assertEqual(ps_events.server_name("studio", backend="pipesync"), "PipeSync_Events")
-        self.assertEqual(ps_events.server_name("studio", backend="shotpipe"), "ShotPipe_Events")
+        self.assertEqual(ps_events.server_name("studio", backend="shotsync"), "ShotSync_Events")
         self.assertEqual(ps_events.server_name("client", backend="pipesync"), "PipeSync_Events_Client")
-        self.assertEqual(ps_events.server_name("client", backend="shotpipe"), "PipeSync_Events_Client")
+        self.assertEqual(ps_events.server_name("client", backend="shotsync"), "PipeSync_Events_Client")
 
 
 class PathsPreflightAndCachesTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ini_path = Path(self.tmp.name) / "LGA_HieroTools_context.ini"
-        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotPipe\n", encoding="utf-8")
+        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         self.env_patch = mock.patch.dict(
             os.environ,
             {
@@ -281,10 +281,10 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
         vendors_cfg.refresh_vendors_cache()
         self.tmp.cleanup()
 
-    def test_pipesync_paths_uses_shotpipe_session_info_and_fallback(self):
+    def test_pipesync_paths_uses_shotsync_session_info_and_fallback(self):
         sp_cache = Path(self.tmp.name) / "sp_cache"
         sp_cache.mkdir()
-        fake_session = sp_cli.ShotPipeSessionInfo(
+        fake_session = sp_cli.ShotSyncSessionInfo(
             ok=True,
             has_session=True,
             device_approved=True,
@@ -302,31 +302,31 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
                 os.path.normpath(str(sp_cache / "pipesync_stats.db")),
             )
 
-        with mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotPipeCliError("no bin")):
+        with mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotSyncCliError("no bin")):
             fallback_db = ps_paths.get_pipesync_db_path("pipesync.db")
-            self.assertIn("ShotPipe", fallback_db)
+            self.assertIn("ShotSync", fallback_db)
 
-    def test_preflight_shotpipe_without_flow_credentials(self):
+    def test_preflight_shotsync_without_flow_credentials(self):
         db_file = Path(self.tmp.name) / "pipesync.db"
         db_file.write_bytes(b"sqlite")
 
-        approved_session = sp_cli.ShotPipeSessionInfo(
+        approved_session = sp_cli.ShotSyncSessionInfo(
             ok=True, has_session=True, device_approved=True, email="lega@wanka.tv"
         )
-        with mock.patch.object(sp_cli, "find_shotpipe_binary", return_value=r"C:\Fake\ShotPipe.exe"), \
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
              mock.patch.object(sp_cli, "get_session_info", return_value=approved_session), \
              mock.patch.object(ps_preflight, "get_pipesync_db_path", return_value=str(db_file)):
             ok_pull, msg_pull, st_pull = ps_preflight.validate_pull_preflight()
             ok_push, msg_push, st_push = ps_preflight.validate_push_preflight()
             self.assertTrue(ok_pull, msg_pull)
             self.assertTrue(ok_push, msg_push)
-            self.assertEqual(st_pull["backend"], "shotpipe")
-            self.assertEqual(st_push["backend"], "shotpipe")
+            self.assertEqual(st_pull["backend"], "shotsync")
+            self.assertEqual(st_push["backend"], "shotsync")
 
-        pending_session = sp_cli.ShotPipeSessionInfo(
+        pending_session = sp_cli.ShotSyncSessionInfo(
             ok=True, has_session=True, device_approved=False, device_pending=True
         )
-        with mock.patch.object(sp_cli, "find_shotpipe_binary", return_value=r"C:\Fake\ShotPipe.exe"), \
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
              mock.patch.object(sp_cli, "get_session_info", return_value=pending_session), \
              mock.patch.object(ps_preflight, "get_pipesync_db_path", return_value=str(db_file)):
             ok_push, msg_push, _ = ps_preflight.validate_push_preflight()

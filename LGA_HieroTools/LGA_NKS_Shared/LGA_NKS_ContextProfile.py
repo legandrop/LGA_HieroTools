@@ -37,7 +37,7 @@ MODE_STUDIO = "studio"
 MODE_CLIENT = "client"
 
 BACKEND_PIPESYNC = "pipesync"
-BACKEND_SHOTPIPE = "shotpipe"
+BACKEND_SHOTSYNC = "shotsync"
 ENV_BACKEND = "LGA_HIEROTOOLS_BACKEND"
 INI_BACKEND_SECTION = "Backend"
 INI_BACKEND_KEY = "provider"
@@ -55,14 +55,14 @@ def _normalize_mode(raw_mode):
 
 def normalize_backend_mode(raw_backend):
     backend = (raw_backend or "").strip().lower()
-    return BACKEND_SHOTPIPE if backend == BACKEND_SHOTPIPE else BACKEND_PIPESYNC
+    return BACKEND_SHOTSYNC if backend == BACKEND_SHOTSYNC else BACKEND_PIPESYNC
 
 
 def get_backend_label(backend=None):
     resolved = (
         normalize_backend_mode(backend) if backend is not None else get_backend_mode()
     )
-    return "ShotPipe" if resolved == BACKEND_SHOTPIPE else "PipeSync"
+    return "ShotSync" if resolved == BACKEND_SHOTSYNC else "PipeSync"
 
 
 def _startup_root():
@@ -179,20 +179,20 @@ def get_configured_backend_mode():
 
 
 def get_backend_mode():
-    """Devuelve 'pipesync' o 'shotpipe'. En contexto `client`, fuerza 'pipesync'."""
+    """Devuelve 'pipesync' o 'shotsync'. En contexto `client`, fuerza 'pipesync'."""
     if is_client_context():
         return BACKEND_PIPESYNC
     return get_configured_backend_mode()
 
 
-def is_shotpipe_backend():
-    return get_backend_mode() == BACKEND_SHOTPIPE
+def is_shotsync_backend():
+    return get_backend_mode() == BACKEND_SHOTSYNC
 
 
 def write_backend_mode(backend_mode, ini_path=None):
     """Persiste el backend elegido en el INI local preservando la seccion [Context]."""
     normalized = normalize_backend_mode(backend_mode)
-    if is_client_context() and normalized == BACKEND_SHOTPIPE:
+    if is_client_context() and normalized == BACKEND_SHOTSYNC:
         raise ValueError(
             "El contexto Client (ersovfx) debe permanecer en PipeSync."
         )
@@ -211,7 +211,7 @@ def write_backend_mode(backend_mode, ini_path=None):
     parser.set(
         INI_BACKEND_SECTION,
         INI_BACKEND_KEY,
-        "ShotPipe" if normalized == BACKEND_SHOTPIPE else "PipeSync",
+        "ShotSync" if normalized == BACKEND_SHOTSYNC else "PipeSync",
     )
 
     with open(target_path, "w", encoding="utf-8") as ini_file:
@@ -226,8 +226,8 @@ def get_pipesync_profile_folder(mode=None, backend=None):
     resolved_backend = (
         normalize_backend_mode(backend) if backend is not None else get_backend_mode()
     )
-    if resolved_backend == BACKEND_SHOTPIPE:
-        return "ShotPipe"
+    if resolved_backend == BACKEND_SHOTSYNC:
+        return "ShotSync"
     return "PipeSync"
 
 
@@ -254,13 +254,13 @@ def get_key_path(mode=None, backend=None):
     return get_pipesync_config_dir(mode=mode, backend=backend) / ".key"
 
 
-def get_shotpipe_default_cache_dir():
-    """Directorio de cache default de ShotPipe Studio segun plataforma."""
+def get_shotsync_default_cache_dir():
+    """Directorio de cache default de ShotSync Studio segun plataforma."""
     if sys.platform == "win32":
-        return get_lga_appdata_root() / "ShotPipe" / "cache"
+        return get_lga_appdata_root() / "ShotSync" / "cache"
     if sys.platform == "darwin":
-        return Path.home() / "Library" / "Caches" / "LGA" / "ShotPipe"
-    return Path.home() / ".cache" / "LGA" / "ShotPipe"
+        return Path.home() / "Library" / "Caches" / "LGA" / "ShotSync"
+    return Path.home() / ".cache" / "LGA" / "ShotSync"
 
 
 def _default_cache_dir(mode=None, backend=None):
@@ -268,8 +268,8 @@ def _default_cache_dir(mode=None, backend=None):
     resolved_backend = (
         normalize_backend_mode(backend) if backend is not None else get_backend_mode()
     )
-    if resolved_mode != MODE_CLIENT and resolved_backend == BACKEND_SHOTPIPE:
-        return get_shotpipe_default_cache_dir()
+    if resolved_mode != MODE_CLIENT and resolved_backend == BACKEND_SHOTSYNC:
+        return get_shotsync_default_cache_dir()
 
     if sys.platform == "win32":
         # Mantenemos compatibilidad con el layout histórico del entorno portable.

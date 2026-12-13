@@ -1,10 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotPipe_Push v1.00 | Lega
+  LGA_NKS_ShotSync_Push v1.00 | Lega
 
-  Ejecutor de operaciones de Flow Push para el backend `ShotPipe`
-  (`ShotPipe.exe --cmd` y `--upload-file`), sin `shotgun_api3`.
+  Ejecutor de operaciones de Flow Push para el backend `ShotSync`
+  (`ShotSync.exe --cmd` y `--upload-file`), sin `shotgun_api3`.
 
   Devuelve exactamente el mismo contrato de diccionarios que
   `LGA_NKS_Flow_Push_connector.py` espera en `LGA_NKS_Flow_Push.py`.
@@ -37,8 +37,8 @@ from LGA_NKS_Shared.LGA_NKS_Slate_Config import (
     DELIVERY_QUEUE_CODES,
     VERSION_SUBMISSION_FIELDS,
 )
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
     list_versions_for_task as sp_list_versions_for_task,
     run_command as sp_run_command,
@@ -47,11 +47,11 @@ from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
 
 
 AMBIGUOUS_SUBMISSION_ERROR = (
-    "ShotPipe has more than one Version with this number and none matches the clip "
+    "ShotSync has more than one Version with this number and none matches the clip "
     "name exactly. Nothing was saved."
 )
 STALE_SUBMISSION_HINT = (
-    "Nothing was saved. Ctrl+Alt+Click again: the window will read ShotPipe directly."
+    "Nothing was saved. Ctrl+Alt+Click again: the window will read ShotSync directly."
 )
 
 # Mapeo entre columnas Flow/PipeSync y campos de ShotReview `version.update`
@@ -166,7 +166,7 @@ def _pick_version(
     chosen = matches[0]
     num = _extract_version_number(chosen.get("code") or "")
     warning = (
-        f"ShotPipe tiene {len(matches)} versiones candidatas ({', '.join(str(m.get('code')) for m in matches[:4])}) "
+        f"ShotSync tiene {len(matches)} versiones candidatas ({', '.join(str(m.get('code')) for m in matches[:4])}) "
         f"y ninguna coincide exactamente con '{expected_code or ''}'; se usó '{chosen.get('code')}'."
     )
     return chosen, (f"{num:03d}" if num is not None else None), warning
@@ -191,15 +191,15 @@ def _submission_stale_reason(task_obj, version_obj, expected, submission_only):
         and current_status != (expected.get("task_status") or None)
     ):
         return (
-            f"The task is already in the delivery queue in ShotPipe ('{current_status}'), "
-            f"but ShotPipe hadn't synced it yet. {STALE_SUBMISSION_HINT}"
+            f"The task is already in the delivery queue in ShotSync ('{current_status}'), "
+            f"but ShotSync hadn't synced it yet. {STALE_SUBMISSION_HINT}"
         )
     live_fields = _version_submission_fields(version_obj)
     shown = expected.get("fields") or {}
     for name in VERSION_SUBMISSION_FIELDS:
         if (live_fields.get(name) or "").strip() != (shown.get(name) or "").strip():
             return (
-                "The submission note changed in ShotPipe after the dialog opened "
+                "The submission note changed in ShotSync after the dialog opened "
                 f"(someone else saved it). {STALE_SUBMISSION_HINT}"
             )
     return None
@@ -264,7 +264,7 @@ def _upload_note_attachments(
                 or ""
             ).strip()
             if not r2_key:
-                errors.append(f"ShotPipe no devolvio r2_key para {filename}")
+                errors.append(f"ShotSync no devolvio r2_key para {filename}")
                 return
             att: Dict[str, Any] = {
                 "r2_key": r2_key,
@@ -308,7 +308,7 @@ def _list_versions_operation(kwargs: Dict[str, Any], context: str) -> Dict[str, 
     if not task_obj:
         return {
             "success": False,
-            "error": f"No se encontró la tarea {parsed['task_name']} en ShotPipe.",
+            "error": f"No se encontró la tarea {parsed['task_name']} en ShotSync.",
         }
 
     raw_versions = sp_list_versions_for_task(int(task_obj["id"]), context=context)
@@ -385,7 +385,7 @@ def _read_submission_operation(kwargs: Dict[str, Any], context: str) -> Dict[str
         return {
             "success": False,
             "error": (
-                f"No se encontró en ShotPipe la versión v{version_num:03d} de la task "
+                f"No se encontró en ShotSync la versión v{version_num:03d} de la task "
                 f"'{parsed['task_name']}' del shot {parsed['shot_code']}"
             ),
         }
@@ -486,7 +486,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             )
             return {
                 "success": True,
-                "message": "Task actualizada sin Version en ShotPipe",
+                "message": "Task actualizada sin Version en ShotSync",
                 "task_only": True,
                 "images_attached": 0,
                 "applied": {
@@ -498,7 +498,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
         return {
             "success": False,
             "error": (
-                f"No se encontró ninguna versión en ShotPipe para shot {parsed['shot_code']} "
+                f"No se encontró ninguna versión en ShotSync para shot {parsed['shot_code']} "
                 f"y task {parsed['task_name']}"
             ),
         }
@@ -542,7 +542,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             {"task_id": task_id, "status": sg_status},
             context=context,
         )
-    except ShotPipeCliError as exc:
+    except ShotSyncCliError as exc:
         err = str(exc)
         if submission_applied:
             err = (
@@ -569,7 +569,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             )
             applied["version_status"] = True
             applied["version_status_value"] = "vwd"
-        except ShotPipeCliError as exc:
+        except ShotSyncCliError as exc:
             warnings.append(str(exc))
 
         if (message or review_images or extra_images) and not submission:
@@ -608,8 +608,8 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             try:
                 sp_run_command("note.create", note_payload, context=context)
                 applied["note"] = True
-            except ShotPipeCliError as exc:
-                warnings.append(f"No se pudo crear la nota en ShotPipe ({exc})")
+            except ShotSyncCliError as exc:
+                warnings.append(f"No se pudo crear la nota en ShotSync ({exc})")
                 images_attached = 0
 
             return {
@@ -629,7 +629,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             )
             applied["version_status"] = True
             applied["version_status_value"] = "rev"
-        except ShotPipeCliError as exc:
+        except ShotSyncCliError as exc:
             warnings.append(str(exc))
 
     return {
@@ -641,8 +641,8 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
     }
 
 
-def execute_shotpipe_push_operation(operation: str, context: str = "studio", **kwargs) -> Dict[str, Any]:
-    """Punto de entrada alternativo a `call_flow_connector` cuando el backend es ShotPipe."""
+def execute_shotsync_push_operation(operation: str, context: str = "studio", **kwargs) -> Dict[str, Any]:
+    """Punto de entrada alternativo a `call_flow_connector` cuando el backend es ShotSync."""
     try:
         if operation == "list_versions_for_task":
             return _list_versions_operation(kwargs, context=context)
@@ -650,8 +650,8 @@ def execute_shotpipe_push_operation(operation: str, context: str = "studio", **k
             return _read_submission_operation(kwargs, context=context)
         if operation == "execute_full_push":
             return _execute_full_push_operation(kwargs, context=context)
-        return {"success": False, "error": f"Operación no soportada en ShotPipe: {operation}"}
-    except ShotPipeCliError as exc:
+        return {"success": False, "error": f"Operación no soportada en ShotSync: {operation}"}
+    except ShotSyncCliError as exc:
         return {"success": False, "error": str(exc)}
     except Exception as exc:
-        return {"success": False, "error": f"Error en operación ShotPipe ({operation}): {exc}"}
+        return {"success": False, "error": f"Error en operación ShotSync ({operation}): {exc}"}

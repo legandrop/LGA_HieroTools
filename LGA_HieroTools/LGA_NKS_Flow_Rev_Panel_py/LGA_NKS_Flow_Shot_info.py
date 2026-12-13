@@ -1198,11 +1198,11 @@ class RefreshNoteAttachmentsWorker(QRunnable):
         self.signals.result_ready.emit(result)
 
 
-class ShotPipeRefreshNoteAttachmentsWorker(QRunnable):
-    """Refresca attachments de una nota en modo ShotPipe usando `--download-media`."""
+class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
+    """Refresca attachments de una nota en modo ShotSync usando `--download-media`."""
 
     def __init__(self, note_db_id, db_path, cache_dir=None):
-        super(ShotPipeRefreshNoteAttachmentsWorker, self).__init__()
+        super(ShotSyncRefreshNoteAttachmentsWorker, self).__init__()
         self.note_db_id = note_db_id
         self.db_path = db_path
         self.cache_dir = cache_dir
@@ -1211,7 +1211,7 @@ class ShotPipeRefreshNoteAttachmentsWorker(QRunnable):
     @Slot()
     def run(self):
         try:
-            from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
                 download_media,
                 run_command,
             )
@@ -1221,7 +1221,7 @@ class ShotPipeRefreshNoteAttachmentsWorker(QRunnable):
 
         if not self.db_path or not os.path.exists(self.db_path):
             self.signals.error.emit(
-                f"pipesync.db de ShotPipe no encontrada: {self.db_path}",
+                f"pipesync.db de ShotSync no encontrada: {self.db_path}",
                 self.note_db_id,
             )
             return
@@ -1339,7 +1339,7 @@ class ShotPipeRefreshNoteAttachmentsWorker(QRunnable):
 
         if not downloaded_paths and failed_count:
             self.signals.error.emit(
-                "No se pudieron descargar los attachments desde ShotPipe.",
+                "No se pudieron descargar los attachments desde ShotSync.",
                 self.note_db_id,
             )
             return
@@ -2479,22 +2479,22 @@ class GUIWindow(QWidget):
         return thumbs_w
 
     def _on_thumbnail_shift_click(self, note_db_id):
-        """Dispara el refresh de attachments de una nota desde Flow o ShotPipe (Shift+Click)."""
+        """Dispara el refresh de attachments de una nota desde Flow o ShotSync (Shift+Click)."""
         if not note_db_id:
             return
 
         try:
-            from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
+            from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
         except ImportError:
-            is_shotpipe_backend = lambda: False
+            is_shotsync_backend = lambda: False
 
-        if is_shotpipe_backend():
+        if is_shotsync_backend():
             db_path = get_pipesync_db_path("pipesync.db")
             cache_dir = str(Path(db_path).parent) if db_path else ""
             debug_print(
-                f"Shift+Click (ShotPipe): refrescando attachments para note_id={note_db_id}"
+                f"Shift+Click (ShotSync): refrescando attachments para note_id={note_db_id}"
             )
-            worker = ShotPipeRefreshNoteAttachmentsWorker(
+            worker = ShotSyncRefreshNoteAttachmentsWorker(
                 note_db_id, db_path, cache_dir=cache_dir
             )
             worker.signals.result_ready.connect(self._handle_refresh_note_attachments_result)

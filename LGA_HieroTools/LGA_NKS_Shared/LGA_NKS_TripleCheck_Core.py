@@ -756,18 +756,18 @@ def fetch_flow_project(sg, project_name, task_key_of):
     return True, shots, stats
 
 
-def fetch_shotpipe_project(project_name, task_key_of, context="studio"):
-    """Equivalente ShotPipe de `fetch_flow_project`, usando `ShotPipe.exe --cmd` (sin shotgun_api3)."""
+def fetch_shotsync_project(project_name, task_key_of, context="studio"):
+    """Equivalente ShotSync de `fetch_flow_project`, usando `ShotSync.exe --cmd` (sin shotgun_api3)."""
     try:
-        from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-            ShotPipeCliError,
+        from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+            ShotSyncCliError,
             inspect_project,
             resolve_project,
             run_command,
         )
     except ImportError:
-        from LGA_NKS_ShotPipeCli import (
-            ShotPipeCliError,
+        from LGA_NKS_ShotSyncCli import (
+            ShotSyncCliError,
             inspect_project,
             resolve_project,
             run_command,
@@ -796,7 +796,7 @@ def fetch_shotpipe_project(project_name, task_key_of, context="studio"):
             for sq in inspected.get("sequences") or []:
                 if sq.get("id") is not None:
                     seq_by_id[int(sq["id"])] = str(sq.get("code") or "")
-        except ShotPipeCliError:
+        except ShotSyncCliError:
             pass
 
     shots = {}

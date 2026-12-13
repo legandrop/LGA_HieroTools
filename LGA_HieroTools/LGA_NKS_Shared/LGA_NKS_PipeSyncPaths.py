@@ -29,37 +29,37 @@ import sys
 from pathlib import Path
 
 from LGA_NKS_ContextProfile import (
-    BACKEND_SHOTPIPE,
+    BACKEND_SHOTSYNC,
     MODE_CLIENT,
     get_backend_mode,
     get_context_mode,
-    get_shotpipe_default_cache_dir,
+    get_shotsync_default_cache_dir,
     is_client_context,
     normalize_backend_mode,
 )
 from SecureConfig_Reader import read_secure_config
 
 
-def _is_shotpipe_active(mode=None, backend=None):
+def _is_shotsync_active(mode=None, backend=None):
     resolved_mode = (mode or get_context_mode() or "studio").strip().lower()
     if resolved_mode == MODE_CLIENT:
         return False
     resolved_backend = (
         normalize_backend_mode(backend) if backend is not None else get_backend_mode()
     )
-    return resolved_backend == BACKEND_SHOTPIPE
+    return resolved_backend == BACKEND_SHOTSYNC
 
 
-def _shotpipe_db_path(filename="pipesync.db", exists=os.path.exists):
-    """Resuelve DB de ShotPipe usando `--session-info` con fallback a ContextProfile."""
+def _shotsync_db_path(filename="pipesync.db", exists=os.path.exists):
+    """Resuelve DB de ShotSync usando `--session-info` con fallback a ContextProfile."""
     try:
         try:
-            from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-                ShotPipeCliError,
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+                ShotSyncCliError,
                 get_session_info,
             )
         except ImportError:
-            from LGA_NKS_ShotPipeCli import ShotPipeCliError, get_session_info
+            from LGA_NKS_ShotSyncCli import ShotSyncCliError, get_session_info
 
         info = get_session_info(context="studio")
         if filename == "pipesync.db" and info.db_path:
@@ -73,12 +73,12 @@ def _shotpipe_db_path(filename="pipesync.db", exists=os.path.exists):
     except Exception:
         pass
 
-    default_dir = get_shotpipe_default_cache_dir()
+    default_dir = get_shotsync_default_cache_dir()
     primary_candidate = default_dir / filename
     if sys.platform == "win32" and not exists(str(primary_candidate)):
         local_app_data = str(os.getenv("LOCALAPPDATA") or "").strip()
         if local_app_data:
-            alt_candidate = Path(local_app_data) / "LGA" / "ShotPipe" / "cache" / filename
+            alt_candidate = Path(local_app_data) / "LGA" / "ShotSync" / "cache" / filename
             if exists(str(alt_candidate)):
                 return os.path.normpath(str(alt_candidate))
     return os.path.normpath(str(primary_candidate))
@@ -102,20 +102,20 @@ def _installed_cache_dir(mode=None):
 
 
 def get_pipesync_db_path(filename="pipesync.db", mode=None, backend=None):
-    """Devuelve la ruta de la DB para PipeSync o ShotPipe segun el backend activo."""
-    if _is_shotpipe_active(mode=mode, backend=backend):
-        return _shotpipe_db_path(filename=filename)
+    """Devuelve la ruta de la DB para PipeSync o ShotSync segun el backend activo."""
+    if _is_shotsync_active(mode=mode, backend=backend):
+        return _shotsync_db_path(filename=filename)
     return os.path.normpath(str(_installed_cache_dir(mode=mode) / filename))
 
 
-def _get_shotpipe_runtime_paths(script_name, exists=os.path.isfile):
-    """Devuelve (python, script) de ShotPipe (instalado o dev) sin consultar PATH."""
+def _get_shotsync_runtime_paths(script_name, exists=os.path.isfile):
+    """Devuelve (python, script) de ShotSync (instalado o dev) sin consultar PATH."""
     try:
         try:
-            from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import find_shotpipe_binary
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import find_shotsync_binary
         except ImportError:
-            from LGA_NKS_ShotPipeCli import find_shotpipe_binary
-        exe_path = find_shotpipe_binary(exists=exists)
+            from LGA_NKS_ShotSyncCli import find_shotsync_binary
+        exe_path = find_shotsync_binary(exists=exists)
     except Exception:
         exe_path = None
 
@@ -123,10 +123,10 @@ def _get_shotpipe_runtime_paths(script_name, exists=os.path.isfile):
         roots = []
         if exe_path:
             roots.append(Path(exe_path).resolve().parent)
-        roots.append(Path("C:/Portable/LGA_ShotPipe"))
+        roots.append(Path("C:/Portable/LGA_ShotSync"))
         local_app_data = str(os.getenv("LOCALAPPDATA") or "").strip()
         if local_app_data:
-            roots.append(Path(local_app_data) / "Programs" / "LGA" / "ShotPipe")
+            roots.append(Path(local_app_data) / "Programs" / "LGA" / "ShotSync")
         roots.append(Path("C:/Portable/LGA_PipeSync_2"))
 
         for root in roots:
@@ -134,7 +134,7 @@ def _get_shotpipe_runtime_paths(script_name, exists=os.path.isfile):
             if not exists(str(script_path)):
                 continue
             python_candidates = [
-                root / "python_runtime" / "windows" / "ShotPipe_py.exe",
+                root / "python_runtime" / "windows" / "ShotSync_py.exe",
                 root / "python_runtime" / "windows" / "python.exe",
             ]
             python_path = next((p for p in python_candidates if exists(str(p))), None)
@@ -144,28 +144,28 @@ def _get_shotpipe_runtime_paths(script_name, exists=os.path.isfile):
         resource_candidates = []
         if exe_path:
             resource_candidates.append(Path(exe_path).resolve().parents[1] / "Resources")
-        resource_candidates.append(Path("/Applications/LGA ShotPipe.app/Contents/Resources"))
+        resource_candidates.append(Path("/Applications/LGA ShotSync.app/Contents/Resources"))
         for resources in resource_candidates:
             script_path = resources / "py_scr" / script_name
             if not exists(str(script_path)):
                 continue
             python_candidates = [
-                resources / "python_runtime" / "macos" / "python3" / "ShotPipe_py",
+                resources / "python_runtime" / "macos" / "python3" / "ShotSync_py",
                 resources / "python_runtime" / "macos" / "python3" / "bin" / "python3",
             ]
             python_path = next((p for p in python_candidates if exists(str(p))), None)
             if python_path is not None:
                 return os.path.normpath(str(python_path)), os.path.normpath(str(script_path))
     else:
-        raise FileNotFoundError("ShotPipe no tiene runtime instalado soportado en esta plataforma.")
+        raise FileNotFoundError("ShotSync no tiene runtime instalado soportado en esta plataforma.")
 
-    raise FileNotFoundError("No se encontró el runtime o el script instalado de ShotPipe.")
+    raise FileNotFoundError("No se encontró el runtime o el script instalado de ShotSync.")
 
 
 def get_pipesync_runtime_paths(script_name, exists=os.path.isfile, backend=None):
-    """Devuelve (python, script) de la instalación (PipeSync o ShotPipe), sin consultar el PATH."""
-    if _is_shotpipe_active(backend=backend):
-        return _get_shotpipe_runtime_paths(script_name, exists=exists)
+    """Devuelve (python, script) de la instalación (PipeSync o ShotSync), sin consultar el PATH."""
+    if _is_shotsync_active(backend=backend):
+        return _get_shotsync_runtime_paths(script_name, exists=exists)
     if sys.platform == "win32":
         root = Path("C:/Portable/LGA/PipeSync")
         python_candidates = [

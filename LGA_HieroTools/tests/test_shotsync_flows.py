@@ -1,4 +1,4 @@
-"""Pruebas unitarias de los flujos ShotPipe: UI switch, Pull/OpenPath/TripleCheck, Push/Notes/Submission, Shots, Thumb/Slate, Priority, Assignee y ShowInFlow."""
+"""Pruebas unitarias de los flujos ShotSync: UI switch, Pull/OpenPath/TripleCheck, Push/Notes/Submission, Shots, Thumb/Slate, Priority, Assignee y ShowInFlow."""
 
 import importlib.util
 import os
@@ -23,11 +23,11 @@ for p in (REPO_ROOT, SHARED_DIR, REV_DIR, S3_DIR, ASSIGN_DIR, PROJECTS_DIR):
 
 import LGA_NKS_Shared.LGA_NKS_ContextProfile as ctx_profile
 import LGA_NKS_Shared.LGA_NKS_TripleCheck_Core as tc_core
-import LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_ShotPipe_Push as sp_push
-import LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots as sp_shots
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCommandResult,
-    ShotPipeSessionInfo,
+import LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_ShotSync_Push as sp_push
+import LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots as sp_shots
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCommandResult,
+    ShotSyncSessionInfo,
 )
 
 # Stub minimo de hiero y Qt para pruebas standalone sin PySide/Hiero
@@ -259,7 +259,7 @@ def _load_module(name, path):
     return mod
 
 
-class ShotPipePushFlowTests(unittest.TestCase):
+class ShotSyncPushFlowTests(unittest.TestCase):
     def _sample_project_inspect(self):
         return {
             "project": {"id": 10, "name": "PROJA", "code": "PROJA"},
@@ -302,11 +302,11 @@ class ShotPipePushFlowTests(unittest.TestCase):
         def fake_run_command(action, payload=None, context="studio", **kwargs):
             commands_called.append((action, dict(payload or {})))
             if action == "project.list":
-                return ShotPipeCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA", "code": "PROJA"}]})
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA", "code": "PROJA"}]})
             if action == "project.inspect":
-                return ShotPipeCommandResult(ok=True, action=action, data=self._sample_project_inspect())
+                return ShotSyncCommandResult(ok=True, action=action, data=self._sample_project_inspect())
             if action == "version.list_for_task":
-                return ShotPipeCommandResult(
+                return ShotSyncCommandResult(
                     ok=True,
                     action=action,
                     data={
@@ -320,7 +320,7 @@ class ShotPipePushFlowTests(unittest.TestCase):
                         ]
                     },
                 )
-            return ShotPipeCommandResult(ok=True, action=action, data={"id": 777})
+            return ShotSyncCommandResult(ok=True, action=action, data={"id": 777})
 
         def fake_upload(file_path, upload_kind, payload=None, context="studio", **kwargs):
             uploaded_files.append((file_path, upload_kind, dict(payload or {})))
@@ -330,10 +330,10 @@ class ShotPipePushFlowTests(unittest.TestCase):
             rev_img = Path(tmp) / "PROJA_101_010_WAN_comp_v005_0042.jpg"
             rev_img.write_bytes(b"img")
 
-            with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotPipeCli.run_command", side_effect=fake_run_command), \
+            with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run_command), \
                  mock.patch.object(sp_push, "sp_run_command", side_effect=fake_run_command), \
                  mock.patch.object(sp_push, "sp_upload_file", side_effect=fake_upload):
-                res = sp_push.execute_shotpipe_push_operation(
+                res = sp_push.execute_shotsync_push_operation(
                     "execute_full_push",
                     context="studio",
                     button_name="Corrections",
@@ -363,11 +363,11 @@ class ShotPipePushFlowTests(unittest.TestCase):
     def test_read_submission_and_list_versions_for_task(self):
         def fake_run_command(action, payload=None, context="studio", **kwargs):
             if action == "project.list":
-                return ShotPipeCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA", "code": "PROJA"}]})
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA", "code": "PROJA"}]})
             if action == "project.inspect":
-                return ShotPipeCommandResult(ok=True, action=action, data=self._sample_project_inspect())
+                return ShotSyncCommandResult(ok=True, action=action, data=self._sample_project_inspect())
             if action == "version.list_for_task":
-                return ShotPipeCommandResult(
+                return ShotSyncCommandResult(
                     ok=True,
                     action=action,
                     data={
@@ -384,16 +384,16 @@ class ShotPipePushFlowTests(unittest.TestCase):
                         ]
                     },
                 )
-            return ShotPipeCommandResult(ok=True, action=action, data={})
+            return ShotSyncCommandResult(ok=True, action=action, data={})
 
-        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotPipeCli.run_command", side_effect=fake_run_command), \
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run_command), \
              mock.patch.object(sp_push, "sp_run_command", side_effect=fake_run_command):
-            lv = sp_push.execute_shotpipe_push_operation(
+            lv = sp_push.execute_shotsync_push_operation(
                 "list_versions_for_task",
                 base_name="PROJA_101_010_WAN_comp_v005",
                 file_path=r"T:\VFX-PROJA\101\PROJA_101_010_WAN\PROJA_101_010_WAN_comp_v005.exr",
             )
-            sub = sp_push.execute_shotpipe_push_operation(
+            sub = sp_push.execute_shotsync_push_operation(
                 "read_submission",
                 base_name="PROJA_101_010_WAN_comp_v005",
                 file_path=r"T:\VFX-PROJA\101\PROJA_101_010_WAN\PROJA_101_010_WAN_comp_v005.exr",
@@ -406,8 +406,8 @@ class ShotPipePushFlowTests(unittest.TestCase):
         self.assertEqual(sub["fields"]["sg_submission_note"], "Listo para rev")
 
 
-class ShotPipeCreateModifyShotsTests(unittest.TestCase):
-    def test_create_shot_and_update_fields_via_shotpipe_cli(self):
+class ShotSyncCreateModifyShotsTests(unittest.TestCase):
+    def test_create_shot_and_update_fields_via_shotsync_cli(self):
         commands = []
         uploads = []
 
@@ -424,17 +424,17 @@ class ShotPipeCreateModifyShotsTests(unittest.TestCase):
         def fake_run(action, payload=None, context="studio", **kwargs):
             commands.append((action, dict(payload or {})))
             if action == "project.list":
-                return ShotPipeCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA"}]})
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA"}]})
             if action == "project.inspect":
-                return ShotPipeCommandResult(ok=True, action=action, data=inspect_payload)
+                return ShotSyncCommandResult(ok=True, action=action, data=inspect_payload)
             if action == "shot.create":
                 inspect_payload["shots"].append(
                     {"id": 301, "project_id": 10, "sequence_id": 20, "code": "PROJA_101_010_WAN", "status": "ready", "priority": 1}
                 )
-                return ShotPipeCommandResult(ok=True, action=action, data={"id": 301})
+                return ShotSyncCommandResult(ok=True, action=action, data={"id": 301})
             if action == "task.create":
-                return ShotPipeCommandResult(ok=True, action=action, data={"id": 401})
-            return ShotPipeCommandResult(ok=True, action=action, data={})
+                return ShotSyncCommandResult(ok=True, action=action, data={"id": 401})
+            return ShotSyncCommandResult(ok=True, action=action, data={})
 
         def fake_upload(file_path, upload_kind, payload=None, context="studio", **kwargs):
             uploads.append((upload_kind, dict(payload or {})))
@@ -443,10 +443,10 @@ class ShotPipeCreateModifyShotsTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             thumb = Path(tmp) / "thumb.jpg"
             thumb.write_bytes(b"thumb")
-            with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotPipeCli.run_command", side_effect=fake_run), \
+            with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run), \
                  mock.patch.object(sp_shots, "sp_run_command", side_effect=fake_run), \
                  mock.patch.object(sp_shots, "sp_upload_file", side_effect=fake_upload):
-                mgr = sp_shots.ShotPipeShotManager(context_mode="studio")
+                mgr = sp_shots.ShotSyncShotManager(context_mode="studio")
                 created = mgr.create_shot(
                     10,
                     "PROJA_101_010_WAN",
@@ -485,11 +485,11 @@ class ShotPipeCreateModifyShotsTests(unittest.TestCase):
         self.assertIn("task.set_status", actions)
 
 
-class ShotPipeOtherModulesTests(unittest.TestCase):
+class ShotSyncOtherModulesTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.ini_path = Path(self.tmp.name) / "LGA_HieroTools_context.ini"
-        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotPipe\n", encoding="utf-8")
+        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         self.env_patch = mock.patch.dict(
             os.environ,
             {ctx_profile.ENV_CONTEXT_INI: str(self.ini_path), ctx_profile.ENV_BACKEND: ""},
@@ -503,10 +503,10 @@ class ShotPipeOtherModulesTests(unittest.TestCase):
 
     def test_show_in_flow_builds_shotreview_urls_without_shotgun(self):
         mod = _load_module("show_in_flow_sp", S3_DIR / "LGA_NKS_Flow_ShowInFlow.py")
-        mgr = mod.ShotPipeManager(context_mode="studio")
+        mgr = mod.ShotSyncManager(context_mode="studio")
         with mock.patch(
-            "LGA_NKS_Shared.LGA_NKS_ShotPipeCli.get_session_info",
-            return_value=ShotPipeSessionInfo(backend_url="https://shotreview.wanka.tv"),
+            "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.get_session_info",
+            return_value=ShotSyncSessionInfo(backend_url="https://shotreview.wanka.tv"),
         ):
             self.assertEqual(mgr.get_task_url(42), "https://shotreview.wanka.tv/tasks/42")
             self.assertEqual(mgr.get_shot_url(9), "https://shotreview.wanka.tv/shots/9")
@@ -517,9 +517,9 @@ class ShotPipeOtherModulesTests(unittest.TestCase):
 
         def fake_cmd(action, payload=None, context="studio", **kwargs):
             sent.append((action, dict(payload or {})))
-            return ShotPipeCommandResult(ok=True, action=action, data={})
+            return ShotSyncCommandResult(ok=True, action=action, data={})
 
-        mgr = mod.ShotPipePriorityManager(context_mode="studio")
+        mgr = mod.ShotSyncPriorityManager(context_mode="studio")
         with mock.patch.object(
             mod,
             "sp_find_shot_and_tasks",
@@ -577,12 +577,12 @@ class ShotPipeOtherModulesTests(unittest.TestCase):
             self.assertEqual(uploaded_events, [(True, mod.TARGETS[mod.TARGET_SLATE_FRAME]["done"])])
             self.assertEqual(upload_calls, [(str(snap), "slate_frame", {"shot_id": 301})])
 
-    def test_triple_check_fetch_shotpipe_project(self):
+    def test_triple_check_fetch_shotsync_project(self):
         def fake_run(action, payload=None, context="studio", **kwargs):
             if action == "project.list":
-                return ShotPipeCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA"}]})
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA"}]})
             if action == "project.triple_check_snapshot":
-                return ShotPipeCommandResult(
+                return ShotSyncCommandResult(
                     ok=True,
                     action=action,
                     data={
@@ -593,11 +593,11 @@ class ShotPipeOtherModulesTests(unittest.TestCase):
                     },
                 )
             if action == "project.inspect":
-                return ShotPipeCommandResult(ok=True, action=action, data={"sequences": [{"id": 20, "code": "101"}]})
-            return ShotPipeCommandResult(ok=True, action=action, data={})
+                return ShotSyncCommandResult(ok=True, action=action, data={"sequences": [{"id": 20, "code": "101"}]})
+            return ShotSyncCommandResult(ok=True, action=action, data={})
 
-        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotPipeCli.run_command", side_effect=fake_run):
-            found, shots, stats = tc_core.fetch_shotpipe_project(
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run):
+            found, shots, stats = tc_core.fetch_shotsync_project(
                 "PROJA", lambda c: "comp" if (c or "").lower() == "comp" else None
             )
         self.assertTrue(found)
@@ -605,25 +605,25 @@ class ShotPipeOtherModulesTests(unittest.TestCase):
         self.assertEqual(shots["proja_101_010_wan"]["tasks"]["comp"]["versions"][0]["code"], "PROJA_101_010_WAN_comp_v004")
         self.assertEqual(stats["versions"], 1)
 
-    def test_open_path_uses_shotpipe_binary(self):
+    def test_open_path_uses_shotsync_binary(self):
         mod = _load_module("open_path_sp", S3_DIR / "LGA_NKS_PipeSync_OpenPath.py")
-        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotPipeCli.find_shotpipe_binary", return_value=r"C:\Portable\LGA_ShotPipe\ShotPipe.exe"):
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.find_shotsync_binary", return_value=r"C:\Portable\LGA_ShotSync\ShotSync.exe"):
             cmd = mod.build_pipesync_cmd(r"T:\VFX-PROJA\101\PROJA_101_010_WAN")
-        self.assertEqual(cmd, [r"C:\Portable\LGA_ShotPipe\ShotPipe.exe", "--path", r"T:\VFX-PROJA\101\PROJA_101_010_WAN"])
+        self.assertEqual(cmd, [r"C:\Portable\LGA_ShotSync\ShotSync.exe", "--path", r"T:\VFX-PROJA\101\PROJA_101_010_WAN"])
 
-    def test_assign_and_clear_assignees_shotpipe(self):
+    def test_assign_and_clear_assignees_shotsync(self):
         assign_mod = _load_module("assign_sp", ASSIGN_DIR / "LGA_NKS_Flow_Assign_Assignee.py")
         sent = []
 
         def fake_cmd(action, payload=None, context="studio", **kwargs):
             sent.append((action, dict(payload or {})))
             if action == "people.list":
-                return ShotPipeCommandResult(ok=True, action=action, data={"people": [{"id": 55, "name": "Ana Artista", "project_ids": [10]}]})
-            return ShotPipeCommandResult(ok=True, action=action, data={})
+                return ShotSyncCommandResult(ok=True, action=action, data={"people": [{"id": 55, "name": "Ana Artista", "project_ids": [10]}]})
+            return ShotSyncCommandResult(ok=True, action=action, data={})
 
-        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotPipeCli.run_command", side_effect=fake_cmd), \
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_cmd), \
              mock.patch.object(assign_mod, "sp_run_command", side_effect=fake_cmd):
-            mgr = assign_mod.ShotPipeAssignManager(context_mode="studio")
+            mgr = assign_mod.ShotSyncAssignManager(context_mode="studio")
             user = mgr.find_user_by_name("Ana Artista")
             self.assertEqual(user["id"], 55)
             ok, _msg, new_list = mgr.add_assignee_to_task(400, [], user)
@@ -652,7 +652,7 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
         self.env_patch.stop()
         self.tmp.cleanup()
 
-    def test_backend_toggle_persists_shotpipe_and_locks_on_client(self):
+    def test_backend_toggle_persists_shotsync_and_locks_on_client(self):
         import ast
         import copy
 
@@ -668,7 +668,7 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             "Style": ui_mod.Style,
             "QtCore": sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].QtCore,
             "BACKEND_PIPESYNC": ctx_profile.BACKEND_PIPESYNC,
-            "BACKEND_SHOTPIPE": ctx_profile.BACKEND_SHOTPIPE,
+            "BACKEND_SHOTSYNC": ctx_profile.BACKEND_SHOTSYNC,
             "get_backend_mode": ctx_profile.get_backend_mode,
             "get_context_mode": ctx_profile.get_context_mode,
             "normalize_backend_mode": ctx_profile.normalize_backend_mode,
@@ -722,21 +722,21 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             be_w = ui_mod.UIManager._build_backend_toggle(p)
         self.assertIsNotNone(ctx_w)
         self.assertIsNotNone(be_w)
-        self.assertTrue(p.backend_shotpipe_btn.isEnabled())
+        self.assertTrue(p.backend_shotsync_btn.isEnabled())
 
-        # Cambiar a ShotPipe en studio
-        p.set_backend_mode("shotpipe")
-        self.assertEqual(ctx_profile.get_backend_mode(), "shotpipe")
-        self.assertIn("ShotPipe", self.ini_path.read_text(encoding="utf-8"))
+        # Cambiar a ShotSync en studio
+        p.set_backend_mode("shotsync")
+        self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
+        self.assertIn("ShotSync", self.ini_path.read_text(encoding="utf-8"))
 
-        # Al cambiar contexto a client, se fuerza PipeSync y se deshabilita ShotPipe con tooltip claro
-        self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotPipe\n", encoding="utf-8")
+        # Al cambiar contexto a client, se fuerza PipeSync y se deshabilita ShotSync con tooltip claro
+        self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         p._refresh_context_toggle()
         self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
-        self.assertFalse(p.backend_shotpipe_btn.isEnabled())
-        self.assertIn("Client", p.backend_shotpipe_btn.toolTip())
+        self.assertFalse(p.backend_shotsync_btn.isEnabled())
+        self.assertIn("Client", p.backend_shotsync_btn.toolTip())
 
-        # Tambien cuando GET_NORMAL_PIPESYNC_LOGIN no es Lega, PipeSync|ShotPipe sigue visible
+        # Tambien cuando GET_NORMAL_PIPESYNC_LOGIN no es Lega, PipeSync|ShotSync sigue visible
         p2 = DummyPanel()
         with mock.patch.object(ui_mod, "GET_NORMAL_PIPESYNC_LOGIN", lambda: "artista@wanka.tv"):
             ctx_w2 = ui_mod.UIManager._build_context_toggle(p2)

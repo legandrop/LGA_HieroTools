@@ -380,7 +380,7 @@ class UIManager:
 
     @staticmethod
     def _build_backend_toggle(panel):
-        """Construye el toggle pill PipeSync/ShotPipe."""
+        """Construye el toggle pill PipeSync/ShotSync."""
         container = QtWidgets.QWidget()
         container.setObjectName("backendToggle")
         container.setAttribute(Qt.WA_StyledBackground, True)
@@ -390,14 +390,14 @@ class UIManager:
         h.setSpacing(2)
 
         panel.backend_pipesync_btn = QtWidgets.QPushButton("PipeSync")
-        panel.backend_shotpipe_btn = QtWidgets.QPushButton("ShotPipe")
-        for btn in (panel.backend_pipesync_btn, panel.backend_shotpipe_btn):
+        panel.backend_shotsync_btn = QtWidgets.QPushButton("ShotSync")
+        for btn in (panel.backend_pipesync_btn, panel.backend_shotsync_btn):
             btn.setCursor(QtCore.Qt.PointingHandCursor)
             btn.setFlat(True)
             btn.setMinimumHeight(22)
             btn.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         h.addWidget(panel.backend_pipesync_btn)
-        h.addWidget(panel.backend_shotpipe_btn)
+        h.addWidget(panel.backend_shotsync_btn)
 
         panel.backend_toggle_widget = container
         if hasattr(panel, "_refresh_backend_toggle"):
@@ -420,10 +420,10 @@ class UIManager:
             ctx_client_btn.clicked.connect(lambda: panel.set_context_mode("client"))
             ctx_studio_btn.clicked.connect(lambda: panel.set_context_mode("studio"))
         backend_pipesync_btn = getattr(panel, "backend_pipesync_btn", None)
-        backend_shotpipe_btn = getattr(panel, "backend_shotpipe_btn", None)
-        if backend_pipesync_btn is not None and backend_shotpipe_btn is not None:
+        backend_shotsync_btn = getattr(panel, "backend_shotsync_btn", None)
+        if backend_pipesync_btn is not None and backend_shotsync_btn is not None:
             backend_pipesync_btn.clicked.connect(lambda: panel.set_backend_mode("pipesync"))
-            backend_shotpipe_btn.clicked.connect(lambda: panel.set_backend_mode("shotpipe"))
+            backend_shotsync_btn.clicked.connect(lambda: panel.set_backend_mode("shotsync"))
 
     @staticmethod
     def eventFilter(panel, obj, event):

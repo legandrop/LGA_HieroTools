@@ -130,9 +130,9 @@ try:
 except ImportError:
     shotgun_api3 = None
 from SecureConfig_Reader import get_flow_credentials  # noqa: E402
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend  # noqa: E402
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (  # noqa: E402
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend  # noqa: E402
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (  # noqa: E402
+    ShotSyncCliError,
     download_media as sp_download_media,
     find_shot_and_tasks as sp_find_shot_and_tasks,
     run_command as sp_run_command,
@@ -432,7 +432,7 @@ class LoadShotWorker(QRunnable):
     @Slot()
     def run(self):
         is_slate = self.target == TARGET_SLATE_FRAME
-        if is_shotpipe_backend():
+        if is_shotsync_backend():
             try:
                 ctx = get_context_mode()
                 _project, shot, _tasks, _inspect = sp_find_shot_and_tasks(
@@ -441,7 +441,7 @@ class LoadShotWorker(QRunnable):
                 if not shot:
                     self.signals.failed.emit(
                         f"Shot '{self.shot_code}' does not exist in project "
-                        f"'{self.project_name}' in ShotPipe."
+                        f"'{self.project_name}' in ShotSync."
                     )
                     return
                 shot_id = int(shot["id"])
@@ -467,11 +467,11 @@ class LoadShotWorker(QRunnable):
                             else shot_passes.get("thumb_url")
                         ) or ""
                     except Exception as exc:
-                        debug_print(f"[ShotPipe] media.refresh_passes fallo: {exc}")
+                        debug_print(f"[ShotSync] media.refresh_passes fallo: {exc}")
 
                 current_thumb_path = None
                 if media_url:
-                    prefix = "LGA_ShotPipeSlateCur_" if is_slate else "LGA_ShotPipeThumbCur_"
+                    prefix = "LGA_ShotSyncSlateCur_" if is_slate else "LGA_ShotSyncThumbCur_"
                     fd, temp_path = tempfile.mkstemp(prefix=prefix, suffix=".jpg")
                     os.close(fd)
                     try:
@@ -481,7 +481,7 @@ class LoadShotWorker(QRunnable):
                         else:
                             _safe_remove(temp_path)
                     except Exception as exc:
-                        debug_print(f"[ShotPipe] Error descargando media actual: {exc}")
+                        debug_print(f"[ShotSync] Error descargando media actual: {exc}")
                         _safe_remove(temp_path)
 
                 self.signals.loaded.emit(
@@ -491,10 +491,10 @@ class LoadShotWorker(QRunnable):
                         "current_thumb_path": current_thumb_path,
                     }
                 )
-            except ShotPipeCliError as exc:
-                self.signals.failed.emit(f"Error searching the shot in ShotPipe: {exc}")
+            except ShotSyncCliError as exc:
+                self.signals.failed.emit(f"Error searching the shot in ShotSync: {exc}")
             except Exception as exc:
-                self.signals.failed.emit(f"Error searching the shot in ShotPipe: {exc}")
+                self.signals.failed.emit(f"Error searching the shot in ShotSync: {exc}")
             return
 
         try:
@@ -564,7 +564,7 @@ class UploadThumbWorker(QRunnable):
     @Slot()
     def run(self):
         config = TARGETS[self.target]
-        if is_shotpipe_backend():
+        if is_shotsync_backend():
             upload_kind = (
                 "slate_frame" if self.target == TARGET_SLATE_FRAME else "thumb"
             )
@@ -576,12 +576,12 @@ class UploadThumbWorker(QRunnable):
                     context=get_context_mode(),
                 )
                 debug_print(
-                    f"[ShotPipe] Upload {self.target} shot_id={self.shot_id}: ok=True"
+                    f"[ShotSync] Upload {self.target} shot_id={self.shot_id}: ok=True"
                 )
                 self.signals.finished.emit(True, config["done"])
             except Exception as exc:
                 debug_print(
-                    f"[ShotPipe] Upload {self.target} shot_id={self.shot_id} failed: {exc}"
+                    f"[ShotSync] Upload {self.target} shot_id={self.shot_id} failed: {exc}"
                 )
                 self.signals.finished.emit(False, f"{config['upload_failed']}\n{exc}")
             return

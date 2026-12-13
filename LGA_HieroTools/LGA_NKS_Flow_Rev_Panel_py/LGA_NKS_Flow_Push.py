@@ -404,27 +404,27 @@ def debug_resumen_print(message):
 def call_flow_connector(operation, **kwargs):
     """
     Llama al conector de Flow usando el Python personalizado, o al ejecutor de
-    ShotPipe cuando el backend activo es ShotPipe.
+    ShotSync cuando el backend activo es ShotSync.
     """
     try:
         from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
             get_context_mode,
-            is_shotpipe_backend,
+            is_shotsync_backend,
         )
 
-        if is_shotpipe_backend():
+        if is_shotsync_backend():
             try:
-                from LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_ShotPipe_Push import (
-                    execute_shotpipe_push_operation,
+                from LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_ShotSync_Push import (
+                    execute_shotsync_push_operation,
                 )
             except ImportError:
-                from LGA_NKS_ShotPipe_Push import execute_shotpipe_push_operation
+                from LGA_NKS_ShotSync_Push import execute_shotsync_push_operation
 
-            return execute_shotpipe_push_operation(
+            return execute_shotsync_push_operation(
                 operation, context=get_context_mode(), **kwargs
             )
     except Exception as exc:
-        debug_print(f"Error en dispatch ShotPipe ({operation}): {exc}")
+        debug_print(f"Error en dispatch ShotSync ({operation}): {exc}")
         return {"success": False, "error": str(exc)}
 
     import shutil
@@ -3332,14 +3332,14 @@ def Push_Task_Status(
     if not is_valid:
         debug_print(f"Preflight Push falló:\n{error_text}")
         title = (
-            "ShotPipe no configurado"
-            if isinstance(state, dict) and state.get("backend") == "shotpipe"
+            "ShotSync no configurado"
+            if isinstance(state, dict) and state.get("backend") == "shotsync"
             else "PipeSync no configurado"
         )
         show_warning(None, title, error_text)
         return False
 
-    if not (isinstance(state, dict) and state.get("backend") == "shotpipe"):
+    if not (isinstance(state, dict) and state.get("backend") == "shotsync"):
         # Verificar que tengamos las credenciales disponibles
         sg_url, sg_login, sg_password = get_flow_credentials()
 

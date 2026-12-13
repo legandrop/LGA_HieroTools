@@ -219,7 +219,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     REVIEWER_KEY_TO_NAME,
     get_available_reviewers,
 )
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
     VendorAccessError,
     add_project_users,
@@ -2713,22 +2713,22 @@ class CreateShotWorker(QRunnable):
         try:
             debug_print("=== Iniciando creacion de shots ===")
 
-            use_shotpipe = is_shotpipe_backend()
-            if use_shotpipe:
+            use_shotsync = is_shotsync_backend()
+            if use_shotsync:
                 operation_mode = get_context_mode()
                 if self.context_mode is not None and operation_mode != self.context_mode:
                     raise ContextChangedError(
                         "The Studio/Client context changed before the operation. Nothing was written."
                     )
                 try:
-                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
-                        ShotPipeShotManager,
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
                     )
                 except ImportError:
-                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
 
-                self.signals.step_update.emit("Conectando a ShotPipe...")
-                sg_manager = ShotPipeShotManager(
+                self.signals.step_update.emit("Conectando a ShotSync...")
+                sg_manager = ShotSyncShotManager(
                     context_mode=operation_mode, logger=debug_print
                 )
             else:
@@ -2772,7 +2772,7 @@ class CreateShotWorker(QRunnable):
             # Sequence, el worker termina y la UI pide confirmacion; un segundo
             # worker vuelve a validar y recien entonces la crea.
             try:
-                if use_shotpipe:
+                if use_shotsync:
                     missing_sequences = sg_manager.find_missing_sequences(
                         clips_info,
                         self.shot_config.get("sequence_name"),
@@ -2920,20 +2920,20 @@ class ShotExistenceCheckWorker(QRunnable):
     def run(self):
         try:
             debug_print("=== Iniciando chequeo de existencia de shots ===")
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 operation_mode = get_context_mode()
                 if self.context_mode is not None and operation_mode != self.context_mode:
                     raise ContextChangedError(
                         "The Studio/Client context changed before the operation. Nothing was written."
                     )
                 try:
-                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotPipe_Shots import (
-                        ShotPipeShotManager,
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
                     )
                 except ImportError:
-                    from LGA_NKS_ShotPipe_Shots import ShotPipeShotManager
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
 
-                sg_manager = ShotPipeShotManager(
+                sg_manager = ShotSyncShotManager(
                     context_mode=operation_mode, logger=debug_print
                 )
             else:

@@ -416,15 +416,15 @@ def _current_flow_user():
     """
     login = None
     try:
-        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
 
-        if is_shotpipe_backend():
-            from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import get_session_info
+        if is_shotsync_backend():
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import get_session_info
 
             info = get_session_info(context="studio")
             login = (info.email or info.login or "").strip() or None
     except Exception as e:
-        debug_print(f"No se pudo leer el login de ShotPipe: {e}")
+        debug_print(f"No se pudo leer el login de ShotSync: {e}")
     if not login:
         try:
             from LGA_NKS_Shared.LGA_NKS_ContextSwitch import get_normal_login

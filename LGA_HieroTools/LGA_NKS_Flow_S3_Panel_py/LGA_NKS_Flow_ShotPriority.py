@@ -38,11 +38,11 @@ except ImportError:
 # Importar el modulo de configuracion segura
 sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
-    priority_to_shotpipe_value,
+    priority_to_shotsync_value,
     run_command as sp_run_command,
 )
 
@@ -70,8 +70,8 @@ def debug_print(message):
         print(message)
 
 
-class ShotPipePriorityManager:
-    """Equivalente ShotPipe para consultar y alternar prioridad de shots."""
+class ShotSyncPriorityManager:
+    """Equivalente ShotSync para consultar y alternar prioridad de shots."""
 
     def __init__(self, context_mode="studio"):
         self.context_mode = context_mode
@@ -92,11 +92,11 @@ class ShotPipePriorityManager:
         current_priority = (shot.get("sg_prioridad") or "").lower()
         if current_priority == "high":
             new_priority_token = None
-            new_priority_num = priority_to_shotpipe_value(0)
+            new_priority_num = priority_to_shotsync_value(0)
             message = "Prioridad cambiada de ALTA a NORMAL"
         else:
             new_priority_token = "high"
-            new_priority_num = priority_to_shotpipe_value("high")
+            new_priority_num = priority_to_shotsync_value("high")
             message = "Prioridad cambiada de NORMAL a ALTA"
         try:
             sp_run_command(
@@ -107,8 +107,8 @@ class ShotPipePriorityManager:
             shot["sg_prioridad"] = new_priority_token
             shot["priority"] = new_priority_num
             return new_priority_token, message
-        except ShotPipeCliError as exc:
-            return None, f"Error al cambiar prioridad en ShotPipe: {exc}"
+        except ShotSyncCliError as exc:
+            return None, f"Error al cambiar prioridad en ShotSync: {exc}"
 
 
 class ShotGridManager:
@@ -269,8 +269,8 @@ def toggle_shot_priority_from_selected_clip():
         )
         return
 
-    if is_shotpipe_backend():
-        sg_manager = ShotPipePriorityManager(context_mode=get_context_mode())
+    if is_shotsync_backend():
+        sg_manager = ShotSyncPriorityManager(context_mode=get_context_mode())
     else:
         # Obtener credenciales de Flow
         sg_url, sg_login, sg_password = get_flow_credentials_secure()

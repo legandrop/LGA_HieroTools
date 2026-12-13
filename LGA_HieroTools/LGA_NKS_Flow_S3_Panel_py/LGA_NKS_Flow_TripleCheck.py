@@ -432,17 +432,17 @@ class TripleCheckWorker(QtCore.QRunnable):
     def _run(self):
         t0 = time.time()
         from LGA_NKS_Shared.LGA_NKS_BucketResolver import resolve_bucket_for_project
-        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
         from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_alt_work_root
 
         by_project = {}
         for entry in self.entries:
             by_project.setdefault(entry["project"].upper(), []).append(entry)
 
-        use_shotpipe = is_shotpipe_backend()
+        use_shotsync = is_shotsync_backend()
         sg = None
-        if use_shotpipe:
-            self.signals.progress.emit("Reading ShotPipe...")
+        if use_shotsync:
+            self.signals.progress.emit("Reading ShotSync...")
         else:
             self.signals.progress.emit("Reading Flow...")
             sg = _with_net_retries(_flow_connection, "conexion a Flow")
@@ -452,22 +452,22 @@ class TripleCheckWorker(QtCore.QRunnable):
 
         for project_key, entries in sorted(by_project.items()):
             project = entries[0]["project"]
-            if use_shotpipe:
+            if use_shotsync:
                 found, flow_shots, flow_stats = _with_net_retries(
-                    lambda p=project: core.fetch_shotpipe_project(
+                    lambda p=project: core.fetch_shotsync_project(
                         p, lambda c: _flow_task_key(c, self.tasks), context=self.context_mode
                     ),
-                    "ShotPipe %s" % project,
+                    "ShotSync %s" % project,
                 )
                 if not found and project_key != project:
                     found, flow_shots, flow_stats = _with_net_retries(
-                        lambda p=project_key: core.fetch_shotpipe_project(
+                        lambda p=project_key: core.fetch_shotsync_project(
                             p, lambda c: _flow_task_key(c, self.tasks), context=self.context_mode
                         ),
-                        "ShotPipe %s" % project_key,
+                        "ShotSync %s" % project_key,
                     )
                 if not found:
-                    notes.append("Project %s not found in ShotPipe." % project)
+                    notes.append("Project %s not found in ShotSync." % project)
             else:
                 found, flow_shots, flow_stats = _with_net_retries(
                     lambda: core.fetch_flow_project(

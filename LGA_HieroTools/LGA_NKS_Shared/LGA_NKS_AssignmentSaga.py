@@ -16,7 +16,7 @@ import os
 import subprocess
 import sqlite3
 
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_runtime_paths
 
 RESULT_PREFIX = "WASABI_POLICY_SYNC_JSON:"
@@ -60,8 +60,8 @@ def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, ru
         python_path, script_path = path_resolver("wasabi_policy_sync.py")
         env = os.environ.copy()
         env["PIPESYNC_CONTEXT"] = "studio"
-        if is_shotpipe_backend():
-            env["SHOTPIPE_CONTEXT"] = "studio"
+        if is_shotsync_backend():
+            env["SHOTSYNC_CONTEXT"] = "studio"
         run_kwargs = {
             "capture_output": True,
             "text": True,
@@ -97,7 +97,7 @@ def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, ru
             or (
                 "Wasabi policy sync bloqueado por overlap con PipeSync Studio "
                 f"({', '.join(str(p) for p in overlap) if overlap else 'proyectos en comun'}). "
-                "Definí SHOTPIPE_ALLOW_WASABI_POLICY_SYNC=1 o usá --allow-legacy-overlap si ya migraste."
+                "Definí SHOTSYNC_ALLOW_WASABI_POLICY_SYNC=1 o usá --allow-legacy-overlap si ya migraste."
             )
         )
         return {

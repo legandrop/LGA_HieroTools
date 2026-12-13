@@ -74,9 +74,9 @@ except ImportError:
     shotgun_api3 = None
 
 from SecureConfig_Reader import get_flow_credentials
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotpipe_backend
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
     list_people as sp_list_people,
     resolve_project as sp_resolve_project,
@@ -768,8 +768,8 @@ class ShotGridManager:
             return False, f"Error al asignar usuario: {e}", current_assignees or []
 
 
-class ShotPipeAssignManager:
-    """Gestor de asignaciones sobre ShotPipe CLI (sin shotgun_api3)."""
+class ShotSyncAssignManager:
+    """Gestor de asignaciones sobre ShotSync CLI (sin shotgun_api3)."""
 
     def __init__(self, context_mode="studio"):
         self.context_mode = context_mode
@@ -818,8 +818,8 @@ class ShotPipeAssignManager:
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            debug_print(f"[ShotPipe] Error asignando proyecto a persona {user_id}: {exc}")
+        except ShotSyncCliError as exc:
+            debug_print(f"[ShotSync] Error asignando proyecto a persona {user_id}: {exc}")
             return False
 
     def add_assignee_to_task(self, task_id, current_assignees, user):
@@ -836,8 +836,8 @@ class ShotPipeAssignManager:
                 context=self.context_mode,
             )
             return True, "Usuario asignado exitosamente.", new_assignees
-        except ShotPipeCliError as exc:
-            return False, f"Error al asignar usuario en ShotPipe: {exc}", assignees
+        except ShotSyncCliError as exc:
+            return False, f"Error al asignar usuario en ShotSync: {exc}", assignees
 
 
 class TaskFetchSignals(QObject):
@@ -864,15 +864,15 @@ class ShotTaskDiscoveryWorker(QRunnable):
             shot_code = extract_shot_code(self.base_name)
             default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
 
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 operation_mode = get_context_mode()
-                sp_manager = ShotPipeAssignManager(context_mode=operation_mode)
+                sp_manager = ShotSyncAssignManager(context_mode=operation_mode)
                 project, shot, tasks = sp_manager.find_shot_and_tasks(
                     project_name, shot_code
                 )
                 if not project:
                     self.signals.error.emit(
-                        f"No se encontró el proyecto '{project_name}' en ShotPipe."
+                        f"No se encontró el proyecto '{project_name}' en ShotSync."
                     )
                     return
                 if not shot:
@@ -974,17 +974,17 @@ class AssignSelectedTasksWorker(QRunnable):
     @Slot()
     def run(self):
         try:
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 operation_mode = get_context_mode()
                 if self.context_mode is not None and operation_mode != self.context_mode:
                     raise ContextChangedError(
                         "The Studio/Client context changed before the operation. Nothing was written."
                     )
-                sp_manager = ShotPipeAssignManager(context_mode=operation_mode)
+                sp_manager = ShotSyncAssignManager(context_mode=operation_mode)
                 user = sp_manager.find_user_by_name(self.user_name)
                 if not user:
                     self.signals.error.emit(
-                        f"No se encontró el usuario '{self.user_name}' en ShotPipe."
+                        f"No se encontró el usuario '{self.user_name}' en ShotSync."
                     )
                     return
 
@@ -1004,7 +1004,7 @@ class AssignSelectedTasksWorker(QRunnable):
                     )
                     if not project_assigned:
                         self.signals.error.emit(
-                            "The project could not be assigned to the user in ShotPipe."
+                            "The project could not be assigned to the user in ShotSync."
                         )
                         return
 
@@ -1035,7 +1035,7 @@ class AssignSelectedTasksWorker(QRunnable):
                     if saga["status"] != "complete":
                         self.signals.finished.emit(
                             False,
-                            "The ShotPipe assignment completed with a partial result: {0}".format(
+                            "The ShotSync assignment completed with a partial result: {0}".format(
                                 "; ".join(saga.get("errors") or [saga.get("wasabi", {}).get("error", "Error Wasabi")])
                             ),
                         )

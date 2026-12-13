@@ -123,7 +123,7 @@ def notify(mode):
 
 
 def _get_backend_bus():
-    """Instancia el bus del switch de backend (PipeSync | ShotPipe)."""
+    """Instancia el bus del switch de backend (PipeSync | ShotSync)."""
     global _backend_bus
     if _backend_bus is None:
         from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
@@ -136,7 +136,7 @@ def _get_backend_bus():
 
 
 def subscribe_backend_change(callback):
-    """Conecta `callback(backend)` al cambio de backend PipeSync/ShotPipe."""
+    """Conecta `callback(backend)` al cambio de backend PipeSync/ShotSync."""
     try:
         _get_backend_bus().backendChanged.connect(callback)
     except Exception:
@@ -145,7 +145,7 @@ def subscribe_backend_change(callback):
 
 
 def notify_backend_change(backend):
-    """Emite el cambio de backend ('pipesync' | 'shotpipe') a los suscriptores."""
+    """Emite el cambio de backend ('pipesync' | 'shotsync') a los suscriptores."""
     try:
         _get_backend_bus().backendChanged.emit(str(backend))
     except Exception:

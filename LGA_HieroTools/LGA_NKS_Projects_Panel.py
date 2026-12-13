@@ -149,7 +149,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     BACKEND_PIPESYNC,
-    BACKEND_SHOTPIPE,
+    BACKEND_SHOTSYNC,
     get_backend_mode,
     get_context_mode,
     find_context_ini,
@@ -163,7 +163,7 @@ from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
     notify as notify_context_change,
     notify_backend_change,
 )
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import invalidate_session_cache
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import invalidate_session_cache
 from LGA_NKS_Shared.LGA_NKS_ColorManagement_Config import (
     refresh_cache as refresh_color_management_cache,
 )
@@ -1328,10 +1328,10 @@ class ProjectsPanel(QtWidgets.QWidget):
         self._refresh_backend_toggle()
 
     def _refresh_backend_toggle(self):
-        """Actualiza el estilo y estado habilitado del toggle PipeSync | ShotPipe."""
+        """Actualiza el estilo y estado habilitado del toggle PipeSync | ShotSync."""
         pipesync_btn = getattr(self, "backend_pipesync_btn", None)
-        shotpipe_btn = getattr(self, "backend_shotpipe_btn", None)
-        if pipesync_btn is None or shotpipe_btn is None:
+        shotsync_btn = getattr(self, "backend_shotsync_btn", None)
+        if pipesync_btn is None or shotsync_btn is None:
             return
         current_mode = get_context_mode()
         current_backend = get_backend_mode()
@@ -1342,31 +1342,31 @@ class ProjectsPanel(QtWidgets.QWidget):
             pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
             pipesync_btn.setToolTip("PipeSync activo (obligatorio en contexto Client / ersovfx)")
 
-            shotpipe_btn.setStyleSheet(
+            shotsync_btn.setStyleSheet(
                 Style.PILL_INACTIVE + "\nQPushButton:disabled { color: #555555; }"
             )
-            shotpipe_btn.setEnabled(False)
-            shotpipe_btn.setCursor(QtCore.Qt.ArrowCursor)
-            shotpipe_btn.setToolTip(
-                "ShotPipe no está disponible en contexto Client (ersovfx): "
+            shotsync_btn.setEnabled(False)
+            shotsync_btn.setCursor(QtCore.Qt.ArrowCursor)
+            shotsync_btn.setToolTip(
+                "ShotSync no está disponible en contexto Client (ersovfx): "
                 "el cliente permanece conectado a PipeSync / Flow."
             )
             return
 
-        shotpipe_btn.setEnabled(True)
-        shotpipe_btn.setCursor(QtCore.Qt.PointingHandCursor)
+        shotsync_btn.setEnabled(True)
+        shotsync_btn.setCursor(QtCore.Qt.PointingHandCursor)
         pipesync_btn.setEnabled(True)
         pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
 
-        if current_backend == BACKEND_SHOTPIPE:
-            shotpipe_btn.setStyleSheet(Style.PILL_ACTIVE)
+        if current_backend == BACKEND_SHOTSYNC:
+            shotsync_btn.setStyleSheet(Style.PILL_ACTIVE)
             pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
         else:
             pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
-            shotpipe_btn.setStyleSheet(Style.PILL_INACTIVE)
+            shotsync_btn.setStyleSheet(Style.PILL_INACTIVE)
 
         pipesync_btn.setToolTip("Usar backend PipeSync (Flow / ShotGrid)")
-        shotpipe_btn.setToolTip("Usar backend ShotPipe (ShotReview)")
+        shotsync_btn.setToolTip("Usar backend ShotSync (ShotReview)")
 
     def _write_backend_mode(self, backend):
         ini_path = write_backend_mode(backend, ini_path=self._get_context_ini_path())
@@ -1375,12 +1375,12 @@ class ProjectsPanel(QtWidgets.QWidget):
         return ini_path
 
     def set_backend_mode(self, backend):
-        """Cambia el backend entre PipeSync y ShotPipe si el contexto lo permite."""
+        """Cambia el backend entre PipeSync y ShotSync si el contexto lo permite."""
         target_backend = normalize_backend_mode(backend)
         current_mode = get_context_mode()
-        if current_mode == "client" and target_backend == BACKEND_SHOTPIPE:
+        if current_mode == "client" and target_backend == BACKEND_SHOTSYNC:
             self._refresh_backend_toggle()
-            debug_print("Bloqueado cambio a ShotPipe en contexto client (se fuerza PipeSync)")
+            debug_print("Bloqueado cambio a ShotSync en contexto client (se fuerza PipeSync)")
             return
 
         current_backend = get_backend_mode()

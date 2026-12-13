@@ -70,9 +70,9 @@ except ImportError:
     shotgun_api3 = None
 
 from SecureConfig_Reader import get_flow_credentials
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotpipe_backend
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
     run_command as sp_run_command,
 )
@@ -672,13 +672,13 @@ class ShotTaskDiscoveryWorker(QRunnable):
             shot_code = extract_shot_code(self.base_name)
             default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
 
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 project, shot, tasks, _inspect = sp_find_shot_and_tasks(
                     project_name, shot_code, context=get_context_mode()
                 )
                 if not project:
                     self.signals.error.emit(
-                        f"No se encontró el proyecto '{project_name}' en ShotPipe."
+                        f"No se encontró el proyecto '{project_name}' en ShotSync."
                     )
                     return
                 if not shot:
@@ -769,7 +769,7 @@ class ClearSelectedTasksWorker(QRunnable):
     @Slot()
     def run(self):
         try:
-            if is_shotpipe_backend():
+            if is_shotsync_backend():
                 ctx = get_context_mode()
                 for task in self.tasks:
                     task_name = task["name"]
@@ -780,7 +780,7 @@ class ClearSelectedTasksWorker(QRunnable):
                             {"task_id": int(task["id"]), "responsible_ids": []},
                             context=ctx,
                         )
-                    except ShotPipeCliError as exc:
+                    except ShotSyncCliError as exc:
                         self.signals.error.emit(f"{task_name}: {exc}")
                         return
                     self.update_local_database(self.project_name, self.shot_name, task_name)

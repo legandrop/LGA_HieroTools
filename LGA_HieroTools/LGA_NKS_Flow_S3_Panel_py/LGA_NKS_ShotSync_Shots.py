@@ -1,10 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotPipe_Shots v1.00 | Lega
+  LGA_NKS_ShotSync_Shots v1.00 | Lega
 
   Manager equivalente a `ShotGridManager` (Create Shot y Modify Shot)
-  para operar contra ShotPipe CLI (`ShotPipe.exe --cmd` / `--upload-file`)
+  para operar contra ShotSync CLI (`ShotSync.exe --cmd` / `--upload-file`)
   sin `shotgun_api3`.
 
 ____________________________________________________________________
@@ -42,13 +42,13 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
 )
 from LGA_NKS_Shared.LGA_NKS_Flow_Sequence import SequencePreflightError
 from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS
-from LGA_NKS_Shared.LGA_NKS_ShotPipeCli import (
-    ShotPipeCliError,
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
     inspect_project as sp_inspect_project,
     normalize_shot_record,
     normalize_task_record,
-    priority_to_shotpipe_value,
+    priority_to_shotsync_value,
     resolve_project as sp_resolve_project,
     run_command as sp_run_command,
     upload_file as sp_upload_file,
@@ -59,7 +59,7 @@ def _norm_text(value: Any) -> str:
     return str(value or "").strip().lower()
 
 
-class ShotPipeShotManager:
+class ShotSyncShotManager:
     """Interfaz compatible con ShotGridManager para CreateShot / ModifyShot."""
 
     def __init__(self, context_mode: str = "studio", logger=None):
@@ -127,14 +127,14 @@ class ShotPipeShotManager:
                 or fallback_sequence_name
             )
             if not project_name:
-                raise SequencePreflightError("The ShotPipe project could not be determined.")
+                raise SequencePreflightError("The ShotSync project could not be determined.")
             if not sequence_name:
                 raise SequencePreflightError("The Sequence name could not be determined.")
 
             project_id = self.get_project_id(project_name)
             if not project_id:
                 raise SequencePreflightError(
-                    f"Project '{project_name}' was not found in ShotPipe."
+                    f"Project '{project_name}' was not found in ShotSync."
                 )
 
             key = (project_id, sequence_name)
@@ -262,8 +262,8 @@ class ShotPipeShotManager:
         try:
             sp_run_command("task.delete", {"task_id": int(task_id)}, context=self.context_mode)
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error eliminando task {task_id}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error eliminando task {task_id}: {exc}")
             return False
 
     def update_shot_description(self, shot_id: int, description: str) -> bool:
@@ -292,8 +292,8 @@ class ShotPipeShotManager:
         try:
             sp_run_command("bid.import", payload, context=self.context_mode)
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error actualizando descripcion del shot {sid}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error actualizando descripcion del shot {sid}: {exc}")
             return False
 
     def update_shot_status(self, shot_id: int, status_code: str) -> bool:
@@ -306,8 +306,8 @@ class ShotPipeShotManager:
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error actualizando estado del shot {shot_id}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error actualizando estado del shot {shot_id}: {exc}")
             return False
 
     def update_shot_priority(self, shot_id: int, priority_code: str) -> bool:
@@ -316,12 +316,12 @@ class ShotPipeShotManager:
         try:
             sp_run_command(
                 "shot.set_priority",
-                {"shot_id": int(shot_id), "priority": priority_to_shotpipe_value(priority_code)},
+                {"shot_id": int(shot_id), "priority": priority_to_shotsync_value(priority_code)},
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error actualizando prioridad del shot {shot_id}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error actualizando prioridad del shot {shot_id}: {exc}")
             return False
 
     def update_task_reviewers(self, task_id: int, reviewers_config: Dict[str, Any]) -> bool:
@@ -341,8 +341,8 @@ class ShotPipeShotManager:
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error actualizando reviewers de task {tid}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error actualizando reviewers de task {tid}: {exc}")
             return False
 
     def update_task_status(self, task_id: int, status: str) -> bool:
@@ -353,8 +353,8 @@ class ShotPipeShotManager:
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error actualizando estado de task {task_id}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error actualizando estado de task {task_id}: {exc}")
             return False
 
     def update_task_description(self, task_id: int, description: str) -> bool:
@@ -365,8 +365,8 @@ class ShotPipeShotManager:
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error actualizando descripcion de task {task_id}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error actualizando descripcion de task {task_id}: {exc}")
             return False
 
     def upload_thumbnail(self, entity_type: str, entity_id: int, thumbnail_path: str) -> bool:
@@ -380,8 +380,8 @@ class ShotPipeShotManager:
                 context=self.context_mode,
             )
             return True
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error subiendo thumbnail de shot {entity_id}: {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error subiendo thumbnail de shot {entity_id}: {exc}")
             return False
 
     def create_task_for_shot(
@@ -425,8 +425,8 @@ class ShotPipeShotManager:
                     context=self.context_mode,
                 )
             return {"type": "Task", "id": task_id, "content": task_name}
-        except ShotPipeCliError as exc:
-            self._log(f"[ShotPipe] Error creando task '{task_name}': {exc}")
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error creando task '{task_name}': {exc}")
             return False
 
     def create_shot(
@@ -480,7 +480,7 @@ class ShotPipeShotManager:
             "sequence_id": sequence_id,
             "code": shot_code,
             "status": shot_config.get("shot_status", "ready"),
-            "priority": priority_to_shotpipe_value(shot_config.get("high_priority")),
+            "priority": priority_to_shotsync_value(shot_config.get("high_priority")),
             "description": str(shot_config.get("description") or ""),
         }
         vendor_id = self._resolve_vendor_id(pid, shot_config.get("_vendor_token") or "")
@@ -492,7 +492,7 @@ class ShotPipeShotManager:
             created = sp_run_command("shot.create", shot_payload, context=self.context_mode)
             shot_id = int(created.data.get("id") or 0)
             self._shot_project_map[shot_id] = pid
-        except ShotPipeCliError as exc:
+        except ShotSyncCliError as exc:
             self.last_create_result["status"] = "partial"
             self.last_create_result["errors"].append(str(exc))
             return None
