@@ -13,7 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.031
-- [new] La ventana de la marca de Shot Marks muestra la prioridad del shot (MAX PRIO, MID Prio, No Rush, Wishlist) y podés cambiarla con un click, como la dificultad.
+- [new] La ventana de la marca de Shot Marks muestra la prioridad del shot (el paquete: 1, 2 o 3) y podés cambiarla con un click, como la dificultad.
 - [improved] La ventana de la marca de Shot Marks se puede agrandar y achicar desde el borde, y recuerda el tamaño que le diste. Con un brief largo ya no se sale de la pantalla: el contenido se puede scrollear.
 
 ## v4.030

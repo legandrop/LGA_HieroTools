@@ -244,15 +244,14 @@ class ShotMarksSheetTests(unittest.TestCase):
             self.assertIsNone(sheet.difficulty_level(text))
 
     def test_priority_column_and_levels(self):
-        columns = sheet.detect_columns(["VFX SHOT NAME", "Prioridad", "Dificultad", "STATUS VFX"])
-        self.assertEqual(columns["priority"], 1)
+        # Paquete le gana a Prioridad: en la planilla real la prioridad es el paquete.
+        columns = sheet.detect_columns(["VFX SHOT NAME", "Prioridad", "Dificultad", "Paquete"])
+        self.assertEqual(columns["priority"], 3)
         self.assertEqual(sheet.detect_columns(["SHOTNAME", "Priority"])["priority"], 1)
         self.assertIsNone(sheet.detect_columns(["SHOTNAME", "BRIEF"])["priority"])
-        # Los cuatro valores del desplegable de una planilla real.
-        self.assertEqual([sheet.priority_level(t) for t in
-                          ("MAX PRIO", "MID Prio", "No Rush", "Wishlist")], [1, 2, 3, 4])
-        self.assertEqual([sheet.priority_level(t) for t in ("max prio", "Urgente", " 3 ")], [1, 1, 3])
-        for text in ("", "?", "5", "TBD"):
+        self.assertEqual([sheet.priority_level(t) for t in ("1", "2", "3", "2.0", " 3 ")],
+                         [1, 2, 3, 2, 3])
+        for text in ("", "0", "4", "1.5", "MAX PRIO", "?"):
             self.assertIsNone(sheet.priority_level(text))
         self.assertIn("priority", sheet.CHANGE_FIELDS)
         self.assertIn("priority", sheet.SEARCH_FIELDS)

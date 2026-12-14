@@ -13,11 +13,11 @@ ____________________________________________________________________
   los sharedStrings), sin openpyxl: NKS no lo trae, y asi una
   planilla de cientos de MB por las imagenes se lee en segundos.
 
-  v1.20: Columna de prioridad (rol priority, se sugiere "Prioridad"): viaja
-         a cada marca, cuenta como cambio y se busca. priority_level lleva
-         el texto a un nivel de 1 (MAX PRIO) a 4 (Wishlist), como el
-         desplegable de la planilla, para pintarlo y editarlo en la
-         ventana de la marca.
+  v1.20: Columna de prioridad (rol priority): viaja a cada marca, cuenta
+         como cambio y se busca. Se sugiere la columna Paquete (antes que
+         Prioridad): en la planilla real la prioridad de entrega es el
+         numero de paquete, 1, 2 o 3. priority_level lleva el texto a ese
+         nivel ("2", "2.0") para pintarlo y editarlo en la ventana.
   v1.19: Una marca por clip: with_clip_ranges toma el rango de cada clip
          del timeline cuyo nombre (o archivo) es el shot o empieza con el
          shot ("PROJA_010_0100_EditRef"), como columnas de TC nuevas, y
@@ -166,15 +166,12 @@ VENDOR_HEADERS = ("vendor", "proveedor")
 CATEGORY_HEADERS = ("shotcategory", "category", "categoria", "type", "vfxtype", "tipovfx")
 # Grupo de shots de la planilla (bloque, set o personaje: "TRAIN", "STATION").
 GROUP_HEADERS = ("grupo", "group", "shotgroup", "vfxgroup")
-PRIORITY_HEADERS = ("prioridad", "priority", "prio", "shotpriority", "vfxpriority")
-# Texto normalizado -> nivel de 1 (lo mas urgente) a 4. Los cuatro valores del
-# desplegable de la planilla real: MAX PRIO, MID Prio, No Rush y Wishlist.
-PRIORITY_LEVELS = {
-    "maxprio": 1, "max": 1, "maxpriority": 1, "urgent": 1, "urgente": 1, "top": 1,
-    "midprio": 2, "mid": 2, "midpriority": 2, "medium": 2, "media": 2, "normal": 2,
-    "norush": 3, "low": 3, "lowprio": 3, "baja": 3, "sinapuro": 3,
-    "wishlist": 4, "wish": 4, "nicetohave": 4,
-}
+# Paquete primero: en la planilla real la prioridad es el paquete de entrega
+# (1, 2, 3) y la columna Prioridad, con otro desplegable, esta vacia (Lega,
+# 2026-12-14). Si no hay Paquete, se toma una columna de prioridad.
+PRIORITY_HEADERS = ("paquete", "package", "prioridad", "priority", "prio", "shotpriority")
+# Niveles de prioridad: 1 (lo primero) a PRIORITY_MAX.
+PRIORITY_MAX = 3
 DIFFICULTY_HEADERS = ("dificultad", "difficulty", "shotdifficulty", "complejidad", "complexity")
 # Texto normalizado (sin espacios ni simbolos) -> nivel de 1 a 5. Medido en una
 # planilla real: Very Easy, Easy, mid, hard y Very hard, con mayusculas mezcladas.
@@ -1388,15 +1385,17 @@ def difficulty_level(text):
 
 
 def priority_level(text):
-    """Nivel de 1 (MAX PRIO) a 4 (Wishlist) de una celda de prioridad, o None.
+    """Nivel de 1 a PRIORITY_MAX de una celda de prioridad (paquete), o None.
 
-    Acepta las palabras de PRIORITY_LEVELS con cualquier mayuscula y un
-    numero suelto de 1 a 4."""
-    norm = normalize_header(text)
-    if norm in PRIORITY_LEVELS:
-        return PRIORITY_LEVELS[norm]
-    if norm.isdigit() and 1 <= int(norm) <= 4:
-        return int(norm)
+    Acepta el numero suelto, tambien como lo guarda Excel ("2.0"). Un 0 o
+    cualquier otro texto no es un nivel: la ventana lo muestra tal cual."""
+    text = str(text or "").strip()
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if value.is_integer() and 1 <= int(value) <= PRIORITY_MAX:
+        return int(value)
     return None
 
 

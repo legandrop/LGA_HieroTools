@@ -212,23 +212,25 @@ va entre las columnas de «Mark window».
 
 ## Prioridad
 
-La prioridad decide que se manda primero a cada vendor, y en la planilla vive en una columna con un
-desplegable de cuatro valores: MAX PRIO, MID Prio, No Rush y Wishlist. Lega la quiso ver y cargar
-desde la ventana de la marca mientras recorre el corte (2026-12-14), aunque la columna todavia este
-vacia. Rol `priority` (`_Sheet v1.20`): se sugiere con `Prioridad` / `Priority` / `Prio`
-(`PRIORITY_HEADERS`) y en el dialogo va entre las columnas de «Mark window».
+La prioridad decide que se manda primero a cada vendor. En la planilla real es la columna **Paquete**
+(paquete de entrega: 1, 2 o 3), no la columna Prioridad, que tiene otro desplegable y esta vacia (Lega,
+2026-12-14; la primera version tomaba esa y la corrigio el mismo dia). Lega la quiso ver y cargar desde
+la ventana de la marca mientras recorre el corte. Rol `priority` (`_Sheet v1.20`): se sugiere con
+`Paquete` / `Package` y, si no hay, `Prioridad` / `Priority` / `Prio` (`PRIORITY_HEADERS`); en el
+dialogo va entre las columnas de «Mark window».
 
-- `priority_level` lleva el texto a un nivel de 1 (lo mas urgente) a 4 (`PRIORITY_LEVELS`), sin
-  mayusculas: max prio / urgente, mid prio / medium, no rush / low, wishlist, o un numero de 1 a 4.
-- La ventana de la marca (`_Nav v1.15`, `PRIORITY_COLORS`) la muestra como cuatro pildoras debajo de
-  la dificultad, de rojo (MAX PRIO) a gris (Wishlist). A diferencia de la dificultad, la tira se ve
-  siempre que la marca se pueda editar, aunque ninguna marca traiga prioridad: justamente sirve para
-  cargarla. La ortografia de cada nivel sale de las marcas del timeline y, si ninguna tiene, de
-  `DEFAULT_PRIORITIES` (la del desplegable de la planilla).
-- Se edita como la dificultad: cambio local en el archivo de cambios (`_Edits v1.01`, `EDITABLE`),
-  comparado sin mayusculas, y sale en Export Changes con el campo `Priority`.
+- `priority_level` lleva el texto a un nivel de 1 a `PRIORITY_MAX` (3). Acepta el numero como lo guarda
+  Excel ("2.0"). Un 0 (hay tres en la planilla) o cualquier otro texto no es un nivel: la ventana lo
+  muestra tal cual («Sheet says 0»).
+- La ventana de la marca (`_Nav v1.15`, `PRIORITY_COLORS`) la muestra como tres pildoras debajo de la
+  dificultad, de rojo (1) a celeste (3). A diferencia de la dificultad, la tira se ve siempre que la
+  marca se pueda editar, aunque ninguna marca traiga prioridad: sirve para cargarla. La ortografia de
+  cada nivel sale de las marcas del timeline y, si ninguna tiene, de `DEFAULT_PRIORITIES`.
+- Se edita como la dificultad: cambio local en el archivo de cambios (`_Edits v1.01`, `EDITABLE`) y sale
+  en Export Changes con el campo `Priority`.
 - Cuenta como cambio (amarillo) y Find la busca. Las marcas de antes de la v1.20 guardan en
-  `_compared` la lista sin `priority`: la primera corrida nueva no las pinta por la prioridad.
+  `_compared` la lista sin `priority`: la primera corrida nueva no las pinta por la prioridad. Para
+  verla en marcas ya puestas hay que volver a correr Shot Marks (o cargar la metadata `_priority`).
 
 ## Cambios locales desde la ventanita
 

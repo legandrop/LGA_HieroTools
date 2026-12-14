@@ -23,8 +23,8 @@ ____________________________________________________________________
          ShotMarks_Window.json, asi vuelve igual al reabrir NKS. Sin tamano
          guardado sigue el alto automatico de la v1.15. El thumb se escala
          al ancho que haya.
-  v1.15: Prioridad (columna Prioridad) en cuatro pildoras debajo de la
-         dificultad, de MAX PRIO (rojo) a Wishlist (gris): un click la
+  v1.15: Prioridad (columna Paquete: 1, 2 o 3) en tres pildoras debajo de
+         la dificultad, de rojo (1) a celeste (3): un click la
          cambia como cambio local; se ve aunque la planilla no la tenga
          cargada. Cada tira lleva su rotulo. Click en la pildora elegida
          vuelve a lo que dice la planilla. El cuerpo (thumb, notas,
@@ -159,9 +159,8 @@ TOOLTIPS = {
 LOCAL_EDIT_COLOR = "#A58BFF"
 # Dificultades si ninguna marca de la secuencia trae una (nivel 1 a 5).
 DEFAULT_DIFFICULTIES = ("Very Easy", "Easy", "Mid", "Hard", "Very Hard")
-# Prioridades si ninguna marca trae una (nivel 1 a 4): las del desplegable de
-# la planilla real, con su ortografia.
-DEFAULT_PRIORITIES = ("MAX PRIO", "MID Prio", "No Rush", "Wishlist")
+# Prioridades (paquete de entrega) si ninguna marca trae una: niveles 1 a 3.
+DEFAULT_PRIORITIES = ("1", "2", "3")
 # Rotulo de cada tira de pildoras, todos del mismo ancho.
 LEVEL_LABEL_WIDTH = 64
 NOTE_PLACEHOLDER = "Write the %s for this shot."
@@ -1458,7 +1457,7 @@ DIFFICULTY_COLORS = {1: "#4FC3A1", 2: "#8CC85A", 3: "#E8C547", 4: "#F2913D", 5: 
 
 
 # Dato, no estilo: lo urgente en rojo, lo que puede esperar apagado.
-PRIORITY_COLORS = {1: "#E5534B", 2: "#F2913D", 3: "#5FA8D3", 4: "#9AA0A6"}
+PRIORITY_COLORS = {1: "#E5534B", 2: "#F2913D", 3: "#5FA8D3"}
 # Tiras de pildoras del encabezado: (campo, rotulo, colores, niveles por defecto).
 LEVEL_FIELDS = (
     ("difficulty", "Difficulty", DIFFICULTY_COLORS, DEFAULT_DIFFICULTIES),

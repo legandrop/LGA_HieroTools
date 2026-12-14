@@ -361,7 +361,7 @@ opening related Nuke scripts.
 - **Next Mark**
   Click: jumps to the next Shot Mark and shows its sheet info: shot,
   REC TC in and out, duration, status, difficulty (colored from green, very
-  easy, to red, very hard), priority (from MAX PRIO in red to Wishlist), vendor, scene, category, description
+  easy, to red, very hard), priority (the delivery package, 1 in red to 3), vendor, scene, category, description
   and brief, with the Notes and Budget Alternative columns highlighted on top
   when the shot has them, and the comments left on the shot's row of the sheet
   (Google Sheets or Excel), with their replies. It is a single small window that updates on every jump and does

@@ -257,8 +257,8 @@ TOOLTIPS = {
     "reference": "Contra que timecode se mide el REC TC de la planilla.",
     "difficulty": "Dificultad del shot: la ventana de la marca la muestra con su color. Se "
                   "sugiere la columna Dificultad.",
-    "priority": "Prioridad del shot (MAX PRIO, MID Prio, No Rush, Wishlist): la ventana de la "
-                "marca la muestra con su color y deja cambiarla. Se sugiere la columna Prioridad.",
+    "priority": "Prioridad del shot (paquete de entrega: 1, 2 o 3): la ventana de la marca la "
+                "muestra con su color y deja cambiarla. Se sugiere la columna Paquete.",
     "align": "Cambia el TC de inicio del timeline al de la media, para que el timeline muestre "
              "el mismo TC que la imagen.<br>Ahora empieza en %s. Se puede deshacer.",
     "locate": "Buscar el thumbnail de cada shot en el video del timeline y revisar los dudosos.",
