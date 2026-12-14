@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Nav v1.16 | Lega
+  LGA_NKS_ShotMarks_Nav v1.17 | Lega
 
   Previous / Next Mark: Click en Previous / Next Mark del panel Review
   (con Shift esos botones navegan anotaciones). Salta el playhead a la
@@ -18,6 +18,8 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Nav.log.
 
+  v1.17: Keyshot: un rombo violeta y "Keyshot" al principio de la linea de
+         status, del mismo violeta que la marca.
   v1.16: La ventana se puede agrandar y achicar desde el borde. El tamano
          que deja el usuario se respeta (el cuerpo scrollea) y se guarda en
          ShotMarks_Window.json, asi vuelve igual al reabrir NKS. Sin tamano
@@ -844,6 +846,9 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
                 set_custom_tooltip(self.source, TOOLTIPS["edl_event"] % source["event"])
         self.source.setVisible(bool(source))
         meta = []
+        if _sheet_module().is_keyshot(info.get("keyshot")):
+            meta.append('<span style="color:%s; %s">&#9670; Keyshot</span>' % (
+                KEYSHOT_COLOR, semibold_css()))
         for field, label in (("status", "Status"), ("vendor", "Vendor"), ("scene", "Scene"),
                              ("category", "Category"), ("group", "Group")):
             if not info.get(field):
@@ -1456,6 +1461,9 @@ STATUS_COLORS = {"omit": Color.ERROR_TEXT, "maybe_omit": Color.WARNING_TEXT}
 DIFFICULTY_COLORS = {1: "#4FC3A1", 2: "#8CC85A", 3: "#E8C547", 4: "#F2913D", 5: "#E5534B"}
 
 
+# Dato, no estilo: el violeta del icono de marca de un keyshot (TagPurple,
+# #932C91 medido en NKS 17), aclarado para leerse sobre el fondo oscuro.
+KEYSHOT_COLOR = "#C861C6"
 # Dato, no estilo: lo urgente en rojo, lo que puede esperar apagado.
 PRIORITY_COLORS = {1: "#E5534B", 2: "#F2913D", 3: "#5FA8D3"}
 # Tiras de pildoras del encabezado: (campo, rotulo, colores, niveles por defecto).
@@ -1510,7 +1518,7 @@ CHANGE_TEXTS = {
 FIELD_LABELS = {"brief": "Brief", "description": "Description", "notes": "Notes",
                 "notes2": "Budget Alternative", "status": "Status", "scene": "Scene",
                 "vendor": "Vendor", "category": "Category", "group": "Group",
-                "difficulty": "Difficulty", "priority": "Priority"}
+                "difficulty": "Difficulty", "priority": "Priority", "keyshot": "Keyshot"}
 # Textos largos: el anterior va debajo de su seccion, no en la linea de cambio.
 LONG_FIELDS = ("description", "brief", "notes", "notes2")
 

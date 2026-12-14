@@ -365,7 +365,9 @@ opening related Nuke scripts.
   and brief, with the Notes and Budget Alternative columns highlighted on top
   when the shot has them, and the comments left on the shot's row of the sheet
   (Google Sheets or Excel), with their replies. It is a single small window that updates on every jump and does
-  not take the keyboard focus; when the brief is long, its body scrolls. Drag
+  not take the keyboard focus; when the brief is long, its body scrolls.
+  Keyshots (the Key Shot column of the sheet) get a purple mark and a
+  purple "Keyshot" in the window. Drag
   its border to resize it: the size is kept for the next time. While it is open it follows the playhead:
   scrubbing or playing into another Shot Mark shows that shot. The vendor is
   shown in its PipeSync color.

@@ -256,6 +256,17 @@ class ShotMarksSheetTests(unittest.TestCase):
         self.assertIn("priority", sheet.CHANGE_FIELDS)
         self.assertIn("priority", sheet.SEARCH_FIELDS)
 
+    def test_keyshot_column(self):
+        columns = sheet.detect_columns(["VFX SHOT NAME", "Tags", "Key Shot", "Netflix type"])
+        self.assertEqual(columns["keyshot"], 2)
+        self.assertIsNone(sheet.detect_columns(["SHOTNAME", "BRIEF"])["keyshot"])
+        for text in ("Keyshot", "keyshot", "Yes", "x", "1"):
+            self.assertTrue(sheet.is_keyshot(text), text)
+        for text in ("", None, "No", "0", "-", "false"):
+            self.assertFalse(sheet.is_keyshot(text), text)
+        self.assertIn("keyshot", sheet.CHANGE_FIELDS)
+        self.assertIn("keyshot", sheet.SEARCH_FIELDS)
+
     def test_shot_column_with_most_full_names_wins(self):
         headers = ["VFX SHOT NAME", "SHOT NAME", "STATUS"]
         rows = [(4, ["PROJA_001_010", "PROJA_001_010", "WIP"]),

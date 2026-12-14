@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks v1.14 | Lega
+  LGA_NKS_ShotMarks v1.15 | Lega
 
   Shot Marks: lee una planilla de breakdown (xlsx, csv o un link de
   Google Sheets) y pone un tag
@@ -26,6 +26,10 @@ ____________________________________________________________________
   Filas y filtro de la vista previa: LGA_NKS_ShotMarks_Preview.py.
   Log de cada corrida: logs/DebugPy_LGA_NKS_ShotMarks.log.
 
+  v1.15: Columna Keyshot entre las de datos (se sugiere Key Shot). La marca de
+         un keyshot va en violeta (icons:TagPurple.png) en vez de verde o del
+         icono comun; amarillo, naranja y rojo le ganan, porque piden mirar
+         algo que cambio.
   v1.14: Columna Priority entre las de datos (se sugiere Prioridad): viaja a
          la marca y la ventana de la marca la muestra y la deja cambiar.
   v1.13: Una marca por clip. Con un timeline de clips sueltos (edit refs,
@@ -147,6 +151,10 @@ CHANGE_ICONS = {
     "new": "icons:TagOrange.png",
     "removed": "icons:TagRed.png",
 }
+# Keyshot (columna Key Shot): violeta, salvo que la marca tenga un cambio que
+# mirar (amarillo, naranja, rojo), que le gana.
+KEYSHOT_ICON = "icons:TagPurple.png"
+KEYSHOT_OVER = (None, "", "unchanged")
 # Mismo color que el icono, para el resumen y la tabla: es dato, no estilo.
 CHANGE_COLORS = {
     "unchanged": Color.OK_TEXT,
@@ -184,7 +192,8 @@ REQUIRED_COLUMNS = (("shot", "Shot"), ("tc_in", "TC In"), ("tc_out", "TC Out"))
 DATA_COLUMNS = (("episode", "Episode"), ("status", "Status"), ("note", "Brief"),
                 ("notes", "Notes"), ("notes2", "Alternative"), ("description", "Description"),
                 ("scene", "Scene"), ("vendor", "Vendor"), ("category", "Category"),
-                ("group", "Group"), ("difficulty", "Difficulty"), ("priority", "Priority"))
+                ("group", "Group"), ("difficulty", "Difficulty"), ("priority", "Priority"),
+                ("keyshot", "Keyshot"))
 # Donde va cada marca: en el rango de su clip (timeline de edit refs, un clip
 # por shot) o en el REC TC de la planilla (un MOV del corte entero).
 PLACE_CLIP, PLACE_TIMECODE = "clip", "timecode"
@@ -259,6 +268,8 @@ TOOLTIPS = {
                   "sugiere la columna Dificultad.",
     "priority": "Prioridad del shot (paquete de entrega: 1, 2 o 3): la ventana de la marca la "
                 "muestra con su color y deja cambiarla. Se sugiere la columna Paquete.",
+    "keyshot": "Columna que marca los keyshots (se sugiere Key Shot): la marca va en violeta y "
+               "la ventana de la marca lo dice.",
     "align": "Cambia el TC de inicio del timeline al de la media, para que el timeline muestre "
              "el mismo TC que la imagen.<br>Ahora empieza en %s. Se puede deshacer.",
     "locate": "Buscar el thumbnail de cada shot en el video del timeline y revisar los dudosos.",
@@ -539,6 +550,14 @@ def previous_marks(sequence):
     return marks
 
 
+def mark_icon(mark, module):
+    """Icono de una marca: el de su cambio, o violeta si es keyshot y no hay
+    cambio que mirar."""
+    if mark.change in KEYSHOT_OVER and module.is_keyshot(mark.info.get("keyshot")):
+        return KEYSHOT_ICON
+    return CHANGE_ICONS.get(mark.change, TAG_ICON)
+
+
 def _add_tag(sequence, name, note, icon, metadata, frame_in, frame_out):
     tag = hiero.core.Tag(name, icon)
     tag.setNote(note)
@@ -576,7 +595,7 @@ def apply_plan(sequence, plan, align_start=None, source_label="", removed=()):
             log.info("TC de inicio del timeline: %s -> %s", sequence.timecodeStart(), align_start)
             sequence.setTimecodeStart(int(align_start))
         for mark in plan.marks:
-            _add_tag(sequence, mark.shot, mark.note, CHANGE_ICONS.get(mark.change, TAG_ICON),
+            _add_tag(sequence, mark.shot, mark.note, mark_icon(mark, module),
                      module.mark_metadata(mark, source_label), mark.frame_in, mark.frame_out)
         for old in removed:
             metadata = dict(old["metadata"])

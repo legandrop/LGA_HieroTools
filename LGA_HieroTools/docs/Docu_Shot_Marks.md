@@ -232,6 +232,26 @@ dialogo va entre las columnas de «Mark window».
   `_compared` la lista sin `priority`: la primera corrida nueva no las pinta por la prioridad. Para
   verla en marcas ya puestas hay que volver a correr Shot Marks (o cargar la metadata `_priority`).
 
+## Keyshot
+
+Los keyshots son los planos que definen el look de una escena: se miran antes que el resto y se mandan
+primero. En la planilla real es la columna **Key Shot** (celda «Keyshot» o vacia). Lega pidio verlos en
+el timeline con la marca en violeta (2026-12-14). Rol `keyshot` (`_Sheet v1.21`): se sugiere con
+`Key Shot` / `Keyshot` / `Hero Shot` (`KEYSHOT_HEADERS`); viaja a la marca, cuenta como cambio y Find
+lo busca.
+
+- `is_keyshot` es True con cualquier texto salvo vacio o un no explicito (`KEYSHOT_NO`: no, false, 0,
+  -), asi sirven «Keyshot», «Yes» o una x.
+- **Icono (`LGA_NKS_ShotMarks v1.15`, `mark_icon`).** La marca de un keyshot va con
+  `icons:TagPurple.png` (`KEYSHOT_ICON`) en vez del icono comun o del verde de «sin cambios». Amarillo,
+  naranja y rojo le ganan (`KEYSHOT_OVER`): piden mirar algo que cambio, y al volver a correr Shot Marks
+  sin cambios vuelve al violeta. `TagPurple` es de los Tag Presets de NKS (medido: `#932C91`).
+- **Ventana de la marca (`_Nav v1.17`).** Un rombo y «Keyshot» al principio de la linea de status, en
+  `KEYSHOT_COLOR`, el violeta del icono aclarado para el fondo oscuro (distinto del violeta de los
+  cambios locales).
+- No es el keyshot de PipeSync (rombo rojo en PROD, markers rojos que pone Flow Pull): ese sale de
+  `pipesync_stats.db`; este, de la planilla.
+
 ## Cambios locales desde la ventanita
 
 Al revisar el corte las correcciones aparecen mirando el shot: subir la dificultad, ajustar una nota,
