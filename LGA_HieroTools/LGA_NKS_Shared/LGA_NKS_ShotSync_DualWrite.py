@@ -665,12 +665,17 @@ def enqueue_dual_write(
             }
             if sys.platform == "win32":
                 create_no_window = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
-                detached_process = getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+                new_group = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0x00000200)
                 below_normal = getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0x00004000)
-                popen_kwargs["creationflags"] = create_no_window | detached_process | below_normal
+                breakaway = getattr(subprocess, "CREATE_BREAKAWAY_FROM_JOB", 0x01000000)
+                base_flags = create_no_window | new_group | below_normal
+                try:
+                    subprocess.Popen(cmd, creationflags=base_flags | breakaway, **popen_kwargs)
+                except OSError:
+                    subprocess.Popen(cmd, creationflags=base_flags, **popen_kwargs)
             else:
                 popen_kwargs["start_new_session"] = True
-            subprocess.Popen(cmd, **popen_kwargs)
+                subprocess.Popen(cmd, **popen_kwargs)
         else:
             worker_thread = threading.Thread(
                 target=run_job_file,
