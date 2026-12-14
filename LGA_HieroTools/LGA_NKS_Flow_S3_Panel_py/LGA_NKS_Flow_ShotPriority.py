@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShotPriority v1.02 | Lega
+  LGA_NKS_Flow_ShotPriority v1.03 | Lega
 
   Script para cambiar la prioridad de shots en ShotGrid basado en el clip seleccionado.
   - Si la prioridad es normal (o no existe) → cambia a alta
@@ -11,6 +11,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.03: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
+         Studio sin bloquear el hilo de UI tras actualizar sg_prioridad en Flow.
   v1.02: Los carteles de aviso pasan al helper LGA_NKS_MessageBox con el
          estilo del pack.
   v1.01: Extrae project_name desde el segmento VFX-NOMBRE del path en lugar
@@ -25,6 +27,7 @@ import sys
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 QMessageBox = QtWidgets.QMessageBox
 QApplication = QtWidgets.QApplication
 
@@ -66,6 +69,7 @@ class ShotGridManager:
 
     def __init__(self, url, login, password):
         debug_print("Inicializando conexion a ShotGrid para cambiar prioridad")
+        self.last_toggle_ok = False
         try:
             self.sg = shotgun_api3.Shotgun(url, login=login, password=password)
             debug_print("Conexion a ShotGrid inicializada exitosamente")
@@ -95,6 +99,7 @@ class ShotGridManager:
         shots = self.sg.find("Shot", filters, fields)
         
         if shots:
+            shots[0]["_project_id"] = project_id
             return shots[0]
         else:
             debug_print(f"No se encontro el shot '{shot_code}' en el proyecto '{project_name}'.")
@@ -103,6 +108,7 @@ class ShotGridManager:
     def toggle_shot_priority(self, shot_id):
         """Cambia la prioridad del shot: high -> normal, normal/None -> high.
         Retorna: (nueva_prioridad, mensaje)"""
+        self.last_toggle_ok = False
         if not self.sg:
             debug_print("Conexion a ShotGrid no esta inicializada")
             return None, "Error: Conexión a ShotGrid no inicializada"
@@ -127,6 +133,7 @@ class ShotGridManager:
             # Actualizar prioridad
             update_data = {"sg_prioridad": new_priority}
             self.sg.update("Shot", shot_id, update_data)
+            self.last_toggle_ok = True
             debug_print(f"Prioridad actualizada a: {new_priority}")
 
             return new_priority, message
@@ -239,6 +246,7 @@ def toggle_shot_priority_from_selected_clip():
 
     # Procesar cada clip
     results = []
+    dual_items = []
     for clip_info in clips_info:
         project_name = clip_info["project_name"]
         shot_code = clip_info["shot_code"]
@@ -258,7 +266,15 @@ def toggle_shot_priority_from_selected_clip():
 
         # Cambiar prioridad
         new_priority, message = sg_manager.toggle_shot_priority(shot["id"])
-        if new_priority is not None:
+        if sg_manager.last_toggle_ok:
+            dual_items.append(
+                {
+                    "shot_id": int(shot["id"]),
+                    "priority": 1 if new_priority == "high" else 0,
+                    "project_id": shot.get("_project_id"),
+                    "shot_code": shot_code,
+                }
+            )
             results.append(
                 {
                     "shot_code": shot_code,
@@ -276,6 +292,9 @@ def toggle_shot_priority_from_selected_clip():
                     "message": message,
                 }
             )
+
+    if dual_items:
+        enqueue_dual_write("shot_priority", {"items": dual_items})
 
     # Mostrar resultados
     if len(results) == 1:

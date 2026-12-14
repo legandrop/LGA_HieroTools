@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_UpdateThumb v1.06 | Lega
+  LGA_NKS_Flow_UpdateThumb v1.07 | Lega
 
   Reemplaza una imagen de un shot existente en Flow (ShotGrid) con un snapshot
   del viewer actual de Hiero. Dos destinos (TARGETS):
@@ -12,6 +12,9 @@ ____________________________________________________________________
     Es otra imagen a proposito: el thumbnail se pisa seguido y el slate frame
     lo elige el coordinador una vez.
 
+  v1.07: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
+         Studio (thumb o slate_frame) con staging síncrono de la captura
+         temporal antes del timer de auto-cierre de la ventana.
   v1.06: Destino nuevo "slate_frame" (sg_slate_frame, solo sitio studio): misma
          captura y misma ventana de comparacion, sube con sg.upload al campo y
          baja el actual con download_attachment. JPG calidad 95. Los textos
@@ -60,6 +63,7 @@ import hiero.ui
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
 
 QApplication = QtWidgets.QApplication
@@ -477,12 +481,20 @@ class UploadSignals(QObject):
 class UploadThumbWorker(QRunnable):
     """Sube el nuevo thumbnail al shot en Flow."""
 
-    def __init__(self, shot_id, thumbnail_path, target=TARGET_THUMBNAIL, shot_code=""):
+    def __init__(
+        self,
+        shot_id,
+        thumbnail_path,
+        target=TARGET_THUMBNAIL,
+        shot_code="",
+        project_name="",
+    ):
         super(UploadThumbWorker, self).__init__()
         self.shot_id = shot_id
         self.thumbnail_path = thumbnail_path
         self.target = target
         self.shot_code = shot_code
+        self.project_name = project_name
         self.signals = UploadSignals()
 
     @Slot()
@@ -505,6 +517,20 @@ class UploadThumbWorker(QRunnable):
                 ok = manager.upload_thumbnail(self.shot_id, self.thumbnail_path)
             debug_print(f"Upload {self.target} shot_id={self.shot_id}: ok={ok}")
             if ok:
+                enqueue_dual_write(
+                    "shot_media",
+                    {
+                        "shot_id": int(self.shot_id),
+                        "kind": (
+                            "slate_frame"
+                            if self.target == TARGET_SLATE_FRAME
+                            else "thumb"
+                        ),
+                        "project_name": self.project_name,
+                        "shot_code": self.shot_code,
+                    },
+                    temp_files=[self.thumbnail_path] if self.thumbnail_path else None,
+                )
                 self.signals.finished.emit(True, config["done"])
             else:
                 self.signals.finished.emit(False, config["upload_failed"])
@@ -741,6 +767,7 @@ _temp_current_thumb = None
 _shot_id = None
 _target = TARGET_THUMBNAIL
 _shot_code = ""
+_project_name = ""
 
 
 def _warn(message):
@@ -775,7 +802,7 @@ def update_thumbnail_in_flow(target=TARGET_THUMBNAIL):
     debug_print(f"=== Iniciando Update {target} ===")
 
     global _dialog, _load_worker, _upload_worker
-    global _temp_new_thumb, _temp_current_thumb, _shot_id, _target, _shot_code
+    global _temp_new_thumb, _temp_current_thumb, _shot_id, _target, _shot_code, _project_name
     _target = target
 
     app = QApplication.instance()
@@ -793,6 +820,7 @@ def update_thumbnail_in_flow(target=TARGET_THUMBNAIL):
 
     # 2) Capturar snapshot a temp
     _shot_code = info["shot_code"]
+    _project_name = info["project_name"]
     debug_print(
         f"Clip: {info['file_path']} | proyecto={info['project_name']} shot={_shot_code}"
     )
@@ -839,7 +867,9 @@ def _on_replace_confirmed():
     if not _dialog or not _shot_id or not _temp_new_thumb:
         return
     _dialog.set_uploading()
-    _upload_worker = UploadThumbWorker(_shot_id, _temp_new_thumb, _target, _shot_code)
+    _upload_worker = UploadThumbWorker(
+        _shot_id, _temp_new_thumb, _target, _shot_code, _project_name
+    )
     _upload_worker.signals.finished.connect(_on_upload_finished)
     QThreadPool.globalInstance().start(_upload_worker)
 

@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.30 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.31 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.31: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
+         Studio luego de confirmar el alta en proyecto/tasks en Flow.
   v1.30: El proyecto se busca en pipesync.db sin distinguir mayusculas:
          en Client la ruta llega en minuscula (N:/vfx-proja) y la DB
          guarda PROJA, asi que el shot no aparecia.
@@ -85,6 +87,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_AssignmentSaga import (
     ContextChangedError,
     load_in_stable_context,
@@ -905,6 +908,20 @@ class AssignSelectedTasksWorker(QRunnable):
                     )
                     return
 
+            dual_tasks = []
+
+            def _flush_dual_assign():
+                if operation_mode == "studio" and (dual_tasks or project_assigned):
+                    enqueue_dual_write(
+                        "assign_assignee",
+                        {
+                            "project_id": project_id,
+                            "user_id": int(user_with_projects["id"]),
+                            "project_assigned": bool(project_assigned),
+                            "tasks": list(dual_tasks),
+                        },
+                    )
+
             for task in self.tasks:
                 task_name = task["name"]
                 self.signals.task_started.emit(task_name)
@@ -913,8 +930,22 @@ class AssignSelectedTasksWorker(QRunnable):
                     task["id"], current_assignees, user
                 )
                 if not success:
+                    _flush_dual_assign()
                     self.signals.error.emit(f"{task_name}: {message}")
                     return
+                resp_ids = [
+                    int(u["id"])
+                    for u in (full_assignees or [])
+                    if isinstance(u, dict)
+                    and u.get("id")
+                    and u.get("type", "HumanUser") == "HumanUser"
+                ]
+                dual_tasks.append(
+                    {
+                        "task_id": int(task["id"]),
+                        "responsible_ids": resp_ids,
+                    }
+                )
                 saga = run_post_flow_saga(
                     lambda: self.update_local_database(
                         self.project_name, self.shot_name, task_name, self.user_name,
@@ -930,6 +961,7 @@ class AssignSelectedTasksWorker(QRunnable):
                     ),
                 )
                 if saga["status"] != "complete":
+                    _flush_dual_assign()
                     self.signals.finished.emit(
                         False,
                         "The Flow assignment completed with a partial result: {0}".format(
@@ -937,6 +969,8 @@ class AssignSelectedTasksWorker(QRunnable):
                         ),
                     )
                     return
+
+            _flush_dual_assign()
 
             tasks_list = ", ".join(task["name"] for task in self.tasks)
             success_message = (

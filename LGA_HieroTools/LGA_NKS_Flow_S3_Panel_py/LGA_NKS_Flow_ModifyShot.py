@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ModifyShot v1.41 | Lega
+  LGA_NKS_Flow_ModifyShot v1.42 | Lega
 
   Script para modificar shots existentes en ShotGrid sin afectar estados.
   - Carga información actual del shot (descripción, tasks) desde Flow.
@@ -10,6 +10,9 @@ ____________________________________________________________________
   - Reutiliza los componentes de Create Shot sin compartir su versionado interno.
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
+  v1.42: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
+         Studio replicando bajas/altas de tasks, descripción, estado,
+         prioridad, reviewers y nuevo thumbnail antes del borrado en finally.
   v1.41: Usa calculate_shot_base_path() desde el modulo de folders al crear
          carpetas para Tasks nuevas; evita llamar un metodo ya inexistente.
   v1.40: Los carteles de aviso pasan al helper LGA_NKS_MessageBox con el
@@ -73,6 +76,8 @@ from LGA_NKS_Flow_CreateShot_Folders import (
     calculate_shot_base_path,
     create_folders_for_shot_tasks,
 )
+from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 
 
 def _download_thumbnail(image_url):
@@ -230,12 +235,15 @@ class ModifyShotWorker(QRunnable):
 
             created_count = 0
             deleted_count = 0
+            dual_deleted_task_ids = []
+            dual_created_tasks = []
 
             for task in tasks_to_delete:
                 task_name = task["content"]
                 self.signals.step_update.emit(f"Eliminando task '{task_name}'...")
                 if sg_manager.delete_task(task["id"]):
                     deleted_count += 1
+                    dual_deleted_task_ids.append(int(task["id"]))
                 else:
                     self.signals.step_update.emit(
                         f"ERROR eliminando task '{task_name}'."
@@ -252,6 +260,38 @@ class ModifyShotWorker(QRunnable):
                 )
                 if success:
                     created_count += 1
+                    if isinstance(success, dict) and success.get("_dual_meta"):
+                        dual_created_tasks.append(success["_dual_meta"])
+                    elif isinstance(success, dict) and success.get("id"):
+                        step_code = next(
+                            (
+                                cfg["pipeline_step"]
+                                for cfg in AVAILABLE_TASKS
+                                if cfg["name"] == task_name
+                            ),
+                            task_name,
+                        )
+                        est_days = float(task_cfg.get("estimated_days") or 0)
+                        dual_created_tasks.append(
+                            {
+                                "id": int(success["id"]),
+                                "content": task_name,
+                                "step_code": step_code,
+                                "status": task_cfg.get("task_status", "noread"),
+                                "description": (
+                                    str(self.shot_config["description"])
+                                    if task_cfg.get("copy_description", False)
+                                    and self.shot_config["description"]
+                                    else ""
+                                ),
+                                "est_mins": (
+                                    int(round(est_days * 0.7 * 480))
+                                    if est_days > 0
+                                    else None
+                                ),
+                                "reviewer_ids": [],
+                            }
+                        )
                 else:
                     self.signals.step_update.emit(
                         f"ERROR creando task '{task_name}'. Revisa los logs."
@@ -335,6 +375,7 @@ class ModifyShotWorker(QRunnable):
 
             # ----- Estado y reviewers de TASKS existentes habilitadas -----
             tasks_updated = 0
+            dual_updated_tasks = []
             for task_name, task_cfg in tasks_config.items():
                 if not task_cfg.get("enabled", False):
                     continue
@@ -342,6 +383,7 @@ class ModifyShotWorker(QRunnable):
                 if not existing:
                     continue  # task nueva: ya se creo con su estado/reviewers
                 changed_here = False
+                dual_task_diff = {"task_id": int(existing["id"])}
                 new_status = task_cfg.get("task_status")
                 if new_status and new_status != existing.get("sg_status_list"):
                     self.signals.step_update.emit(
@@ -349,6 +391,7 @@ class ModifyShotWorker(QRunnable):
                     )
                     if sg_manager.update_task_status(existing["id"], new_status):
                         changed_here = True
+                        dual_task_diff["status"] = new_status
                 # Reviewers: comparar UI vs Flow y actualizar solo si cambiaron
                 desired_rev = task_cfg.get("reviewers", {})
                 current_rev = reviewers_config_from_task(existing)
@@ -358,8 +401,12 @@ class ModifyShotWorker(QRunnable):
                     )
                     if sg_manager.update_task_reviewers(existing["id"], desired_rev):
                         changed_here = True
+                        dual_task_diff["reviewer_ids"] = list(
+                            getattr(sg_manager, "last_resolved_reviewer_ids", []) or []
+                        )
                 if changed_here:
                     tasks_updated += 1
+                    dual_updated_tasks.append(dual_task_diff)
 
             # Subir el thumbnail capturado en el dialogo (si el usuario tomo uno)
             thumb_uploaded = False
@@ -369,6 +416,73 @@ class ModifyShotWorker(QRunnable):
                     thumb_uploaded = True
                 else:
                     self.signals.step_update.emit("ERROR subiendo el thumbnail.")
+
+            # Dual-Write silencioso ANTES de que finally borre self.thumbnail_path
+            if any(
+                [
+                    dual_deleted_task_ids,
+                    dual_created_tasks,
+                    description_changed,
+                    shot_status_changed,
+                    priority_changed,
+                    dual_updated_tasks,
+                    thumb_uploaded,
+                ]
+            ):
+                seq_entity = (
+                    self.shot_data.get("sg_sequence")
+                    if isinstance(self.shot_data, dict)
+                    else None
+                )
+                seq_id = (
+                    seq_entity.get("id") if isinstance(seq_entity, dict) else None
+                )
+                seq_name = (
+                    (seq_entity.get("name") or seq_entity.get("code"))
+                    if isinstance(seq_entity, dict)
+                    else None
+                ) or self.shot_config.get("sequence_name")
+                has_new_thumb = bool(
+                    thumb_uploaded
+                    and self.thumbnail_path
+                    and os.path.exists(self.thumbnail_path)
+                )
+                enqueue_dual_write(
+                    "modify_shot",
+                    {
+                        "project_id": int(self.project_id) if self.project_id else None,
+                        "shot_id": int(shot_id),
+                        "shot_code": str(
+                            (self.shot_data.get("code") if isinstance(self.shot_data, dict) else None)
+                            or self.clip_info.get("shot_code")
+                            or ""
+                        ),
+                        "sequence_id": int(seq_id) if seq_id else None,
+                        "sequence_name": str(seq_name or ""),
+                        "deleted_task_ids": dual_deleted_task_ids,
+                        "created_tasks": dual_created_tasks,
+                        "description_changed": bool(description_changed),
+                        "description": new_description if description_changed else None,
+                        "description_task_ids": (
+                            [
+                                int(t["id"])
+                                for t in (updated_tasks or [])
+                                if isinstance(t, dict) and t.get("id")
+                            ]
+                            if description_changed
+                            else []
+                        ),
+                        "new_shot_status": new_shot_status if shot_status_changed else None,
+                        "new_priority": (
+                            (1 if new_priority == "high" else 0)
+                            if priority_changed
+                            else None
+                        ),
+                        "updated_tasks": dual_updated_tasks,
+                        "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
+                    },
+                    temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                )
 
             self.signals.debug_output.emit()
 

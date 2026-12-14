@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push_connector v1.16 | Lega
+  LGA_NKS_Flow_Push_connector v1.17 | Lega
 
   Conector simple para operaciones de red con Flow
   Este script se ejecuta con Python personalizado para evitar problemas de dependencias
@@ -11,6 +11,9 @@ ____________________________________________________________________
   - PROYECTO_TEMP_EP_SEQ_SHOT_DESC1_DESC2 (6 bloques con descripción)
   - PROYECTO_TEMP_EP_SEQ_SHOT (4 bloques simplificado)
 
+  v1.17: execute_full_push devuelve el diccionario flow_ids con los IDs exactos
+         resueltos o creados en Flow (Project, Shot, Task, Version, Note y
+         destinatarios HumanUser) para el Dual-Write silencioso hacia ShotSync.
   v1.16: Cada adjunto de la nota se sube con 3 reintentos cada 5 s
          (upload_with_retries): un fallo de red pasajero, o el firewall
          bloqueando el primer intento hacia el storage del sitio, dejaba la
@@ -143,6 +146,78 @@ UPLOAD_RETRY_PAUSE_S = 5
 
 # Tipos de entidad que Flow acepta en Note.addressings_to.
 ADDRESSABLE_TYPES = ("HumanUser", "Group")
+
+_FLOW_TO_SHOTSYNC_SUBMISSION = {
+    "sg_submitting_for": "submitting_for",
+    "sg_media_color": "media_color",
+    "sg_submission_note": "submission_note",
+}
+
+
+def _extract_human_recipient_ids(recipients):
+    """Extrae los IDs enteros de HumanUser desde la lista de destinatarios de la nota."""
+    ids = []
+    for entity in recipients or []:
+        if not isinstance(entity, dict) or not entity.get("id"):
+            continue
+        if entity.get("type") == "HumanUser":
+            try:
+                uid = int(entity["id"])
+                if uid not in ids:
+                    ids.append(uid)
+            except (TypeError, ValueError):
+                pass
+    return ids
+
+
+def _build_push_flow_ids(
+    *,
+    project,
+    project_name,
+    shot,
+    shot_code,
+    task_id,
+    task_name,
+    task_status_pushed=None,
+    version=None,
+    version_number=None,
+    version_status_pushed=None,
+    submission_pushed=None,
+    created_note=None,
+    note_content=None,
+    recipients=None,
+):
+    """Construye el contrato flow_ids con los IDs exactos confirmados en Flow."""
+    sub_mapped = None
+    if isinstance(submission_pushed, dict):
+        sub_mapped = {
+            _FLOW_TO_SHOTSYNC_SUBMISSION.get(k, k): str(v or "")
+            for k, v in submission_pushed.items()
+        }
+    ver_num = None
+    if version is not None and version_number is not None:
+        try:
+            ver_num = int(version_number)
+        except (TypeError, ValueError):
+            ver_num = None
+    has_note = isinstance(created_note, dict) and bool(created_note.get("id"))
+    return {
+        "project_id": project["id"] if isinstance(project, dict) and project.get("id") else None,
+        "project_name": (project.get("name") if isinstance(project, dict) else None) or project_name,
+        "shot_id": shot["id"] if isinstance(shot, dict) and shot.get("id") else None,
+        "shot_code": (shot.get("code") if isinstance(shot, dict) else None) or shot_code,
+        "task_id": task_id,
+        "task_name": task_name,
+        "task_status_pushed": task_status_pushed,
+        "version_id": version["id"] if isinstance(version, dict) and version.get("id") else None,
+        "version_code": version.get("code") if isinstance(version, dict) else None,
+        "version_number": ver_num,
+        "version_status_pushed": version_status_pushed,
+        "submission_fields_pushed": sub_mapped,
+        "note_id": created_note["id"] if has_note else None,
+        "note_content": (note_content if note_content is not None else "") if has_note else None,
+        "recipient_ids": _extract_human_recipient_ids(recipients) if has_note else [],
+    }
 
 
 def debug_print(message):
@@ -1241,6 +1316,15 @@ def execute_full_push_operation(
                         "version_status": False,
                         "note": False,
                     },
+                    "flow_ids": _build_push_flow_ids(
+                        project=project,
+                        project_name=project_name,
+                        shot=shot,
+                        shot_code=shot_code,
+                        task_id=task_id,
+                        task_name=task_name,
+                        task_status_pushed=sg_status,
+                    ),
                 }
             return {
                 "success": False,
@@ -1280,6 +1364,12 @@ def execute_full_push_operation(
                 return {"success": False, "error": sub_error}
             submission_applied = True
             if submission_only:
+                sub_ver_num = requested_version_number
+                try:
+                    if sg_version_number_str:
+                        sub_ver_num = int(str(sg_version_number_str))
+                except Exception:
+                    pass
                 return {
                     "success": True,
                     "message": "Submission note guardada sin cambiar estados",
@@ -1292,6 +1382,19 @@ def execute_full_push_operation(
                         "submission": True,
                     },
                     "warnings": [],
+                    "flow_ids": _build_push_flow_ids(
+                        project=project,
+                        project_name=project_name,
+                        shot=shot,
+                        shot_code=shot_code,
+                        task_id=task_id,
+                        task_name=task_name,
+                        task_status_pushed=None,
+                        version=sg_specific_version,
+                        version_number=sub_ver_num,
+                        version_status_pushed=None,
+                        submission_pushed=submission,
+                    ),
                 }
 
         debug_print(f"Actualizando tarea: {task_name} (ID: {task_id})")
@@ -1451,6 +1554,22 @@ def execute_full_push_operation(
                         "images_attached": images_attached,
                         "applied": applied,
                         "warnings": warnings,
+                        "flow_ids": _build_push_flow_ids(
+                            project=project,
+                            project_name=project_name,
+                            shot=shot,
+                            shot_code=shot_code,
+                            task_id=task_id,
+                            task_name=task_name,
+                            task_status_pushed=sg_status,
+                            version=sg_specific_version,
+                            version_number=effective_version_number,
+                            version_status_pushed=applied.get("version_status_value") if applied.get("version_status") else None,
+                            submission_pushed=submission if submission_applied else None,
+                            created_note=created_note,
+                            note_content=message or "",
+                            recipients=recipients,
+                        ),
                     }
 
                 if pending_images:
@@ -1468,6 +1587,19 @@ def execute_full_push_operation(
                         "images_attached": 0,
                         "applied": applied,
                         "warnings": warnings,
+                        "flow_ids": _build_push_flow_ids(
+                            project=project,
+                            project_name=project_name,
+                            shot=shot,
+                            shot_code=shot_code,
+                            task_id=task_id,
+                            task_name=task_name,
+                            task_status_pushed=sg_status,
+                            version=sg_specific_version,
+                            version_number=effective_version_number,
+                            version_status_pushed=applied.get("version_status_value") if applied.get("version_status") else None,
+                            submission_pushed=submission if submission_applied else None,
+                        ),
                     }
 
                 # No se creó la nota y no había imágenes.
@@ -1493,6 +1625,19 @@ def execute_full_push_operation(
             "images_attached": 0,  # No hay imágenes para este tipo de estado
             "applied": applied,
             "warnings": warnings,
+            "flow_ids": _build_push_flow_ids(
+                project=project,
+                project_name=project_name,
+                shot=shot,
+                shot_code=shot_code,
+                task_id=task_id,
+                task_name=task_name,
+                task_status_pushed=sg_status,
+                version=sg_specific_version,
+                version_number=effective_version_number,
+                version_status_pushed=applied.get("version_status_value") if applied.get("version_status") else None,
+                submission_pushed=submission if submission_applied else None,
+            ),
         }
 
     except Exception as e:

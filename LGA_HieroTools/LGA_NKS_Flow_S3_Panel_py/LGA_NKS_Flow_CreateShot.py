@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.61 | Lega
+  LGA_NKS_Flow_CreateShot v1.62 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.62: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
+         Studio con los IDs exactos de Flow (Sequence, Shot, Tasks y
+         reviewers) y staging síncrono del thumbnail antes de su borrado.
   v1.61: Review Netflix y SL Approved en la lista de estados de task (solo client).
   v1.60: El thumbnail vuelve a esperar el refresco del viewer sin fallar:
          create_shot_thumbnail() usa el import global de time, en vez de
@@ -217,6 +220,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     get_available_reviewers,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
     VendorAccessError,
     add_project_users,
@@ -1894,6 +1898,7 @@ class ShotGridManager:
             self.sg = None
         self.project_cache = {}
         self.last_create_result = None
+        self.last_resolved_reviewer_ids = []
         self.context_mode = context_mode or get_context_mode()
 
     def upload_thumbnail(self, entity_type, entity_id, thumbnail_path):
@@ -2167,6 +2172,11 @@ class ShotGridManager:
         if not self.sg:
             return False
         reviewer_ids = resolve_reviewer_ids(self.sg, reviewers_config)
+        self.last_resolved_reviewer_ids = [
+            int(r["id"])
+            for r in (reviewer_ids or [])
+            if isinstance(r, dict) and r.get("id")
+        ]
         try:
             self.sg.update("Task", task_id, {"task_reviewers": reviewer_ids})
             debug_print(f"Reviewers de task {task_id} actualizados ({len(reviewer_ids)})")
@@ -2179,12 +2189,14 @@ class ShotGridManager:
         """Actualiza el estado de una tarea."""
         if not self.sg:
             debug_print("Conexion a ShotGrid no esta inicializada")
-            return
+            return False
         try:
             self.sg.update("Task", task_id, {"sg_status_list": status})
             debug_print(f"Task status actualizado a '{status}'")
+            return True
         except Exception as e:
             debug_print(f"Error actualizando task status: {e}")
+            return False
 
     def update_task_description(self, task_id, description):
         """Actualiza la descripcion de una tarea."""
@@ -2398,6 +2410,7 @@ class ShotGridManager:
             # CREAR TASKS DINÁMICAMENTE
             # ==================================================================================
             tasks_config = shot_config.get("tasks", {})
+            dual_created_tasks = []
             
             for task_name, task_cfg in tasks_config.items():
                 # Saltar tasks deshabilitadas
@@ -2418,6 +2431,8 @@ class ShotGridManager:
                 
                 if success:
                     self.last_create_result["task_ids"].append(success.get("id"))
+                    if isinstance(success, dict) and success.get("_dual_meta"):
+                        dual_created_tasks.append(success["_dual_meta"])
                     debug_print(f"Task '{task_name}' creada exitosamente")
                 else:
                     self.last_create_result["errors"].append(
@@ -2431,6 +2446,7 @@ class ShotGridManager:
             )
 
             # Subir thumbnail si se proporciono
+            upload_success = False
             if thumbnail_path:
                 debug_print(f"Subiendo thumbnail para shot: {shot_code} - Path: {thumbnail_path}")
                 debug_print(f"Archivo existe: {os.path.exists(thumbnail_path)}")
@@ -2449,6 +2465,28 @@ class ShotGridManager:
             self.last_create_result["status"] = (
                 "complete" if not self.last_create_result["errors"] else "partial"
             )
+            if mode == "studio" and new_shot.get("id"):
+                has_thumb = bool(
+                    upload_success and thumbnail_path and os.path.exists(thumbnail_path)
+                )
+                enqueue_dual_write(
+                    "create_shot",
+                    {
+                        "project_id": int(project_id),
+                        "sequence_id": int(sequence_id),
+                        "sequence_name": str(sequence_name or ""),
+                        "shot_id": int(new_shot["id"]),
+                        "shot_code": str(new_shot.get("code") or shot_code),
+                        "description": str(shot_config.get("description") or ""),
+                        "shot_status": str(
+                            shot_data.get("sg_status_list") or DEFAULT_STATE_CODE
+                        ),
+                        "priority": 1 if shot_config.get("high_priority", False) else 0,
+                        "tasks": dual_created_tasks,
+                        "thumbnail_path": thumbnail_path if has_thumb else None,
+                    },
+                    temp_files=[thumbnail_path] if has_thumb else None,
+                )
             return new_shot
         except Exception as e:
             debug_print(f"ERROR al crear el shot: {e}")
@@ -2478,14 +2516,14 @@ class ShotGridManager:
         try:
             # En Client el Step y los reviewers ya fueron resueltos en el
             # preflight. Studio conserva la resolución histórica en este punto.
+            pipeline_step_name = next(
+                (cfg["pipeline_step"] for cfg in AVAILABLE_TASKS if cfg["name"] == task_name),
+                task_name,
+            )
             if task_preflight:
                 step_ref = task_preflight.get("step")
                 selected_reviewer_ids = list(task_preflight.get("reviewers") or [])
             else:
-                pipeline_step_name = next(
-                    (cfg["pipeline_step"] for cfg in AVAILABLE_TASKS if cfg["name"] == task_name),
-                    task_name,
-                )
                 steps = self.sg.find("Step", [["code", "is", pipeline_step_name]], ["id", "code"])
                 step_ref = {"type": "Step", "id": steps[0]["id"]} if steps else None
                 selected_reviewer_ids = None
@@ -2535,7 +2573,27 @@ class ShotGridManager:
                         debug_print(f"Error asignando reviewers a task: {exc}")
             if not selected_reviewer_ids:
                 debug_print(f"No se seleccionaron reviewers para task '{task_name}'")
-            
+
+            if isinstance(new_task, dict) and new_task.get("id"):
+                est_mins = (
+                    int(round(float(estimated_days) * 0.7 * 480))
+                    if estimated_days and float(estimated_days) > 0
+                    else None
+                )
+                new_task["_dual_meta"] = {
+                    "id": int(new_task["id"]),
+                    "content": task_name,
+                    "step_code": pipeline_step_name,
+                    "status": task_data["sg_status_list"],
+                    "description": str(task_data.get("sg_description") or ""),
+                    "est_mins": est_mins,
+                    "reviewer_ids": [
+                        int(r["id"])
+                        for r in (selected_reviewer_ids or [])
+                        if isinstance(r, dict) and r.get("id")
+                    ],
+                }
+
             return new_task
             
         except Exception as e:

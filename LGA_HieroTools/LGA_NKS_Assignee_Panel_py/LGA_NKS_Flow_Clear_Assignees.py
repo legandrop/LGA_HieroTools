@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Clear_Assignees v1.29 | Lega
+  LGA_NKS_Flow_Clear_Assignees v1.30 | Lega
 
   Elimina los asignados de una tarea en ShotGrid (Flow) a partir del base_name
 
+  v1.30: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
+         Studio luego de limpiar task_assignees en Flow.
   v1.29: El proyecto se busca en pipesync.db sin distinguir mayusculas:
          en Client la ruta llega en minuscula (N:/vfx-proja) y la DB
          guarda PROJA, asi que el shot no aparecia.
@@ -80,6 +82,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import (
     sort_tasks_by_pipeline,
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 
 # Variable global para debug
 DEBUG = False
@@ -739,14 +742,23 @@ class ClearSelectedTasksWorker(QRunnable):
                 self.signals.error.emit("No se pudo inicializar la conexión a ShotGrid.")
                 return
 
+            cleared_task_ids = []
             for task in self.tasks:
                 task_name = task["name"]
                 self.signals.task_started.emit(task_name)
                 success, message = sg_manager.clear_task_assignees(task["id"])
                 if not success:
+                    if cleared_task_ids:
+                        enqueue_dual_write(
+                            "clear_assignees", {"tasks": list(cleared_task_ids)}
+                        )
                     self.signals.error.emit(f"{task_name}: {message}")
                     return
+                cleared_task_ids.append(int(task["id"]))
                 self.update_local_database(self.project_name, self.shot_name, task_name)
+
+            if cleared_task_ids:
+                enqueue_dual_write("clear_assignees", {"tasks": list(cleared_task_ids)})
 
             tasks_list = ", ".join(task["name"] for task in self.tasks)
             self.signals.finished.emit(
