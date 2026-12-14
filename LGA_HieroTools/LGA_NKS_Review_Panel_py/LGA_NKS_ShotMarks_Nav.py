@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Nav v1.15 | Lega
+  LGA_NKS_ShotMarks_Nav v1.16 | Lega
 
   Previous / Next Mark: Click en Previous / Next Mark del panel Review
   (con Shift esos botones navegan anotaciones). Salta el playhead a la
@@ -18,6 +18,11 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Nav.log.
 
+  v1.16: La ventana se puede agrandar y achicar desde el borde. El tamano
+         que deja el usuario se respeta (el cuerpo scrollea) y se guarda en
+         ShotMarks_Window.json, asi vuelve igual al reabrir NKS. Sin tamano
+         guardado sigue el alto automatico de la v1.15. El thumb se escala
+         al ancho que haya.
   v1.15: Prioridad (columna Prioridad) en cuatro pildoras debajo de la
          dificultad, de MAX PRIO (rojo) a Wishlist (gris): un click la
          cambia como cambio local; se ve aunque la planilla no la tenga
@@ -92,6 +97,7 @@ ____________________________________________________________________
 import datetime
 import html
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -117,7 +123,7 @@ DEBUG = False
 WINDOW_NAME = "LGA_ShotMarkInfo"
 # Sube cuando cambia la API de la ventana: el panel re-ejecuta este modulo en
 # cada click, y una ventana creada por una version vieja se reemplaza.
-WINDOW_API = 12
+WINDOW_API = 13
 
 _LOCAL = Path(os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "LGA" / "HieroTools"
 # Cache de thumbs de Locate (la misma carpeta que cache_root() de Locate):
@@ -125,6 +131,8 @@ _LOCAL = Path(os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local"
 LOCATE_THUMBS = _LOCAL / "ShotMarks_Locate" / "thumbs"
 # Cambios locales de un proyecto que todavia no se guardo (sin .hrox).
 EDITS_FALLBACK = _LOCAL / "ShotMarks_Edits"
+# Tamano que el usuario le dio a la ventana (ancho y alto), entre sesiones.
+WINDOW_STATE = _LOCAL / "ShotMarks_Window.json"
 
 # Tooltips en castellano, separados del widget para que pasar a bilingue sea
 # un cambio de datos.
@@ -162,6 +170,8 @@ EMPTY_HINTS = {"notes": "Add notes", "notes2": "Add a budget alternative"}
 # Cancel y Save del editor, del mismo alto.
 EDITOR_BUTTON_HEIGHT = 28
 WINDOW_WIDTH = 520
+# Lo minimo al achicarla a mano: las tiras de pildoras y el pie entran.
+WINDOW_MIN_SIZE = (420, 260)
 SCREEN_MARGIN = 24
 # Lega pidio la letra mas grande: con el tamano del host (~12 px en NKS) no
 # llegaba a leerla. Va por apply_ui_font (QFont), no por font-size en la hoja.
@@ -513,6 +523,14 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.setWindowTitle("Shot Mark")
         self.setStyleSheet(Style.FORM)
         self._placed = False
+        # Tamano elegido a mano (QSize) o None: alto automatico. _resizing
+        # distingue el resize propio de _fit del que hace el usuario.
+        self._user_size = _load_window_size()
+        self._resizing = False
+        # Ultimo tamano que puso _fit: un aviso nativo con ese mismo tamano
+        # (al mostrarse) no es un resize del usuario.
+        self._last_set = None
+        self._thumb_image = None
         # Seguimiento del playhead: visor enganchado y marcas de su secuencia
         # (IN y OUT como enteros, para no tocar los tags en cada cuadro).
         self._viewer = None
@@ -978,13 +996,30 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.thumb.setVisible(has_thumb)
         self.thumb_caption.setVisible(bool(path))
         self._thumb_gap.changeSize(0, 8 if path else 0)
-        if has_thumb:
-            # Menos el ancho de la barra de scroll, por si aparece.
-            width = WINDOW_WIDTH - 2 * Metric.WINDOW_MARGIN - Metric.SCROLLBAR_WIDTH
-            self.thumb.setPixmap(QtGui.QPixmap.fromImage(image).scaledToWidth(
-                width, Qt.SmoothTransformation))
+        self._thumb_image = image if has_thumb else None
+        self._scale_thumb()
         if path:
             self.thumb_caption.setText(_located_html(info.get("located"), has_thumb))
+
+    def _scale_thumb(self):
+        if self._thumb_image is None:
+            return
+        # Al ancho de la ventana menos margenes y la barra de scroll, por si
+        # aparece: un pixmap mas ancho que el cuerpo quedaba cortado.
+        width = max(120, self.width() - 2 * Metric.WINDOW_MARGIN - Metric.SCROLLBAR_WIDTH)
+        if self.thumb.pixmap() is not None and not self.thumb.pixmap().isNull()                 and self.thumb.pixmap().width() == width:
+            return
+        self.thumb.setPixmap(QtGui.QPixmap.fromImage(self._thumb_image).scaledToWidth(
+            width, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super(ShotMarkInfoWindow, self).resizeEvent(event)
+        if (not self._resizing and self.isVisible() and event.spontaneous()
+                and event.size() != self._last_set):
+            # Lo hizo el usuario desde el borde: se respeta y se recuerda.
+            self._user_size = QtCore.QSize(event.size())
+            _save_window_size(self._user_size)
+        self._scale_thumb()
 
     def _fit(self):
         # Ancho fijo y alto segun el texto: una descripcion larga crece hacia
@@ -994,7 +1029,12 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         # devuelve el alto cacheado de la marca anterior. Medido en NKS 16:
         # sin esto, si Vendor/Category pasaba a dos lineas, la ventana quedaba
         # con el alto viejo, la descripcion recortada y restos del pie abajo.
-        self.setFixedWidth(WINDOW_WIDTH)
+        # Sin tamano fijo: el usuario la puede estirar desde el borde.
+        self.setMinimumSize(*WINDOW_MIN_SIZE)
+        self.setMaximumSize(16777215, 16777215)
+        width = self._user_size.width() if self._user_size is not None else WINDOW_WIDTH
+        if self.width() != width:
+            self._set_size(width, self.height())
         # Todos los layouts, no solo el de arriba: al abrir el editor dentro de
         # una caja de nota, el layout de la caja seguia con el alto de antes y
         # la ventana quedaba aplastada.
@@ -1017,9 +1057,21 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         natural = header + body + self._footer_bar.sizeHint().height()
         if not self._placed:
             self._place()
-        self.setFixedHeight(max(200, min(natural, self._max_height())))
+        if self._user_size is not None:
+            height = self._user_size.height()
+        else:
+            height = max(WINDOW_MIN_SIZE[1], min(natural, self._max_height()))
+        self._set_size(width, height)
         if self._editing:
             self.scroll.ensureWidgetVisible(self.note_boxes[self._editing]["editor"])
+
+    def _set_size(self, width, height):
+        self._resizing = True
+        self._last_set = QtCore.QSize(width, height)
+        try:
+            self.resize(width, height)
+        finally:
+            self._resizing = False
 
     def _screen_area(self):
         handle = self.windowHandle()
@@ -1356,6 +1408,28 @@ def _level_names(tags, field):
         if level and level not in names:
             names[level] = value
     return names
+
+
+def _load_window_size():
+    """QSize guardado por el usuario, o None (alto automatico)."""
+    try:
+        with open(str(WINDOW_STATE), encoding="utf-8") as handle:
+            data = json.load(handle)
+        width, height = int(data["width"]), int(data["height"])
+        if width >= WINDOW_MIN_SIZE[0] and height >= WINDOW_MIN_SIZE[1]:
+            return QtCore.QSize(width, height)
+    except Exception:
+        pass
+    return None
+
+
+def _save_window_size(size):
+    try:
+        WINDOW_STATE.parent.mkdir(parents=True, exist_ok=True)
+        with open(str(WINDOW_STATE), "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({"width": size.width(), "height": size.height()}, handle)
+    except Exception as exc:
+        logging.getLogger(LOGGER_NAME).warning("No se pudo guardar el tamano: %s", exc)
 
 
 def _escape(text):

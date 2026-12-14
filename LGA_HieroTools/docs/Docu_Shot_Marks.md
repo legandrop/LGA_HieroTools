@@ -272,6 +272,14 @@ el tag.
   `_max_height`, desde donde esta la ventana hasta el pie de su pantalla; la barra aparece solo si no
   entra. Al pasar a otra marca vuelve arriba; al abrir el editor de una nota lo trae a la vista. El
   thumb se escala al ancho menos la barra, para que no quede cortado cuando aparece.
+- **Tamano a mano (`_Nav v1.16`).** Lega la quiso poder agrandar (2026-12-14). Ya no lleva tamano fijo:
+  se estira desde el borde (minimo `WINDOW_MIN_SIZE`). `resizeEvent` toma como del usuario solo un
+  resize espontaneo (nativo) con un tamano distinto del ultimo que puso `_fit` (`_last_set`): Windows
+  manda un aviso con el mismo tamano al mostrar la ventana, y sin ese control el alto automatico
+  quedaba guardado como si lo hubiera elegido el usuario. El tamano elegido se respeta en cada marca
+  (el cuerpo scrollea) y se guarda en `%LOCALAPPDATA%/LGA/HieroTools/ShotMarks_Window.json`
+  (`_load_window_size` / `_save_window_size`), asi vuelve igual al reabrir NKS. Sin ese archivo, el
+  alto automatico de arriba. El thumb se reescala al ancho en cada resize (`_scale_thumb`).
 
 ## Comentarios de la planilla
 
