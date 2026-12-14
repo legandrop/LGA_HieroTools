@@ -23,8 +23,10 @@ No cambia el espacio de color: solo cambia la compresion. Los atributos del head
 5. Cada secuencia entra como un job a la **cola global de transcode** del pack (la misma de
    Import Shot) y se abre la ventana `Transcode Queue`. Se puede seguir seleccionando y
    sumando: la cola convierte de a una.
-6. Al terminar cada job (bien o mal) se le pide a NKS que vuelva a leer esos clips
-   (`clip.rescan()` y `viewer.flushCache()`).
+6. Al terminar cada job (bien o mal) se le pide a NKS que vuelva a leer esos clips con
+   `clip.rescan()`, y nada mas (ver "Nunca `viewer.flushCache()`").
+7. Un clip seleccionado que en disco ya es DWAA no se convierte, pero tambien se rescanea:
+   corrige la compresion vieja que NKS pueda seguir mostrando.
 
 La conversion la hace `TranscodeWorker` con `move_originals=True` y `delete_originals=True`:
 mueve los EXR a `Originals/<carpeta>/`, escribe los convertidos en la carpeta original, valida
@@ -54,12 +56,24 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
   el worker espere y reintente (hasta 20 s por archivo) en vez de pedirle a NKS que suelte
   nada. La medicion fue en disco local; en un disco de red la lectura dura mas y la espera
   cubre ese caso.
-- **La metadata que muestra NKS queda vieja hasta reiniciar.** NKS guarda la metadata del
-  header por ruta para toda la sesion: despues de convertir, `media.exr.compressionName` puede
-  seguir diciendo `PIZ Wavelet` (se ve en el burn-in) aunque los archivos ya sean DWAA y el
-  visor ya este leyendo los nuevos. Ni `clip.rescan()`, ni `clip.refresh()`, ni
-  `MediaSource.refresh()`, ni `reconnectMedia()`, ni crear un `MediaSource` nuevo con la misma
-  ruta lo actualizan. No es un fallo de la conversion.
+- **Nunca `viewer.flushCache()` despues de convertir.** La primera version lo llamaba junto
+  con el rescan y rompia dos cosas en NKS 17.0v4: el visor quedaba clavado en el ultimo cuadro
+  (cambiar de clip o mover el playhead no leia nada; solo volvia al pasar a otra secuencia y
+  regresar) y el clip seguia informando `PIZ Wavelet` en `media.exr.compressionName` (se ve en
+  el burn-in). Medido con el hash de `viewer.image()` en cuatro variantes sobre copias del mismo
+  plate:
+
+  | Refresco al terminar | Visor | Compresion informada |
+  |---|---|---|
+  | `rescan()` + `flushCache()` | clavado | a veces DWAA, a veces la vieja |
+  | solo `flushCache()` | clavado | la vieja |
+  | nada | anda, pero muestra cuadros cacheados del original | la vieja |
+  | solo `rescan()` | anda y relee los cuadros nuevos | DWAA |
+
+  Con dos jobs seguidos, solo `rescan()` deja los dos clips en DWAA. Un `rescan()` tardio
+  tambien corrige un clip que quedo con la compresion vieja (por eso el paso 7 del flujo).
+  Con el visor ya contaminado por un `flushCache()`, `clip.refresh()`, `MediaSource.refresh()`,
+  `reconnectMedia()` y un `MediaSource` nuevo de la misma ruta no arreglan nada.
 - **Confirmacion antes de encolar.** DWAA es con perdida y los originales se borran: un click
   de mas vale mas que una conversion por error. Mientras un job corre, `Skip Current` en la
   cola lo corta y devuelve los originales.

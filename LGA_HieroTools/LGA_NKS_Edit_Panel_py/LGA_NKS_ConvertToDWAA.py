@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ConvertToDWAA v1.00 | Lega
+  LGA_NKS_ConvertToDWAA v1.01 | Lega
 
   Convierte a DWAA las secuencias EXR de los clips seleccionados en el
   timeline, en su misma carpeta, y borra los originales al terminar bien.
@@ -16,6 +16,12 @@ ____________________________________________________________________
 
   Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
 
+  v1.01: Al terminar una conversion el visor quedaba clavado y el clip
+         seguia informando la compresion vieja: el refresco llamaba a
+         viewer.flushCache(), que en NKS 17 deja el visor sin leer mas y
+         anula el rescan. Ahora solo se hace clip.rescan(). Ademas, un clip
+         que ya es DWAA en disco se rescanea al apretar el boton, para
+         corregir la compresion vieja que NKS pueda seguir mostrando.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -46,6 +52,7 @@ TARGET_COMPRESSION = "dwaa"
 DWA_LEVEL = 45
 # Compresiones que ya son DWA: no se recomprimen (seria perder calidad dos veces).
 _ALREADY_DWA = ("dwaa", "dwab")
+_ALREADY_PREFIX = "already "  # arranque del motivo de descarte de esas carpetas
 _FRAME_RE = re.compile(r"^(?P<prefix>.*?)(?P<frame>\d+)\.exr$", re.IGNORECASE)
 
 _QUEUE_MODULE = "LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue"
@@ -179,7 +186,7 @@ def _check_folder(candidate):
     if compression is None:
         return None, "could not read the EXR compression"
     if compression in _ALREADY_DWA:
-        return None, "already %s" % compression.upper()
+        return None, "%s%s" % (_ALREADY_PREFIX, compression.upper())
 
     size_bytes = 0
     for name in names:
@@ -202,7 +209,8 @@ def _check_folder(candidate):
 
 
 class _ScanSignals(QtCore.QObject):
-    done = QtCore.Signal(list, list)
+    # convertibles, descartados (nombre, motivo), carpetas que ya son DWA
+    done = QtCore.Signal(list, list, list)
 
 
 class _ScanTask(QtCore.QRunnable):
@@ -212,7 +220,7 @@ class _ScanTask(QtCore.QRunnable):
         self.signals = _ScanSignals()
 
     def run(self):
-        items, rejected = [], []
+        items, rejected, already_dwa = [], [], []
         if not OIIOTOOL.exists():
             # Sin el oiiotool del pack no se puede saber la compresion: no se usa otro.
             rejected = [(c["shot_name"], "missing pack binary: %s" % OIIOTOOL) for c in self.candidates]
@@ -226,7 +234,9 @@ class _ScanTask(QtCore.QRunnable):
                     items.append(item)
                 else:
                     rejected.append((os.path.basename(candidate["folder"]), reason))
-        self.signals.done.emit(items, rejected)
+                    if reason.startswith(_ALREADY_PREFIX):
+                        already_dwa.append(candidate["folder"])
+        self.signals.done.emit(items, rejected, already_dwa)
 
 
 # ── Coordinador: vive colgado del manager de la cola, uno por sesion ─────────
@@ -282,8 +292,13 @@ class ConvertCoordinator(QtCore.QObject):
         self.scan_task = task  # referencia viva hasta que emita
         QtCore.QThreadPool.globalInstance().start(task)
 
-    def _on_scan_done(self, items, rejected):
+    def _on_scan_done(self, items, rejected, already_dwa):
         self.scan_task = None
+        # Un clip que en disco ya es DWA puede seguir mostrando en NKS la
+        # compresion vieja (metadata leida antes de convertir): se le pide que
+        # relea. Es barato y deja el burn-in diciendo la verdad.
+        for folder in already_dwa:
+            refresh_clips_for_folder(folder)
         rejected = list(self._rejected_before_scan) + list(rejected)
         for name, reason in rejected:
             debug_print("descartado:", name, "|", reason)
@@ -372,12 +387,10 @@ def refresh_clips_for_folder(folder):
                 refreshed += 1
             except Exception as exc:
                 debug_print("refresh: fallo en clip", clip.name(), exc)
-    try:
-        viewer = hiero.ui.currentViewer()
-        if viewer:
-            viewer.flushCache()
-    except Exception as exc:
-        debug_print("refresh: flushCache fallo", exc)
+    # NO llamar viewer.flushCache() aca: deja el visor clavado en el ultimo cuadro
+    # (no vuelve a leer nada hasta cambiar de secuencia) y ademas impide que el
+    # rescan actualice la metadata. El rescan solo alcanza: el visor relee los
+    # cuadros nuevos. Medido en NKS 17.0v4, ver docs/Docu_ConvertToDWAA.md.
     debug_print("refresh carpeta=%s clips=%d" % (folder, refreshed))
     return refreshed
 
