@@ -112,7 +112,7 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
 
 | Archivo | Clases / funciones clave |
 |---|---|
-| `LGA_HieroTools/LGA_NKS_Edit_Panel.py` | boton `Convert to DWAA`, `convert_to_dwaa()`, `TOOLTIP_CONVERT_TO_DWAA` |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel.py` | boton `Convert to DWAA`, `convert_to_dwaa()`, `TOOLTIP_CONVERT_TO_DWAA`. Color propio `#266612`, el verde de `Delivery Apr` del Flow Panel, porque es el unico boton del panel que borra originales |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py` | `main()`, `_selected_exr_folders()`, `_check_folder()`, `_read_header()`, `_fix_stale_label()`, `_ScanTask`, `ConvertCoordinator` (`start()`, `_on_scan_done()`, `_enqueue()`, `_on_sequence_done()`), `refresh_clips_for_folder()`, `_coordinator()` |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py` | `TranscodeQueueManager` (`enqueue_jobs()`, `is_busy()`, `skip_active_job()`), `get_manager()` (`from LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue import get_manager`) |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue_ui.py` | `TranscodeQueueWindow`, `show_queue_window()`, estado `⚠ DONE` |

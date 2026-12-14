@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_EditToolsPanel v3.17 | Lega
+  LGA_EditToolsPanel v3.18 | Lega
 
   Tools panel for Hiero / Nuke Studio
 
+  v3.18: Convert to DWAA lleva color propio, el verde de Delivery Apr del
+         Flow Panel, para distinguirlo del resto del panel.
   v3.17: Nuevo boton Convert to DWAA, debajo de Check Frames, que llama a
          LGA_NKS_ConvertToDWAA.py.
   v3.16: El tooltip de Fix Colorspaces dice que tambien pasa los MXF del
@@ -380,7 +382,10 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
             ("Self ReplaceClip", self.execute_SelfReplaceClip, "#4a4329", None, "Reemplaza el clip seleccionado por su propio media para reconstruir su relacion con el bin, conservando trims y color"),
             ("Fix Zombies", self.execute_FixZombieClips, "#4a4329", None, TOOLTIP_FIX_ZOMBIES),
             ("Check Frames", self.check_frames, "#4a4329", None, "Revisa los clips seleccionados para ver si tienen frames faltantes o corruptos"),
-            ("Convert to DWAA", self.convert_to_dwaa, "#4a4329", None, TOOLTIP_CONVERT_TO_DWAA),
+            # Color propio, distinto a las familias del panel: es el unico boton
+            # que borra originales. Es el verde de "Delivery Apr" del Flow Panel
+            # (codigo `apr` de LGA_NKS_Flow_Status_Config.TASK_STATUS_CATALOG).
+            ("Convert to DWAA", self.convert_to_dwaa, "#266612", None, TOOLTIP_CONVERT_TO_DWAA),
             (
                 "Clear Tag",
                 self.run_clear_tag_script,
