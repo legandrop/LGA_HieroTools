@@ -25,8 +25,9 @@ No cambia el espacio de color: solo cambia la compresion. Los atributos del head
    sumando: la cola convierte de a una.
 6. Al terminar cada job (bien o mal) se le pide a NKS que vuelva a leer esos clips con
    `clip.rescan()`, y nada mas (ver "Nunca `viewer.flushCache()`").
-7. Un clip seleccionado que en disco ya es DWAA no se convierte, pero tambien se rescanea:
-   corrige la compresion vieja que NKS pueda seguir mostrando.
+7. Un clip seleccionado que en disco ya es DWAA no se convierte, pero se le corrige el texto
+   `compressionName` si quedo viejo (ver abajo) y se rescanea. El cartel lo informa:
+   `already DWAA, old compression name fixed in N frames`.
 
 La conversion la hace `TranscodeWorker` con `move_originals=True` y `delete_originals=True`:
 mueve los EXR a `Originals/<carpeta>/`, escribe los convertidos en la carpeta original, valida
@@ -55,6 +56,27 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
   reproducir, cero archivos abiertos. Los abre solo mientras los lee. Por eso alcanza con que
   el worker espere y reintente (hasta 20 s por archivo) en vez de pedirle a NKS que suelte
   nada. La espera cubre tambien una lectura que dure mas de lo medido.
+- **El atributo de texto `compressionName`.** Nuke, al renderizar, escribe en el header del EXR
+  un atributo de TEXTO `compressionName` (`"PIZ Wavelet (32 scanlines)"`), aparte del atributo
+  real `compression`. NKS muestra ese texto (burn-in, `media.exr.compressionName`); si el EXR no
+  lo trae, lo deduce de `compression`. Recomprimir cambia `compression` pero copia el texto tal
+  cual, asi que un comp de Nuke pasado a DWAA seguia diciendo PIZ para siempre, mientras que un
+  plate de camara (que no trae el atributo) se veia bien. Por eso las primeras pruebas, hechas
+  con un plate, no lo mostraron.
+  - `LGA_NKS_Shared/LGA_EXR_CompressionName.py` deja ese texto con el nombre que usa Nuke para
+    la compresion real (`DWAA`, `Zip (16 scanlines)`...). Reescribe **solo el header**: los
+    chunks de pixeles se copian byte a byte y la tabla de offsets se corre lo que cambio el
+    largo del header. No hay recompresion ni perdida (verificado con `oiiotool --diff` en 124
+    cuadros: identicos; 124 cuadros 4K en 1,4 s). Escribe a un temporal al lado y reemplaza de
+    forma atomica. No toca EXR multiparte ni archivos que no puede interpretar. Si el EXR no
+    trae el atributo, no lo agrega.
+  - `LGA_EXR_Convert.py` lo llama sobre cada EXR que termina de escribir
+    (`_fix_compression_name`), asi que toda conversion nueva (este boton e Import Shot) sale
+    bien. Si el arreglo falla, el cuadro igual cuenta como convertido y queda el aviso en
+    `logs/debugPy_EXRConvert.log`.
+  - Para una secuencia ya convertida con la etiqueta vieja: seleccionarla y apretar el boton
+    (paso 7), o correr el script suelto con el Python del pack:
+    `python.exe -I LGA_EXR_CompressionName.py <carpeta>`.
 - **Nunca `viewer.flushCache()` despues de convertir.** La primera version lo llamaba junto
   con el rescan y rompia dos cosas en NKS 17.0v4: el visor quedaba clavado en el ultimo cuadro
   (cambiar de clip o mover el playhead no leia nada; solo volvia al pasar a otra secuencia y
@@ -96,7 +118,8 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue_ui.py` | `TranscodeQueueWindow`, `show_queue_window()`, estado `⚠ DONE` |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py` | `TranscodeWorker` (`_transcode_sequence()`, `_move_one_exr_patient()`, `_move_exrs()`, `_restore_exrs()`, `_remove_empty_buffer_dirs()`), `_cleanup_after_success()` |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `_transcode_queue_is_busy()` |
-| `LGA_HieroTools/LGA_NKS_Shared/LGA_EXR_Convert.py` | convertidor por cuadro que lanza el worker |
+| `LGA_HieroTools/LGA_NKS_Shared/LGA_EXR_Convert.py` | convertidor por cuadro que lanza el worker; `convert_one()`, `_fix_compression_name()` |
+| `LGA_HieroTools/LGA_NKS_Shared/LGA_EXR_CompressionName.py` | `inspect()`, `fix_file()`, `fix_folder()`, `NUKE_COMPRESSION_NAMES`, `main()` (`from LGA_NKS_Shared import LGA_EXR_CompressionName`; el convertidor lo carga por ruta porque corre aislado) |
 | `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_MessageBox.py` | `ask_question()`, `show_info()` (`from LGA_NKS_Shared.LGA_NKS_MessageBox import ...`) |
 | `LGA_HieroTools/+Building_Blocks/explore_exr_locks.py` | sonda de la medicion de handles (no se publica) |
 | `LGA_HieroTools/logs/DebugPy_ConvertToDWAA.log` | log del boton, pisado en cada click |

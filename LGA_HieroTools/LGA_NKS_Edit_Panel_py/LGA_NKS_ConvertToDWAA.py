@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ConvertToDWAA v1.01 | Lega
+  LGA_NKS_ConvertToDWAA v1.02 | Lega
 
   Convierte a DWAA las secuencias EXR de los clips seleccionados en el
   timeline, en su misma carpeta, y borra los originales al terminar bien.
@@ -16,6 +16,11 @@ ____________________________________________________________________
 
   Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
 
+  v1.02: Un comp de Nuke convertido seguia diciendo PIZ en NKS: el EXR trae
+         un atributo de TEXTO compressionName que la recompresion copiaba.
+         El convertidor ya lo corrige (LGA_EXR_Convert v1.01). Aca, un clip
+         seleccionado que ya es DWAA y trae ese texto viejo se corrige
+         (solo header, sin tocar pixeles) antes del rescan.
   v1.01: Al terminar una conversion el visor quedaba clavado y el clip
          seguia informando la compresion vieja: el refresco llamaba a
          viewer.flushCache(), que en NKS 17 deja el visor sin leer mas y
@@ -208,6 +213,30 @@ def _check_folder(candidate):
     return item, ""
 
 
+def _fix_stale_label(folder):
+    """Corrige el texto `compressionName` de una secuencia que ya es DWA. Hilo de trabajo.
+
+    Un comp renderizado en Nuke y convertido antes de LGA_EXR_Convert v1.01 (o por
+    otra herramienta) sigue diciendo "PIZ Wavelet" en ese atributo de texto, y eso
+    es lo que muestra NKS. Solo se reescribe el header, sin tocar los pixeles (ver
+    LGA_NKS_Shared/LGA_EXR_CompressionName.py). Devuelve el texto a sumar al motivo.
+    """
+    try:
+        from LGA_NKS_Shared import LGA_EXR_CompressionName as label_mod
+
+        result = label_mod.fix_folder(folder, retries=6)
+    except Exception as exc:
+        debug_print("compressionName: fallo en", folder, exc)
+        return ""
+    debug_print("compressionName carpeta=%s corregidos=%d ya_bien=%d sin_atributo=%d fallaron=%s" % (
+        folder, result["fixed"], result["ok"], result["absent"], result["failed"][:5]))
+    if result["failed"]:
+        return ", %d frames still show the old compression name" % len(result["failed"])
+    if result["fixed"]:
+        return ", old compression name fixed in %d frames" % result["fixed"]
+    return ""
+
+
 class _ScanSignals(QtCore.QObject):
     # convertibles, descartados (nombre, motivo), carpetas que ya son DWA
     done = QtCore.Signal(list, list, list)
@@ -233,9 +262,10 @@ class _ScanTask(QtCore.QRunnable):
                 if item:
                     items.append(item)
                 else:
-                    rejected.append((os.path.basename(candidate["folder"]), reason))
                     if reason.startswith(_ALREADY_PREFIX):
                         already_dwa.append(candidate["folder"])
+                        reason += _fix_stale_label(candidate["folder"])
+                    rejected.append((os.path.basename(candidate["folder"]), reason))
         self.signals.done.emit(items, rejected, already_dwa)
 
 

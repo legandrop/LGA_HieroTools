@@ -331,6 +331,13 @@ Una linea de texto sobre el log con totales (sin estimaciones):
 > El consumo de CPU se controla desde la ventana `Transcode Queue`
 > mediante presets globales que escriben `workers` y `exrmetrics_threads` en el manifest.
 
+### Atributo de texto `compressionName` (LGA_EXR_Convert v1.01)
+
+Un EXR renderizado en Nuke trae un atributo de texto `compressionName` que la recompresion
+copiaba tal cual: el convertido seguia diciendo `PIZ Wavelet` en NKS. `LGA_EXR_Convert.py`
+ahora lo corrige en cada EXR que escribe, reescribiendo solo el header
+(`LGA_NKS_Shared/LGA_EXR_CompressionName.py`). Detalle en `docs/Docu_ConvertToDWAA.md`.
+
 ### Robustez ante frames colgados (timeout adaptativo)
 
 Si un proceso `oiiotool`/`exrmetrics` se cuelga convirtiendo un frame (EXR corrupto,

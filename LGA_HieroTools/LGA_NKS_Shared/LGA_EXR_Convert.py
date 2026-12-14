@@ -1,5 +1,17 @@
 #!/usr/bin/env python3
-"""Portable EXR conversion tool for DWAA-oriented workflows."""
+"""
+____________________________________________________________________
+
+  LGA_EXR_Convert v1.01 | Lega
+
+  Portable EXR conversion tool for DWAA-oriented workflows.
+
+  v1.01: Cada EXR convertido queda con el atributo de texto
+         compressionName (lo escribe Nuke al renderizar) diciendo su
+         compresion real. Antes se copiaba el del original y NKS seguia
+         mostrando "PIZ Wavelet" en un EXR ya pasado a DWAA.
+____________________________________________________________________
+"""
 
 from __future__ import annotations
 
@@ -341,6 +353,35 @@ def build_oiiotool_command(task: FrameTask, options: ConvertOptions) -> tuple[li
     return args, tool_env(OIIOTOOL.parent)
 
 
+_compression_name_module: Any = None
+
+
+def _fix_compression_name(dst: Path) -> None:
+    """Deja el texto `compressionName` del EXR recien escrito diciendo su compresion real.
+
+    Nuke escribe ese atributo de texto al renderizar y la recompresion lo copia tal
+    cual: un comp pasado de PIZ a DWAA seguia diciendo "PIZ Wavelet" en NKS. Solo se
+    reescribe el header (ver LGA_EXR_CompressionName.py). Nunca hace fallar el frame:
+    el EXR ya esta bien convertido; si el arreglo no se puede hacer queda el aviso en
+    el log.
+    """
+    global _compression_name_module
+    try:
+        if _compression_name_module is None:
+            # Carga por ruta: este script corre aislado (-I) y su carpeta no esta en sys.path.
+            import importlib.util
+
+            spec = importlib.util.spec_from_file_location(
+                "LGA_EXR_CompressionName", str(BASE_DIR / "LGA_EXR_CompressionName.py")
+            )
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+            _compression_name_module = module
+        _compression_name_module.fix_file(dst, retries=10)
+    except Exception as exc:
+        debug_print(f"[compressionName] {dst.name}: no se pudo corregir ({exc})", level="warning")
+
+
 def convert_one(
     task: FrameTask,
     options: ConvertOptions,
@@ -396,6 +437,7 @@ def convert_one(
             else (proc.stderr or proc.stdout or "conversion failed")
         )
         if error is None:
+            _fix_compression_name(task.dst)
             return frame_result(
                 task, engine, args, proc.returncode, started, None,
                 stdout=proc.stdout, stderr=proc.stderr, attempts=attempt,
