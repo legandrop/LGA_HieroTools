@@ -1,13 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_transcode_queue_ui v0.05 | Lega
+  LGA_import_shots_transcode_queue_ui v0.06 | Lega
 
   Ventana no modal para visualizar la cola global de Transcode Plates.
   Muestra jobs activos, pendientes y completados en una tabla unica
   ordenada globalmente. La unica accion sobre la cola es saltear el
   plate en curso.
 
+  v0.06: La cola recibe tambien los Convert to DWAA del Edit Panel: el
+         titulo pasa a "Transcode Queue". Un job que convirtio bien pero no
+         pudo borrar del todo sus originales sale "⚠ DONE" con el motivo en
+         el tooltip. Los tooltips pasan al tooltip propio del pack.
   v0.05: Boton Skip Current: saltea el plate que se esta convirtiendo y la
          cola sigue con el siguiente. Estados Skipping... y Skipped. Las
          filas Error/Skipped muestran el motivo en el tooltip. Headers y
@@ -48,6 +52,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 )
 from LGA_NKS_Edit_Panel_py import LGA_import_shots_settings as settings_mod
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 
 
 # Nombre de shot alternado por fila: entidad del pipeline y el celeste
@@ -200,14 +205,15 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
             self._cpu_preset = "High"
 
         self.setObjectName("LGA_TranscodeQueueWindow")
-        self.setWindowTitle("Import Shots - Transcode Queue")
+        # La cola ya no es solo de Import Shots: tambien recibe los Convert to DWAA.
+        self.setWindowTitle("Transcode Queue")
         self.setModal(False)
         self.setMinimumSize(720, 360)
         # Hoja completa del pack: fondo de ventana, labels y checkbox salen
         # de Style.FORM en lugar del QSS local con hexes.
-        # Style.TOOLTIP: el motivo de un Error/Skipped y el del boton Skip Current
-        # salen con la caja de tooltip del pack, no con la del host.
-        self.setStyleSheet(Style.FORM + Style.TOOLTIP)
+        # Los tooltips (motivo de un Error, Skip Current) van con el tooltip propio
+        # del pack (set_custom_tooltip), no con el nativo de Qt.
+        self.setStyleSheet(Style.FORM)
         self._apply_window_flags(initial=True)
         self._build_ui()
         self._connect_manager()
@@ -249,7 +255,7 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
         self.clear_btn.clicked.connect(self._clear_completed)
         self.skip_btn = QtWidgets.QPushButton("Skip Current")
         self.skip_btn.setStyleSheet(_BTN_SMALL)
-        self.skip_btn.setToolTip(_TOOLTIPS["skip"])
+        set_custom_tooltip(self.skip_btn, _TOOLTIPS["skip"])
         self.skip_btn.setEnabled(False)
         self.skip_btn.clicked.connect(self._skip_current)
         btn_row.addWidget(self.show_windows_btn)
@@ -568,6 +574,10 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
             elapsed = _elapsed_text(job.get("elapsed_seconds"))
             text = "DONE (%s)" % elapsed if elapsed else "DONE"
             color = _CLR_DONE
+            if job.get("warning"):
+                # Convertido bien, pero quedo algo sin borrar (originales tomados).
+                text = "⚠ " + text
+                color = _CLR_SKIPPED
         elif status == "cancelled":
             text = "Cancelled"
             color = _CLR_ERROR
@@ -584,7 +594,9 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
         if status == "error":
             # "Despues ver el que tiro el error": el motivo queda a un hover de distancia.
             # <qt> fuerza rich text: sin eso Qt mostraria literal el &lt; escapado.
-            label.setToolTip("<qt>%s</qt>" % _escape(job.get("error") or _TOOLTIPS["error_fallback"]))
+            set_custom_tooltip(label, _escape(job.get("error") or _TOOLTIPS["error_fallback"]))
+        elif status == "done" and job.get("warning"):
+            set_custom_tooltip(label, _escape(job.get("warning")))
         self.table.setCellWidget(row_i, 3, label)
 
     def _start_progress_timer(self, key, dst_dir, total, pbar):

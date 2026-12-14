@@ -1,9 +1,16 @@
 > **Regla de documentacion**: este archivo describe la UI prevista para `LGA_import_shots_transcode_queue_ui.py`. No es un historial de cambios.
 > **Estado general**: implementado, pendiente de test en Hiero.
 
-# UI - Import Shots - Transcode Queue
+# UI - Transcode Queue
 
-Ventana flotante no modal para visualizar la cola global de transcode de `Import Shot`.
+Ventana flotante no modal para visualizar la cola global de transcode. La cola la comparten
+`Import Shot` y el boton `Convert to DWAA` del Edit Panel (ver `docs/Docu_ConvertToDWAA.md`),
+que la abre solo al encolar.
+
+Un job que convirtio bien pero no pudo borrar del todo sus originales (un archivo tomado por
+otro proceso) se muestra `⚠ DONE (Xs)` en ambar, con el motivo y la carpeta donde quedaron en
+el tooltip: sale de `stats["warning"]` del worker. Los tooltips de esta ventana van con el
+tooltip propio del pack (`set_custom_tooltip`).
 
 Modulo previsto:
 
@@ -48,7 +55,7 @@ eso:
 Estructura general:
 
 ```text
-Import Shots - Transcode Queue
+Transcode Queue
 ────────────────────────────────────────────────────────
 Shot          Plate                  Duration      Status
 TEST_014_010  TEST_014_010_aPlate... 184f - 7.7s  [barra progreso]
@@ -242,7 +249,7 @@ cpu_preset = High
 vivas:
 
 - No hay ventanas `Import Shot` visibles.
-- No hay ventana `Import Shots - Transcode Queue` visible.
+- No hay ventana `Transcode Queue` visible.
 
 Si alguna existe, debe reutilizar el modulo ya cargado para evitar widgets creados por una
 clase vieja, senales duplicadas o una ventana desconectada del manager actual.

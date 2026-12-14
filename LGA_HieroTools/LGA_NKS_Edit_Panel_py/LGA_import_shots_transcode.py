@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_transcode v1.07 | Lega
+  LGA_import_shots_transcode v1.08 | Lega
 
   Helper de transcode EXR para LGA_import_shots.
 
@@ -10,6 +10,13 @@ ____________________________________________________________________
   en serie; el paralelismo por frame lo maneja internamente
   LGA_EXR_Convert.py con concurrent.futures.
 
+  v1.08: Convivencia con el host leyendo los mismos EXR (Convert to DWAA
+         trabaja sobre clips que estan en el timeline). Mover o restaurar un
+         EXR tomado espera hasta 20 s a que lo suelten en vez de fallar al
+         primer intento (medido: NKS abre el cuadro solo mientras lo lee).
+         Si tras un transcode OK los originales no se pudieron borrar del
+         todo, se reintenta una vez y el resultado lleva stats["warning"]:
+         antes quedaba solo en el log y la cola mostraba un DONE limpio.
   v1.07: El convert corre solo con el Python del pack, aislado (-I). Si
          falta, la secuencia falla antes de mover ningun EXR, nombrando la
          ruta; antes caia en silencio al "python" del PATH de la maquina.
@@ -175,6 +182,13 @@ def _exr_count(path: Path) -> int:
 # Tope de nombres que se listan en el log cuando algo no se pudo borrar: diagnostico,
 # no inventario.
 _MAX_FAILED_NAMES_LOGGED = 10
+
+# Espera maxima por UN EXR tomado por otro proceso antes de dar el move por fallido, y
+# pausa entre intentos. Ver TranscodeWorker._move_one_exr_patient.
+_LOCKED_EXR_WAIT_SECONDS = 20
+_LOCKED_EXR_RETRY_INTERVAL = 0.5
+# Pausa antes del segundo intento de borrar Originals/<plate> cuando el primero dejo algo.
+_CLEANUP_RETRY_PAUSE_SECONDS = 3
 
 
 def _resolved(path: Path) -> Path:
@@ -925,6 +939,7 @@ class TranscodeWorker(QRunnable):
 
         originals_dir: Path | None = None
         temp_src_dir:  Path | None = None
+        cleanup_warning = ""
 
         try:
             if self._skip_requested:
@@ -1186,6 +1201,17 @@ class TranscodeWorker(QRunnable):
                     removed_ok, detail = _cleanup_after_success(
                         originals_dir, originals_dir.parent, "delete Originals after success"
                     )
+                    if not removed_ok and originals_dir.exists():
+                        # Un original tomado un instante por el host: segundo intento.
+                        time.sleep(_CLEANUP_RETRY_PAUSE_SECONDS)
+                        removed_ok, detail = _cleanup_after_success(
+                            originals_dir, originals_dir.parent, "delete Originals after success"
+                        )
+                    if not removed_ok:
+                        cleanup_warning = (
+                            "Converted OK, but the originals could not be fully deleted (%s). "
+                            "What is left is in %s" % (detail, originals_dir)
+                        )
                     if removed_ok:
                         self.signals.log_message.emit(
                             "  %s Originals/%s eliminado (verificado)." % (self._t(), item_path.name)
@@ -1235,10 +1261,7 @@ class TranscodeWorker(QRunnable):
                     before_restore = _exr_count(restore_from)
                     restored = self._restore_exrs(restore_from, item_path)
                     item_after_restore = _exr_count(item_path)
-                    try:
-                        restore_from.rmdir()
-                    except Exception:
-                        pass
+                    self._remove_empty_buffer_dirs(restore_from, originals_dir)
                     if before_restore > 0 and item_after_restore <= 0:
                         raise RuntimeError(
                             "Restore fallido: source=%s item_path=%s restored=%d item_exr_count=%d"
@@ -1265,6 +1288,10 @@ class TranscodeWorker(QRunnable):
             if not ok:
                 stats["error"] = report.get("error") or "fallo desconocido"
                 stats["skipped"] = skipped
+            elif cleanup_warning:
+                # El transcode esta bien pero quedo algo sin borrar: la cola lo
+                # muestra como DONE con aviso, no como un DONE limpio.
+                stats["warning"] = cleanup_warning
             self.signals.sequence_done.emit(row_i, ok, stats)
 
             return {"row_i": row_i, "ok": ok, "name": seq_name, **stats}
@@ -1286,10 +1313,7 @@ class TranscodeWorker(QRunnable):
                 before_restore = _exr_count(restore_from)
                 restored = self._restore_exrs(restore_from, item_path)
                 item_after_restore = _exr_count(item_path)
-                try:
-                    restore_from.rmdir()
-                except Exception:
-                    pass
+                self._remove_empty_buffer_dirs(restore_from, originals_dir)
                 self.signals.log_message.emit(
                     "  %s ↩ %d originales restaurados (tras excepción). item_exr_count=%d source_before=%d" % (
                         self._t(), restored, item_after_restore, before_restore
@@ -1302,6 +1326,20 @@ class TranscodeWorker(QRunnable):
             return {"row_i": row_i, "ok": False, "name": seq_name, **stats}
 
     # ── File helpers ──────────────────────────────────────────────────────
+
+    @staticmethod
+    def _remove_empty_buffer_dirs(restore_from: Path, originals_dir) -> None:
+        """Tras un restore, saca la carpeta de buffer y, si era Originals/<plate>, tambien
+        el `Originals/` padre. Solo `rmdir`: si queda cualquier cosa adentro, no se toca."""
+        try:
+            restore_from.rmdir()
+        except Exception:
+            return
+        if originals_dir is not None and restore_from == originals_dir:
+            try:
+                originals_dir.parent.rmdir()
+            except Exception:
+                pass
 
     @staticmethod
     def _move_one_exr(src: Path, dst: Path) -> None:
@@ -1358,9 +1396,33 @@ class TranscodeWorker(QRunnable):
         dst_path.mkdir(parents=True, exist_ok=True)
         moved = 0
         for f in sorted(src_path.glob("*.exr")):
-            TranscodeWorker._move_one_exr(f, dst_path / f.name)
+            TranscodeWorker._move_one_exr_patient(f, dst_path / f.name)
             moved += 1
         return moved
+
+    @staticmethod
+    def _move_one_exr_patient(src: Path, dst: Path) -> None:
+        """`_move_one_exr` con espera si el EXR esta tomado por otro proceso.
+
+        El host (NKS) abre un cuadro solo mientras lo lee y lo suelta enseguida
+        (medido: en reposo no deja ningun handle). Un rename que cae justo en esa
+        lectura falla con PermissionError; reintentar un momento despues alcanza.
+        Reintentar no arriesga nada: el rename es atomico y mientras falla el EXR
+        sigue entero en el origen. Si sigue tomado al agotar la espera, levanta
+        nombrando el archivo. Solo para hilos de trabajo: duerme entre intentos.
+        """
+        deadline = time.monotonic() + _LOCKED_EXR_WAIT_SECONDS
+        while True:
+            try:
+                TranscodeWorker._move_one_exr(src, dst)
+                return
+            except PermissionError as exc:
+                if time.monotonic() >= deadline:
+                    raise RuntimeError(
+                        "EXR tomado por otro proceso tras %ds de espera, no se pudo mover: %s (%s)"
+                        % (_LOCKED_EXR_WAIT_SECONDS, src, exc)
+                    )
+                time.sleep(_LOCKED_EXR_RETRY_INTERVAL)
 
     @staticmethod
     def _restore_exrs(src_dir: Path, dst_dir: Path) -> int:
@@ -1382,7 +1444,17 @@ class TranscodeWorker(QRunnable):
         safe_names = {f.name for f in src_path.glob("*.exr") if f.is_file()}
         for f in list(dst_path.glob("*.exr")):
             if f.name in safe_names:
-                _safe_remove_exr(f, dst_path, "partial output cleanup before restore")
+                # Misma paciencia que el move: el host puede estar leyendo ese
+                # convertido parcial. Su original sigue a salvo en src_dir.
+                deadline = time.monotonic() + _LOCKED_EXR_WAIT_SECONDS
+                while True:
+                    try:
+                        _safe_remove_exr(f, dst_path, "partial output cleanup before restore")
+                        break
+                    except PermissionError:
+                        if time.monotonic() >= deadline:
+                            raise
+                        time.sleep(_LOCKED_EXR_RETRY_INTERVAL)
         restored = TranscodeWorker._move_exrs(src_path, dst_path)
         restored_count = _exr_count(dst_path)
         if restored_count < source_count:

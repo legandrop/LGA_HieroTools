@@ -337,6 +337,8 @@ indicators.
   Scans every clip in the timeline and repairs the broken ones (no Properties, no metadata, Reconnect Media does nothing) with a self replace. Offline ones are listed so you can fix them with Replace Clip.
 - **Check Frames**  
   Checks selected clips for missing or corrupted frames.
+- **Convert to DWAA**  
+  Converts the EXR sequences of the selected clips to DWAA 45 in place and deletes the originals once each conversion finishes OK, to free disk space. The color space is not touched. Jobs go to the Transcode Queue, which opens by itself; sequences that are already DWAA are skipped. Windows only. See [Docu_ConvertToDWAA.md](LGA_HieroTools/docs/Docu_ConvertToDWAA.md).
 - **Clear Tag**
   Removes all tags from the selected clips.
 

@@ -1,0 +1,89 @@
+> **Regla de documentacion**: este archivo describe el estado actual del codigo. No es un historial de cambios, changelog ni bitacora temporal.
+
+# Convert to DWAA (Edit Panel)
+
+## Por que existe
+
+Los plates y comps EXR en PIZ o ZIP pesan mucho y, una vez que el plano avanza, no hace falta
+conservarlos sin perdida. El boton `Convert to DWAA` del Edit Panel los recomprime a DWAA 45
+**en su misma carpeta** y borra los originales, para liberar disco sin salir de NKS ni rearmar
+el timeline. En el plano de prueba (3840x2160, 123 cuadros) cada secuencia paso de 3,16 GB a
+0,85 GB.
+
+No cambia el espacio de color: solo cambia la compresion. Los atributos del header
+(`chromaticities`, los de terceros) se conservan.
+
+## Flujo
+
+1. Se seleccionan uno o varios clips en el timeline y se aprieta el boton.
+2. Por cada clip se toma la **carpeta** de su secuencia EXR (sin repetir carpetas).
+3. En un hilo aparte se chequea cada carpeta (ver "Que se descarta").
+4. Un cartel lista lo que se va a convertir (compresion actual, cuadros, GB) y lo descartado
+   con su motivo. `Convert` confirma.
+5. Cada secuencia entra como un job a la **cola global de transcode** del pack (la misma de
+   Import Shot) y se abre la ventana `Transcode Queue`. Se puede seguir seleccionando y
+   sumando: la cola convierte de a una.
+6. Al terminar cada job (bien o mal) se le pide a NKS que vuelva a leer esos clips
+   (`clip.rescan()` y `viewer.flushCache()`).
+
+La conversion la hace `TranscodeWorker` con `move_originals=True` y `delete_originals=True`:
+mueve los EXR a `Originals/<carpeta>/`, escribe los convertidos en la carpeta original, valida
+la cantidad y recien ahi borra `Originals/<carpeta>/`. Si algo falla, devuelve los originales.
+Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.md`.
+
+## Que se descarta (y se informa en el cartel)
+
+- Clips que no son secuencia EXR, o sin media.
+- Carpeta inexistente (media offline).
+- Carpeta con **mas de una secuencia EXR**: el worker mueve y convierte todo `*.exr` de la
+  carpeta, asi que convertiria tambien secuencias que no se eligieron.
+- `Originals/<carpeta>` ya con EXR de un transcode anterior.
+- Secuencias que ya son DWAA o DWAB: recomprimir seria perder calidad dos veces.
+- Carpetas que ya estan en la cola por un click anterior.
+
+## Decisiones que no se deducen del codigo
+
+- **Motor: el del pack, no Media Tools.** La app Media Tools no tiene ninguna entrada externa
+  para encolar. Se midio si valia la pena traer su motor nativo (`p1_exr_gpu_pipeline`, modo
+  fiel): 123 cuadros 4K PIZ -> DWAA 45 tardaron 12,8 s con el nativo y 15,0 s con
+  `LGA_EXR_Convert.py` del pack, mismo tamano de salida y mismo header. La diferencia no
+  justifica sumar un ejecutable y 13 DLL al pack.
+- **NKS no deja los EXR tomados.** Medido en NKS 17.0v4 con un chequeo de handles desde otro
+  proceso: en reposo, moviendo el playhead por 20 cuadros con el cache vaciado y despues de
+  reproducir, cero archivos abiertos. Los abre solo mientras los lee. Por eso alcanza con que
+  el worker espere y reintente (hasta 20 s por archivo) en vez de pedirle a NKS que suelte
+  nada. La medicion fue en disco local; en un disco de red la lectura dura mas y la espera
+  cubre ese caso.
+- **La metadata que muestra NKS queda vieja hasta reiniciar.** NKS guarda la metadata del
+  header por ruta para toda la sesion: despues de convertir, `media.exr.compressionName` puede
+  seguir diciendo `PIZ Wavelet` (se ve en el burn-in) aunque los archivos ya sean DWAA y el
+  visor ya este leyendo los nuevos. Ni `clip.rescan()`, ni `clip.refresh()`, ni
+  `MediaSource.refresh()`, ni `reconnectMedia()`, ni crear un `MediaSource` nuevo con la misma
+  ruta lo actualizan. No es un fallo de la conversion.
+- **Confirmacion antes de encolar.** DWAA es con perdida y los originales se borran: un click
+  de mas vale mas que una conversion por error. Mientras un job corre, `Skip Current` en la
+  cola lo corta y devuelve los originales.
+- **El estado vive en el manager de la cola.** El Edit Panel vuelve a ejecutar el archivo del
+  script en cada click, asi que las carpetas en curso y la numeracion de filas se guardan en
+  `manager._convert_dwaa_state`, y el coordinador se recrea heredandolo.
+- **Import Shot no recarga la cola si esta ocupada.** `LGA_import_shots.py` recargaba el
+  modulo de la cola cada vez que se abria sin ventanas de Import Shot visibles; con un Convert
+  to DWAA en curso eso creaba un segundo manager y dos conversiones a la vez
+  (`_transcode_queue_is_busy`).
+- **Solo Windows.** El worker usa el Python y los binarios de `LGA_NKS_Shared/OIIO_Win` y
+  `OpenEXR_Win`. Sin ellos el job falla antes de mover un solo EXR, nombrando lo que falta.
+
+## Referencias tecnicas
+
+| Archivo | Clases / funciones clave |
+|---|---|
+| `LGA_HieroTools/LGA_NKS_Edit_Panel.py` | boton `Convert to DWAA`, `convert_to_dwaa()`, `TOOLTIP_CONVERT_TO_DWAA` |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py` | `main()`, `_selected_exr_folders()`, `_check_folder()`, `_read_header()`, `_ScanTask`, `ConvertCoordinator` (`start()`, `_on_scan_done()`, `_enqueue()`, `_on_sequence_done()`), `refresh_clips_for_folder()`, `_coordinator()` |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py` | `TranscodeQueueManager` (`enqueue_jobs()`, `is_busy()`, `skip_active_job()`), `get_manager()` (`from LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue import get_manager`) |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue_ui.py` | `TranscodeQueueWindow`, `show_queue_window()`, estado `⚠ DONE` |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py` | `TranscodeWorker` (`_transcode_sequence()`, `_move_one_exr_patient()`, `_move_exrs()`, `_restore_exrs()`, `_remove_empty_buffer_dirs()`), `_cleanup_after_success()` |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `_transcode_queue_is_busy()` |
+| `LGA_HieroTools/LGA_NKS_Shared/LGA_EXR_Convert.py` | convertidor por cuadro que lanza el worker |
+| `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_MessageBox.py` | `ask_question()`, `show_info()` (`from LGA_NKS_Shared.LGA_NKS_MessageBox import ...`) |
+| `LGA_HieroTools/+Building_Blocks/explore_exr_locks.py` | sonda de la medicion de handles (no se publica) |
+| `LGA_HieroTools/logs/DebugPy_ConvertToDWAA.log` | log del boton, pisado en cada click |

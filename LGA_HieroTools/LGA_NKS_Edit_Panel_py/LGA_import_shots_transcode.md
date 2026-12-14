@@ -269,6 +269,24 @@ en `item_path` o `_input/Originals/<plate>/`, la herramienta debe aplicar estas 
 - Modo sin Originals: si `_tc_temp_src` tiene EXR, son los originales de un transcode
   interrumpido. El overwrite ya no lo borra: aborta y explica como devolverlos a mano.
 
+#### EXR tomados por el host mientras se convierte (transcode v1.08)
+
+`Convert to DWAA` convierte clips que estan en el timeline, con NKS leyendo esos mismos EXR.
+Medido en NKS 17.0v4 (disco local, 2026-12-14): en reposo, moviendo el playhead y con el cache
+vaciado NKS no deja ningun handle abierto sobre los cuadros; los abre solo mientras los lee.
+
+- `_move_one_exr_patient`: mover (y restaurar) un EXR que da `PermissionError` espera hasta
+  `_LOCKED_EXR_WAIT_SECONDS` (20 s), reintentando cada 0,5 s. El rename es atomico, asi que
+  mientras falla el EXR sigue entero en su lugar. Agotada la espera, el job falla nombrando el
+  archivo y se restauran los que ya se habian movido. Probado: un cuadro tomado 45 s -> falla a
+  los 20 s y la carpeta queda identica a la original; tomado 6 s -> espera y termina bien.
+- El borrado de los convertidos parciales antes de un restore tiene la misma espera.
+- Si tras un transcode OK el borrado de `Originals/<plate>` deja algo, se reintenta una vez a
+  los 3 s. Si sigue quedando, el resultado lleva `stats["warning"]` (la cola muestra `⚠ DONE`).
+  Nunca se pierde nada: lo que no se pudo borrar son originales de mas, no de menos.
+- Tras un restore, si `Originals/` queda vacia se borra (`_remove_empty_buffer_dirs`, solo
+  `rmdir`).
+
 ### Solución QSpinBox — `_ArrowSpinBox` (ganadora, implementada)
 
 Clase de módulo definida en `LGA_import_shots.py` (junto a `_ArrowComboBox`).
@@ -310,7 +328,7 @@ Una linea de texto sobre el log con totales (sin estimaciones):
 
 > **Estado actual:** Implementado. El transcode corre via `LGA_EXR_Convert.py`
 > (manifest JSON + subprocess) en un `QRunnable` separado para no bloquear la UI.
-> El consumo de CPU se controla desde la ventana `Import Shots - Transcode Queue`
+> El consumo de CPU se controla desde la ventana `Transcode Queue`
 > mediante presets globales que escriben `workers` y `exrmetrics_threads` en el manifest.
 
 ### Robustez ante frames colgados (timeout adaptativo)

@@ -1,0 +1,415 @@
+"""
+____________________________________________________________________
+
+  LGA_NKS_ConvertToDWAA v1.00 | Lega
+
+  Convierte a DWAA las secuencias EXR de los clips seleccionados en el
+  timeline, en su misma carpeta, y borra los originales al terminar bien.
+  Existe para liberar disco: plates y comps en PIZ/ZIP que ya no hace
+  falta conservar sin perdida.
+
+  No convierte nada por su cuenta: suma un job por secuencia a la cola
+  global de transcode del pack (la misma de Import Shot) y abre su
+  ventana. El move a Originals/, el convert, la restauracion ante fallo y
+  el borrado verificado son los de TranscodeWorker. No toca el espacio de
+  color: solo cambia la compresion.
+
+  Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
+
+  v1.00: Version inicial.
+____________________________________________________________________
+"""
+
+from __future__ import annotations
+
+import importlib
+import logging
+import os
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import hiero.core
+import hiero.ui
+
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+from LGA_NKS_Shared.LGA_NKS_MessageBox import ask_question, show_info
+
+DEBUG = False  # consola; el .log se escribe siempre
+
+SHARED_DIR = Path(__file__).resolve().parent.parent / "LGA_NKS_Shared"
+OIIOTOOL = SHARED_DIR / "OIIO_Win" / "oiiotool.exe"
+
+WINDOW_ID = "edit_convert_dwaa"
+TARGET_COMPRESSION = "dwaa"
+DWA_LEVEL = 45
+# Compresiones que ya son DWA: no se recomprimen (seria perder calidad dos veces).
+_ALREADY_DWA = ("dwaa", "dwab")
+_FRAME_RE = re.compile(r"^(?P<prefix>.*?)(?P<frame>\d+)\.exr$", re.IGNORECASE)
+
+_QUEUE_MODULE = "LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue"
+_QUEUE_UI_MODULE = "LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue_ui"
+
+# Textos visibles (ingles), fuera de la logica.
+TITLE = "Convert to DWAA"
+MSG_NO_SELECTION = "Select one or more EXR clips in the timeline."
+MSG_NOTHING_TO_CONVERT = "Nothing to convert."
+MSG_SCAN_BUSY = "Still checking the previous selection. Try again in a moment."
+
+
+# ── Log a archivo (pisado en cada corrida) ───────────────────────────────────
+
+def _setup_log():
+    log_path = Path(__file__).resolve().parent.parent / "logs" / "DebugPy_ConvertToDWAA.log"
+    log_path.parent.mkdir(parents=True, exist_ok=True)
+    logger = logging.getLogger("convert_to_dwaa_logger")
+    logger.setLevel(logging.DEBUG)
+    logger.propagate = False
+    for handler in list(logger.handlers):
+        logger.removeHandler(handler)
+        try:
+            handler.close()
+        except Exception:
+            pass
+    handler = logging.FileHandler(str(log_path), mode="w", encoding="utf-8")
+    handler.setFormatter(logging.Formatter("[%(asctime)s] %(message)s", "%H:%M:%S"))
+    logger.addHandler(handler)
+    return logger
+
+
+_logger = _setup_log()
+
+
+def debug_print(*message):
+    msg = " ".join(str(m) for m in message)
+    _logger.info(msg)
+    if DEBUG:
+        print(msg)
+
+
+# ── Seleccion del timeline (hilo principal) ──────────────────────────────────
+
+def _selected_exr_folders():
+    """Carpetas de secuencia EXR de los clips seleccionados, sin repetir.
+
+    Devuelve (candidatos, descartados). Cada candidato es un dict con la carpeta,
+    el nombre de archivo del clip y el nombre del shot (para la columna de la cola).
+    """
+    seq = hiero.ui.activeSequence()
+    if not seq:
+        return [], []
+    selection = hiero.ui.getTimelineEditor(seq).selection()
+    candidates, rejected, seen = [], [], set()
+    for item in selection:
+        if not isinstance(item, hiero.core.TrackItem):
+            continue  # efectos, transiciones
+        try:
+            filename = item.source().mediaSource().fileinfos()[0].filename()
+        except Exception as exc:
+            rejected.append((item.name(), "no media (%s)" % exc))
+            continue
+        filename = str(filename or "")
+        if not filename.lower().endswith(".exr"):
+            rejected.append((item.name(), "not an EXR sequence"))
+            continue
+        folder = os.path.dirname(filename)
+        key = os.path.normcase(os.path.normpath(folder))
+        if key in seen:
+            continue
+        seen.add(key)
+        candidates.append({
+            "folder": folder,
+            "clip_file": os.path.basename(filename),
+            "shot_name": item.name(),
+        })
+    return candidates, rejected
+
+
+# ── Chequeo de cada carpeta (hilo de trabajo: toca disco y lanza oiiotool) ───
+
+def _read_header(exr_path):
+    """(ancho, alto, compresion, fps) del EXR con el oiiotool del pack."""
+    extra = {}
+    if os.name == "nt":
+        extra["creationflags"] = subprocess.CREATE_NO_WINDOW
+    result = subprocess.run(
+        [str(OIIOTOOL), "--info", "-v", str(exr_path)],
+        capture_output=True, text=True, timeout=30, **extra
+    )
+    out = (result.stdout or "") + (result.stderr or "")
+    width = height = fps = None
+    m = re.search(r"(\d+)\s*x\s*(\d+),\s*\d+\s*channel", out)
+    if m:
+        width, height = int(m.group(1)), int(m.group(2))
+    m = re.search(r'^\s*compression:\s*"?([A-Za-z0-9_]+)"?', out, re.MULTILINE)
+    compression = m.group(1).lower() if m else None
+    m = re.search(r"[Ff]rames[Pp]er[Ss]econd[:\s]+\"?(\d+)/(\d+)", out)
+    if m and int(m.group(2)):
+        fps = float(m.group(1)) / float(m.group(2))
+    return width, height, compression, fps
+
+
+def _check_folder(candidate):
+    """Devuelve (item, "") si la carpeta se puede convertir, o (None, motivo)."""
+    folder = Path(candidate["folder"])
+    if not folder.is_dir():
+        return None, "folder not found (offline media)"
+    names = sorted(n for n in os.listdir(str(folder)) if n.lower().endswith(".exr"))
+    if not names:
+        return None, "no EXR files in the folder"
+
+    # El worker mueve y convierte TODO *.exr de la carpeta. Si hay mas de una
+    # secuencia adentro, convertiria tambien las que no se eligieron.
+    prefixes = set()
+    for name in names:
+        m = _FRAME_RE.match(name)
+        prefixes.add(m.group("prefix") if m else name)
+    if len(prefixes) > 1:
+        return None, "the folder holds more than one EXR sequence"
+
+    originals = folder.parent / "Originals" / folder.name
+    if originals.exists() and any(originals.glob("*.exr")):
+        return None, "Originals/%s already holds EXR from an earlier transcode" % folder.name
+
+    try:
+        width, height, compression, fps = _read_header(folder / names[0])
+    except Exception as exc:
+        return None, "could not read the EXR header (%s)" % exc
+    if compression is None:
+        return None, "could not read the EXR compression"
+    if compression in _ALREADY_DWA:
+        return None, "already %s" % compression.upper()
+
+    size_bytes = 0
+    for name in names:
+        try:
+            size_bytes += os.path.getsize(str(folder / name))
+        except OSError:
+            pass
+    item = {
+        "path": str(folder),
+        "name": folder.name,
+        "width": width,
+        "height": height,
+        "fps": fps,
+        "frame_count": len(names),
+        "compression": compression,
+        "size_bytes": size_bytes,
+        "shot_name": candidate["shot_name"],
+    }
+    return item, ""
+
+
+class _ScanSignals(QtCore.QObject):
+    done = QtCore.Signal(list, list)
+
+
+class _ScanTask(QtCore.QRunnable):
+    def __init__(self, candidates):
+        super(_ScanTask, self).__init__()
+        self.candidates = candidates
+        self.signals = _ScanSignals()
+
+    def run(self):
+        items, rejected = [], []
+        if not OIIOTOOL.exists():
+            # Sin el oiiotool del pack no se puede saber la compresion: no se usa otro.
+            rejected = [(c["shot_name"], "missing pack binary: %s" % OIIOTOOL) for c in self.candidates]
+        else:
+            for candidate in self.candidates:
+                try:
+                    item, reason = _check_folder(candidate)
+                except Exception as exc:
+                    item, reason = None, str(exc)
+                if item:
+                    items.append(item)
+                else:
+                    rejected.append((os.path.basename(candidate["folder"]), reason))
+        self.signals.done.emit(items, rejected)
+
+
+# ── Coordinador: vive colgado del manager de la cola, uno por sesion ─────────
+
+class ConvertCoordinator(QtCore.QObject):
+    """Encola los jobs y refresca los clips cuando cada uno termina.
+
+    El script se vuelve a ejecutar en cada click del boton, asi que el estado que
+    tiene que sobrevivir (jobs en curso, numeracion de filas) vive en este objeto,
+    guardado en el manager de la cola.
+    """
+
+    def __init__(self, manager, state):
+        super(ConvertCoordinator, self).__init__(manager)
+        self.manager = manager
+        # Estado compartido entre cargas del script (mismo dict, no una copia):
+        # "pending" es row_i -> carpeta, "row_seq" el ultimo numero de fila usado.
+        self.state = state
+        self.pending = state.setdefault("pending", {})
+        self.scan_task = None
+        manager.sequence_done.connect(self._on_sequence_done)
+        manager.job_cancelled.connect(self._on_job_cancelled)
+
+    def detach(self):
+        for signal, slot in (
+            (self.manager.sequence_done, self._on_sequence_done),
+            (self.manager.job_cancelled, self._on_job_cancelled),
+        ):
+            try:
+                signal.disconnect(slot)
+            except Exception:
+                pass
+
+    # -- flujo del boton ---------------------------------------------------
+
+    def start(self, candidates, rejected):
+        if self.scan_task is not None:
+            show_info(None, TITLE, MSG_SCAN_BUSY)
+            return
+        queued = {os.path.normcase(os.path.normpath(p)) for p in self.pending.values()}
+        fresh = []
+        for candidate in candidates:
+            if os.path.normcase(os.path.normpath(candidate["folder"])) in queued:
+                rejected.append((os.path.basename(candidate["folder"]), "already in the queue"))
+            else:
+                fresh.append(candidate)
+        self._rejected_before_scan = list(rejected)
+        if not fresh:
+            self._report_nothing(self._rejected_before_scan)
+            return
+        task = _ScanTask(fresh)
+        task.signals.done.connect(self._on_scan_done)
+        self.scan_task = task  # referencia viva hasta que emita
+        QtCore.QThreadPool.globalInstance().start(task)
+
+    def _on_scan_done(self, items, rejected):
+        self.scan_task = None
+        rejected = list(self._rejected_before_scan) + list(rejected)
+        for name, reason in rejected:
+            debug_print("descartado:", name, "|", reason)
+        if not items:
+            self._report_nothing(rejected)
+            return
+
+        total_gb = sum(i["size_bytes"] for i in items) / float(1024 ** 3)
+        lines = ["%s  (%s, %d frames)" % (i["name"], i["compression"].upper(), i["frame_count"]) for i in items]
+        text = (
+            "Convert %d sequence%s (%.1f GB) to DWAA %d in place?\n"
+            "The original EXR are deleted once each conversion finishes OK.\n\n%s"
+            % (len(items), "" if len(items) == 1 else "s", total_gb, DWA_LEVEL, "\n".join(lines))
+        )
+        if rejected:
+            text += "\n\nSkipped:\n" + "\n".join("%s  (%s)" % (n, r) for n, r in rejected)
+        if not ask_question(None, TITLE, text, yes_text="Convert", no_text="Cancel"):
+            debug_print("cancelado por el usuario")
+            return
+        self._enqueue(items)
+
+    def _report_nothing(self, rejected):
+        text = MSG_NOTHING_TO_CONVERT
+        if rejected:
+            text += "\n\n" + "\n".join("%s  (%s)" % (n, r) for n, r in rejected)
+        show_info(None, TITLE, text)
+
+    def _enqueue(self, items):
+        global_opts = {
+            "compression": TARGET_COMPRESSION,
+            "dwa_level": DWA_LEVEL,
+            "resize_filter": "lanczos3",  # sin uso: no hay resize
+            "workers": 6,
+            "channels": "all",
+            "pixel_aspect_ratio": None,
+        }
+        flags = {"test_mode": False, "move_originals": True, "delete_originals": True}
+        # Un enqueue por shot: la columna Shot de la cola sale del shot_name del lote.
+        for item in items:
+            row_i = int(self.state.get("row_seq", 0)) + 1
+            self.state["row_seq"] = row_i
+            self.pending[row_i] = item["path"]
+            debug_print("encolado row=%d %s comp=%s frames=%d" % (
+                row_i, item["path"], item["compression"], item["frame_count"]))
+            # target None/None: sin resize.
+            self.manager.enqueue_jobs(
+                WINDOW_ID, item["shot_name"], [(row_i, item, None, None)],
+                global_opts, flags, str(SHARED_DIR), ui_parent=None,
+            )
+        show_queue = importlib.import_module(_QUEUE_UI_MODULE).show_queue_window
+        show_queue(self.manager, parent=None)
+
+    # -- fin de cada job ---------------------------------------------------
+
+    def _on_sequence_done(self, window_id, row_i, ok, stats):
+        if window_id != WINDOW_ID:
+            return
+        folder = self.pending.pop(row_i, None)
+        debug_print("job terminado row=%s ok=%s carpeta=%s stats=%s" % (row_i, ok, folder, stats))
+        if folder:
+            # Con exito o con fallo los archivos cambiaron (convertidos, o
+            # restaurados): el host tiene que volver a leerlos.
+            refresh_clips_for_folder(folder)
+
+    def _on_job_cancelled(self, window_id, row_i, _result):
+        if window_id == WINDOW_ID:
+            self.pending.pop(row_i, None)
+
+
+def refresh_clips_for_folder(folder):
+    """Hace que NKS vuelva a leer del disco los clips de esa carpeta. Hilo principal."""
+    key = os.path.normcase(os.path.normpath(folder))
+    refreshed = 0
+    for project in hiero.core.projects():
+        try:
+            clips = hiero.core.findItemsInProject(project, hiero.core.Clip)
+        except Exception as exc:
+            debug_print("refresh: no se pudieron listar clips de", project.name(), exc)
+            continue
+        for clip in clips:
+            try:
+                filename = clip.mediaSource().fileinfos()[0].filename()
+                if os.path.normcase(os.path.normpath(os.path.dirname(filename))) != key:
+                    continue
+                clip.rescan()
+                refreshed += 1
+            except Exception as exc:
+                debug_print("refresh: fallo en clip", clip.name(), exc)
+    try:
+        viewer = hiero.ui.currentViewer()
+        if viewer:
+            viewer.flushCache()
+    except Exception as exc:
+        debug_print("refresh: flushCache fallo", exc)
+    debug_print("refresh carpeta=%s clips=%d" % (folder, refreshed))
+    return refreshed
+
+
+def _coordinator():
+    manager = importlib.import_module(_QUEUE_MODULE).get_manager()
+    previous = getattr(manager, "_convert_dwaa_coordinator", None)
+    if previous is not None and getattr(previous, "scan_task", None) is not None:
+        # Todavia esta chequeando la seleccion anterior: lo atiende el mismo
+        # coordinador (avisa que espere) en vez de pisarlo a mitad.
+        return previous
+    # Cada click vuelve a ejecutar este archivo: el coordinador se recrea con el
+    # codigo nuevo y hereda el estado, que vive en el manager.
+    if previous is not None:
+        try:
+            previous.detach()
+        except Exception:
+            pass
+    state = getattr(manager, "_convert_dwaa_state", None)
+    if not isinstance(state, dict):
+        state = {}
+        manager._convert_dwaa_state = state
+    coordinator = ConvertCoordinator(manager, state)
+    manager._convert_dwaa_coordinator = coordinator
+    return coordinator
+
+
+def main():
+    debug_print("=== Convert to DWAA %s ===" % time.strftime("%Y-%m-%d %H:%M:%S"))
+    candidates, rejected = _selected_exr_folders()
+    debug_print("seleccion: candidatos=%d descartados=%d" % (len(candidates), len(rejected)))
+    if not candidates and not rejected:
+        show_info(None, TITLE, MSG_NO_SELECTION)
+        return
+    _coordinator().start(candidates, rejected)

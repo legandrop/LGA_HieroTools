@@ -360,7 +360,27 @@ show_overwrite_warning  = _transcode_mod.show_overwrite_warning
 _TRANSCODE_QUEUE_HELPER = "LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue"
 _queue_helper_had_visible_dialogs = _has_visible_import_shot_dialogs()
 _queue_helper_reloaded = False
-if _TRANSCODE_QUEUE_HELPER in sys.modules and not _queue_helper_had_visible_dialogs:
+
+def _transcode_queue_is_busy():
+    """True si el manager ya cargado tiene jobs en curso o en fila.
+
+    La cola tambien recibe los Convert to DWAA del Edit Panel, que no tienen
+    ventana de Import Shot abierta. Recargar el modulo en ese momento crearia un
+    segundo manager: dos conversiones a la vez y una ventana de cola que no ve
+    los jobs del primero.
+    """
+    try:
+        manager = getattr(sys.modules[_TRANSCODE_QUEUE_HELPER], "_manager_instance", None)
+        return bool(manager is not None and manager.is_busy())
+    except Exception:
+        return False
+
+
+if (
+    _TRANSCODE_QUEUE_HELPER in sys.modules
+    and not _queue_helper_had_visible_dialogs
+    and not _transcode_queue_is_busy()
+):
     del sys.modules[_TRANSCODE_QUEUE_HELPER]
     _queue_helper_reloaded = True
 transcode_queue_mod = importlib.import_module(_TRANSCODE_QUEUE_HELPER)
