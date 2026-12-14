@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ConvertToDWAA v1.02 | Lega
+  LGA_NKS_ConvertToDWAA v1.03 | Lega
 
   Convierte a DWAA las secuencias EXR de los clips seleccionados en el
   timeline, en su misma carpeta, y borra los originales al terminar bien.
@@ -16,6 +16,9 @@ ____________________________________________________________________
 
   Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
 
+  v1.03: Sin cartel de confirmacion: apretar el boton encola directo. Lo
+         descartado de una seleccion mixta va solo al log; el cartel queda
+         para cuando no hay nada que convertir.
   v1.02: Un comp de Nuke convertido seguia diciendo PIZ en NKS: el EXR trae
          un atributo de TEXTO compressionName que la recompresion copiaba.
          El convertidor ya lo corrige (LGA_EXR_Convert v1.01). Aca, un clip
@@ -45,7 +48,7 @@ import hiero.core
 import hiero.ui
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
-from LGA_NKS_Shared.LGA_NKS_MessageBox import ask_question, show_info
+from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info
 
 DEBUG = False  # consola; el .log se escribe siempre
 
@@ -336,18 +339,13 @@ class ConvertCoordinator(QtCore.QObject):
             self._report_nothing(rejected)
             return
 
+        # Sin cartel de confirmacion (pedido de Lega): apretar el boton encola.
+        # La red de seguridad es la cola misma, que deja cancelar cada job, y
+        # el worker, que no borra un original sin validar la salida. Lo que se
+        # descarta de una seleccion mixta queda solo en el log; el cartel
+        # aparece unicamente cuando no hay NADA para convertir.
         total_gb = sum(i["size_bytes"] for i in items) / float(1024 ** 3)
-        lines = ["%s  (%s, %d frames)" % (i["name"], i["compression"].upper(), i["frame_count"]) for i in items]
-        text = (
-            "Convert %d sequence%s (%.1f GB) to DWAA %d in place?\n"
-            "The original EXR are deleted once each conversion finishes OK.\n\n%s"
-            % (len(items), "" if len(items) == 1 else "s", total_gb, DWA_LEVEL, "\n".join(lines))
-        )
-        if rejected:
-            text += "\n\nSkipped:\n" + "\n".join("%s  (%s)" % (n, r) for n, r in rejected)
-        if not ask_question(None, TITLE, text, yes_text="Convert", no_text="Cancel"):
-            debug_print("cancelado por el usuario")
-            return
+        debug_print("a encolar: %d secuencias, %.1f GB, descartadas=%d" % (len(items), total_gb, len(rejected)))
         self._enqueue(items)
 
     def _report_nothing(self, rejected):

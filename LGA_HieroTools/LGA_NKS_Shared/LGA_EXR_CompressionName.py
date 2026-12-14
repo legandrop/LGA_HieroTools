@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_EXR_CompressionName v1.00 | Lega
+  LGA_EXR_CompressionName v1.01 | Lega
 
   Corrige el atributo de texto `compressionName` de un EXR para que diga
   la compresion que el archivo tiene de verdad.
@@ -25,8 +25,13 @@ ____________________________________________________________________
   Python del pack en modo aislado.
 
   Uso suelto (repara una carpeta ya convertida):
-      python.exe -I LGA_EXR_CompressionName.py <carpeta> [<carpeta> ...]
+      python.exe -I LGA_EXR_CompressionName.py [--dwa-level N] <carpeta> [...]
 
+  v1.01: Tambien deja escrito `dwaCompressionLevel` (el nivel DWA) cuando
+         se le pasa `dwa_level` y el EXR es DWAA/DWAB. exrmetrics comprime
+         con el nivel pedido pero no lo anota en el header, y sin ese
+         atributo NKS y el burn-in muestran "DWAA" a secas en vez de
+         "DWAA 45". Media Tools lo escribe desde su motor nativo.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -42,6 +47,8 @@ from pathlib import Path
 EXR_MAGIC = 20000630
 _FLAG_MULTIPART = 0x1000
 ATTR_NAME = b"compressionName"
+LEVEL_ATTR = b"dwaCompressionLevel"
+_DWA_CODES = (8, 9)  # dwaa, dwab
 _TMP_SUFFIX = ".lga_hdr_tmp"
 
 # Valor del atributo `compression` (un byte) -> texto que escribe Nuke para esa compresion.
@@ -119,35 +126,68 @@ def inspect(path) -> tuple[str | None, str | None]:
     return current, expected
 
 
-def fix_file(path, retries: int = 0, retry_wait: float = 0.5) -> str:
-    """Deja `compressionName` diciendo la compresion real.
+def read_dwa_level(path) -> float | None:
+    """Valor del atributo `dwaCompressionLevel` del EXR, o None si no lo trae."""
+    buf = _read_head(Path(path))
+    _end, attrs = _parse_header(buf)
+    if LEVEL_ATTR not in attrs:
+        return None
+    type_name, size_pos, value_end = attrs[LEVEL_ATTR]
+    if type_name != b"float" or value_end - size_pos != 8:
+        return None
+    return struct.unpack_from("<f", buf, size_pos + 4)[0]
 
-    Devuelve "fixed", "ok" (ya estaba bien) o "absent" (el EXR no trae el atributo:
-    no se agrega, NKS lo deduce solo). Levanta ExrHeaderError si no se puede
-    interpretar, y OSError si no se puede reemplazar (archivo tomado): en los dos
-    casos el archivo original queda intacto.
+
+def fix_file(path, retries: int = 0, retry_wait: float = 0.5, dwa_level: float | None = None) -> str:
+    """Deja `compressionName` diciendo la compresion real y, si se pasa `dwa_level`
+    y el EXR es DWAA/DWAB, deja escrito `dwaCompressionLevel` con ese nivel.
+
+    Devuelve "fixed" (se reescribio el header), "ok" (ya estaba bien) o "absent"
+    (no habia nada que cambiar y el EXR no trae `compressionName`: ese texto no se
+    agrega, NKS lo deduce solo). Levanta ExrHeaderError si no se puede interpretar,
+    y OSError si no se puede reemplazar (archivo tomado): en los dos casos el
+    archivo original queda intacto.
     """
     path = Path(path)
     buf = _read_head(path)
     header_end, attrs = _parse_header(buf)
-    if ATTR_NAME not in attrs:
-        return "absent"
-    type_name, size_pos, value_end = attrs[ATTR_NAME]
-    if type_name != b"string":
-        return "absent"
     if b"compression" not in attrs:
         raise ExrHeaderError("sin atributo compression")
-    expected = NUKE_COMPRESSION_NAMES.get(buf[attrs[b"compression"][1] + 4])
-    if expected is None:
-        raise ExrHeaderError("compresion desconocida")
-    current = buf[size_pos + 4:value_end]
-    new_value = expected.encode("latin-1")
-    if current == new_value:
-        return "ok"
+    compression_code = buf[attrs[b"compression"][1] + 4]
+    expected = NUKE_COMPRESSION_NAMES.get(compression_code)
+
+    # Cambios al header como (inicio, fin, bytes nuevos); se aplican de atras para
+    # adelante para que las posiciones anteriores sigan valiendo.
+    edits = []
+    has_name = ATTR_NAME in attrs and attrs[ATTR_NAME][0] == b"string"
+    if has_name:
+        if expected is None:
+            raise ExrHeaderError("compresion desconocida")
+        _t, size_pos, value_end = attrs[ATTR_NAME]
+        new_value = expected.encode("latin-1")
+        if buf[size_pos + 4:value_end] != new_value:
+            edits.append((size_pos, value_end, struct.pack("<i", len(new_value)) + new_value))
+
+    if dwa_level is not None and compression_code in _DWA_CODES:
+        level_value = struct.pack("<if", 4, float(dwa_level))
+        if LEVEL_ATTR in attrs:
+            type_name, size_pos, value_end = attrs[LEVEL_ATTR]
+            if type_name != b"float":
+                raise ExrHeaderError("dwaCompressionLevel no es float")
+            if buf[size_pos:value_end] != level_value:
+                edits.append((size_pos, value_end, level_value))
+        else:
+            # Atributo nuevo, justo antes del byte nulo que cierra el header.
+            edits.append((header_end - 1, header_end - 1, LEVEL_ATTR + b"\x00float\x00" + level_value))
+
+    if not edits:
+        return "ok" if has_name else "absent"
 
     file_size = path.stat().st_size
-    delta = len(new_value) - len(current)
-    new_header = buf[:size_pos] + struct.pack("<i", len(new_value)) + new_value + buf[value_end:header_end]
+    new_header = buf[:header_end]
+    for start, end, data in sorted(edits, reverse=True):
+        new_header = new_header[:start] + data + new_header[end:]
+    delta = len(new_header) - header_end
 
     tmp = path.with_name(path.name + _TMP_SUFFIX)
     try:
@@ -184,8 +224,12 @@ def fix_file(path, retries: int = 0, retry_wait: float = 0.5) -> str:
         if tmp.stat().st_size != file_size + delta:
             raise ExrHeaderError("el temporal no tiene el tamano esperado")
         check_current, check_expected = inspect(tmp)
-        if check_current != expected or check_expected != expected:
+        if check_expected != expected or (has_name and check_current != expected):
             raise ExrHeaderError("el temporal no quedo con el atributo esperado")
+        if dwa_level is not None and compression_code in _DWA_CODES:
+            check_level = read_dwa_level(tmp)
+            if check_level is None or abs(check_level - float(dwa_level)) > 1e-4:
+                raise ExrHeaderError("el temporal no quedo con el nivel DWA esperado")
 
         attempt = 0
         while True:
@@ -206,12 +250,12 @@ def fix_file(path, retries: int = 0, retry_wait: float = 0.5) -> str:
     return "fixed"
 
 
-def fix_folder(folder, retries: int = 20) -> dict:
+def fix_folder(folder, retries: int = 20, dwa_level: float | None = None) -> dict:
     """Corrige todos los *.exr de una carpeta. Devuelve conteos y los fallos con su motivo."""
     result = {"fixed": 0, "ok": 0, "absent": 0, "failed": []}
     for path in sorted(Path(folder).glob("*.exr")):
         try:
-            result[fix_file(path, retries=retries)] += 1
+            result[fix_file(path, retries=retries, dwa_level=dwa_level)] += 1
         except (ExrHeaderError, OSError) as exc:
             result["failed"].append((path.name, str(exc)))
     return result
@@ -219,12 +263,17 @@ def fix_folder(folder, retries: int = 20) -> dict:
 
 def main(argv=None) -> int:
     folders = list(sys.argv[1:] if argv is None else argv)
+    dwa_level = None
+    if "--dwa-level" in folders:
+        index = folders.index("--dwa-level")
+        dwa_level = float(folders[index + 1])
+        del folders[index:index + 2]
     if not folders:
-        print("uso: LGA_EXR_CompressionName.py <carpeta> [<carpeta> ...]")
+        print("uso: LGA_EXR_CompressionName.py [--dwa-level N] <carpeta> [<carpeta> ...]")
         return 2
     exit_code = 0
     for folder in folders:
-        result = fix_folder(folder)
+        result = fix_folder(folder, dwa_level=dwa_level)
         print("%s | corregidos=%d ya_bien=%d sin_atributo=%d fallaron=%d" % (
             folder, result["fixed"], result["ok"], result["absent"], len(result["failed"])))
         for name, reason in result["failed"][:10]:

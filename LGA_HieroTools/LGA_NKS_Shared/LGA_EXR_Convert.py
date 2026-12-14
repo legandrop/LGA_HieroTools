@@ -2,10 +2,13 @@
 """
 ____________________________________________________________________
 
-  LGA_EXR_Convert v1.01 | Lega
+  LGA_EXR_Convert v1.02 | Lega
 
   Portable EXR conversion tool for DWAA-oriented workflows.
 
+  v1.02: Un EXR convertido a DWAA/DWAB queda con el nivel anotado en el
+         atributo dwaCompressionLevel. exrmetrics comprime con ese nivel
+         pero no lo escribe, y NKS mostraba "DWAA" sin el 45.
   v1.01: Cada EXR convertido queda con el atributo de texto
          compressionName (lo escribe Nuke al renderizar) diciendo su
          compresion real. Antes se copiaba el del original y NKS seguia
@@ -356,8 +359,10 @@ def build_oiiotool_command(task: FrameTask, options: ConvertOptions) -> tuple[li
 _compression_name_module: Any = None
 
 
-def _fix_compression_name(dst: Path) -> None:
-    """Deja el texto `compressionName` del EXR recien escrito diciendo su compresion real.
+def _fix_compression_name(dst: Path, options: ConvertOptions) -> None:
+    """Deja el texto `compressionName` del EXR recien escrito diciendo su compresion real,
+    y el nivel DWA anotado en `dwaCompressionLevel` (exrmetrics no lo escribe, y sin
+    el NKS muestra "DWAA" a secas en vez de "DWAA 45").
 
     Nuke escribe ese atributo de texto al renderizar y la recompresion lo copia tal
     cual: un comp pasado de PIZ a DWAA seguia diciendo "PIZ Wavelet" en NKS. Solo se
@@ -377,7 +382,8 @@ def _fix_compression_name(dst: Path) -> None:
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
             _compression_name_module = module
-        _compression_name_module.fix_file(dst, retries=10)
+        dwa_level = options.dwa_level if options.compression.lower() in {"dwaa", "dwab"} else None
+        _compression_name_module.fix_file(dst, retries=10, dwa_level=dwa_level)
     except Exception as exc:
         debug_print(f"[compressionName] {dst.name}: no se pudo corregir ({exc})", level="warning")
 
@@ -437,7 +443,7 @@ def convert_one(
             else (proc.stderr or proc.stdout or "conversion failed")
         )
         if error is None:
-            _fix_compression_name(task.dst)
+            _fix_compression_name(task.dst, options)
             return frame_result(
                 task, engine, args, proc.returncode, started, None,
                 stdout=proc.stdout, stderr=proc.stderr, attempts=attempt,
