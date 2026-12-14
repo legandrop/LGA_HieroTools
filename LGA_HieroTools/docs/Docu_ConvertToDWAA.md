@@ -54,8 +54,7 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
   proceso: en reposo, moviendo el playhead por 20 cuadros con el cache vaciado y despues de
   reproducir, cero archivos abiertos. Los abre solo mientras los lee. Por eso alcanza con que
   el worker espere y reintente (hasta 20 s por archivo) en vez de pedirle a NKS que suelte
-  nada. La medicion fue en disco local; en un disco de red la lectura dura mas y la espera
-  cubre ese caso.
+  nada. La espera cubre tambien una lectura que dure mas de lo medido.
 - **Nunca `viewer.flushCache()` despues de convertir.** La primera version lo llamaba junto
   con el rescan y rompia dos cosas en NKS 17.0v4: el visor quedaba clavado en el ultimo cuadro
   (cambiar de clip o mover el playhead no leia nada; solo volvia al pasar a otra secuencia y
