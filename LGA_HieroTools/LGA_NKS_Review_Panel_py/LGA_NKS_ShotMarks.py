@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks v1.13 | Lega
+  LGA_NKS_ShotMarks v1.14 | Lega
 
   Shot Marks: lee una planilla de breakdown (xlsx, csv o un link de
   Google Sheets) y pone un tag
@@ -26,6 +26,8 @@ ____________________________________________________________________
   Filas y filtro de la vista previa: LGA_NKS_ShotMarks_Preview.py.
   Log de cada corrida: logs/DebugPy_LGA_NKS_ShotMarks.log.
 
+  v1.14: Columna Priority entre las de datos (se sugiere Prioridad): viaja a
+         la marca y la ventana de la marca la muestra y la deja cambiar.
   v1.13: Una marca por clip. Con un timeline de clips sueltos (edit refs,
          un clip por shot) la seccion Marks ofrece One per clip / From
          timecode: por clip, cada marca toma el largo del clip cuyo nombre
@@ -182,7 +184,7 @@ REQUIRED_COLUMNS = (("shot", "Shot"), ("tc_in", "TC In"), ("tc_out", "TC Out"))
 DATA_COLUMNS = (("episode", "Episode"), ("status", "Status"), ("note", "Brief"),
                 ("notes", "Notes"), ("notes2", "Alternative"), ("description", "Description"),
                 ("scene", "Scene"), ("vendor", "Vendor"), ("category", "Category"),
-                ("group", "Group"), ("difficulty", "Difficulty"))
+                ("group", "Group"), ("difficulty", "Difficulty"), ("priority", "Priority"))
 # Donde va cada marca: en el rango de su clip (timeline de edit refs, un clip
 # por shot) o en el REC TC de la planilla (un MOV del corte entero).
 PLACE_CLIP, PLACE_TIMECODE = "clip", "timecode"
@@ -218,7 +220,7 @@ TOOLTIPS = {
     "reload_google": "Volver a consultar Google: la baja de nuevo solo si cambio.",
     "reload_file": "Volver a leer el archivo.",
     "data": "Columnas que van a la ventana de cada marca: episodio, status, brief, notas, "
-            "descripcion, escena, vendor, categoria y dificultad.<br>"
+            "descripcion, escena, vendor, categoria, dificultad y prioridad.<br>"
             "Casi siempre se detectan solas.",
     "filter_all": "Todas las filas del plan.",
     "filter_changes": "Solo lo que cambio contra la corrida anterior: amarillas, naranjas y "
@@ -255,6 +257,8 @@ TOOLTIPS = {
     "reference": "Contra que timecode se mide el REC TC de la planilla.",
     "difficulty": "Dificultad del shot: la ventana de la marca la muestra con su color. Se "
                   "sugiere la columna Dificultad.",
+    "priority": "Prioridad del shot (MAX PRIO, MID Prio, No Rush, Wishlist): la ventana de la "
+                "marca la muestra con su color y deja cambiarla. Se sugiere la columna Prioridad.",
     "align": "Cambia el TC de inicio del timeline al de la media, para que el timeline muestre "
              "el mismo TC que la imagen.<br>Ahora empieza en %s. Se puede deshacer.",
     "locate": "Buscar el thumbnail de cada shot en el video del timeline y revisar los dudosos.",

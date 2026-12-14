@@ -361,15 +361,15 @@ opening related Nuke scripts.
 - **Next Mark**
   Click: jumps to the next Shot Mark and shows its sheet info: shot,
   REC TC in and out, duration, status, difficulty (colored from green, very
-  easy, to red, very hard), vendor, scene, category, description
+  easy, to red, very hard), priority (from MAX PRIO in red to Wishlist), vendor, scene, category, description
   and brief, with the Notes and Budget Alternative columns highlighted on top
   when the shot has them, and the comments left on the shot's row of the sheet
   (Google Sheets or Excel), with their replies. It is a single small window that updates on every jump and does
-  not take the keyboard focus. While it is open it follows the playhead:
+  not take the keyboard focus; when the brief is long, its body scrolls. While it is open it follows the playhead:
   scrubbing or playing into another Shot Mark shows that shot. The vendor is
   shown in its PipeSync color.
   You can also make changes from it without leaving Nuke Studio: click a
-  difficulty to change it, click Notes or Budget Alternative to edit them (or
+  difficulty or a priority to change it, click Notes or Budget Alternative to edit them (or
   add them from the dashed box), and ask a question about the shot. Changes are
   saved on your computer next to the project, never in the sheet, and are
   marked EDITED with what the sheet says. **Export Changes...** saves every

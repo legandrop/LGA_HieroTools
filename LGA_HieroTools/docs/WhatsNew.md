@@ -12,6 +12,10 @@ platforms: [win, mac]
 
 ## Unreleased
 
+## v4.031
+- [new] La ventana de la marca de Shot Marks muestra la prioridad del shot (MAX PRIO, MID Prio, No Rush, Wishlist) y podés cambiarla con un click, como la dificultad.
+- [fixed] La ventana de la marca de Shot Marks ya no se sale de la pantalla con un brief largo: el contenido se puede scrollear.
+
 ## v4.030
 - [improved] La ventana de Flow Pull se abre a la derecha de la pantalla de Nuke Studio, así no tapa el viewer.
 - [new] En la ventana de Flow Pull, los keyshots llevan el rombo rojo de PipeSync a la derecha de su New Status.

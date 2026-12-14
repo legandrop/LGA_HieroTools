@@ -1,10 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Edits v1.00 | Lega
+  LGA_NKS_ShotMarks_Edits v1.01 | Lega
 
   Cambios a la planilla hechos desde la ventanita de Shot Marks, sin
-  salir de NKS: dificultad, Notes, Budget Alternative (rol notes2) y preguntas. Se guardan en un
+  salir de NKS: dificultad, prioridad, Notes, Budget Alternative (rol notes2) y preguntas. Se guardan en un
   archivo local y NO se escriben en la planilla: quedan pendientes hasta
   que se pasen a la planilla (Google Sheets o Excel) revisando cada uno.
 
@@ -22,6 +22,8 @@ ____________________________________________________________________
   (con el proyecto sin guardar, en la carpeta de respaldo que se pase).
   Sin host ni Qt: lo usan la ventanita y los tests.
 
+  v1.01: Prioridad (rol priority) editable, como la dificultad: se
+         compara sin mayusculas.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -38,9 +40,9 @@ FILE_SUFFIX = "_ShotMarks_Edits.json"
 FORMAT_VERSION = 1
 
 # Campos que se editan desde la ventanita (roles de Shot Marks).
-EDITABLE = ("difficulty", "notes", "notes2")
+EDITABLE = ("difficulty", "priority", "notes", "notes2")
 QUESTION = "question"
-FIELD_LABELS = {"difficulty": "Difficulty", "notes": "Notes", "notes2": "Budget Alternative",
+FIELD_LABELS = {"difficulty": "Difficulty", "priority": "Priority", "notes": "Notes", "notes2": "Budget Alternative",
                 QUESTION: "Question"}
 
 STATE_PENDING = "pending"
@@ -74,7 +76,7 @@ def _same(a, b):
 
 
 def _same_field(field, a, b):
-    if field == "difficulty":
+    if field in ("difficulty", "priority"):
         return str(a or "").strip().lower() == str(b or "").strip().lower()
     return _same(a, b)
 

@@ -210,6 +210,26 @@ va entre las columnas de «Mark window».
 - Cuenta como cambio (amarillo) y Find la busca. Las marcas de antes de la v1.17 guardan en `_compared`
   la lista sin `difficulty`, asi que la primera corrida nueva no las pinta por la dificultad.
 
+## Prioridad
+
+La prioridad decide que se manda primero a cada vendor, y en la planilla vive en una columna con un
+desplegable de cuatro valores: MAX PRIO, MID Prio, No Rush y Wishlist. Lega la quiso ver y cargar
+desde la ventana de la marca mientras recorre el corte (2026-12-14), aunque la columna todavia este
+vacia. Rol `priority` (`_Sheet v1.20`): se sugiere con `Prioridad` / `Priority` / `Prio`
+(`PRIORITY_HEADERS`) y en el dialogo va entre las columnas de «Mark window».
+
+- `priority_level` lleva el texto a un nivel de 1 (lo mas urgente) a 4 (`PRIORITY_LEVELS`), sin
+  mayusculas: max prio / urgente, mid prio / medium, no rush / low, wishlist, o un numero de 1 a 4.
+- La ventana de la marca (`_Nav v1.15`, `PRIORITY_COLORS`) la muestra como cuatro pildoras debajo de
+  la dificultad, de rojo (MAX PRIO) a gris (Wishlist). A diferencia de la dificultad, la tira se ve
+  siempre que la marca se pueda editar, aunque ninguna marca traiga prioridad: justamente sirve para
+  cargarla. La ortografia de cada nivel sale de las marcas del timeline y, si ninguna tiene, de
+  `DEFAULT_PRIORITIES` (la del desplegable de la planilla).
+- Se edita como la dificultad: cambio local en el archivo de cambios (`_Edits v1.01`, `EDITABLE`),
+  comparado sin mayusculas, y sale en Export Changes con el campo `Priority`.
+- Cuenta como cambio (amarillo) y Find la busca. Las marcas de antes de la v1.20 guardan en
+  `_compared` la lista sin `priority`: la primera corrida nueva no las pinta por la prioridad.
+
 ## Cambios locales desde la ventanita
 
 Al revisar el corte las correcciones aparecen mirando el shot: subir la dificultad, ajustar una nota,
@@ -218,9 +238,10 @@ revision, y escribirle desde NKS podria pisar lo que otra persona esta cambiando
 eso la ventanita (`_Nav v1.13`) guarda esos cambios en un archivo local y nunca toca la planilla ni
 el tag.
 
-- **Que se cambia.** La dificultad, con cinco pildoras siempre a la vista (`DifficultyStrip`,
-  dibujadas a mano porque el color es dato): un click la cambia y la de borde punteado es la que dice
-  la planilla. Notes y Budget Alternative: click en el texto (o en la caja punteada `+ Add ...`) abre
+- **Que se cambia.** La dificultad y la prioridad, cada una en una tira de pildoras con su rotulo
+  (`LevelStrip`, dibujadas a mano porque el color es dato; `LEVEL_FIELDS` dice que tiras hay): un
+  click la cambia, la de borde punteado es la que dice la planilla y un click en la elegida vuelve a
+  esa (`_Nav v1.15`). Notes y Budget Alternative: click en el texto (o en la caja punteada `+ Add ...`) abre
   un editor con Save / Cancel / Use Sheet Value; Ctrl+Enter guarda, Esc cancela. Preguntas: un campo
   al pie, Enter la guarda y la `x` la borra.
 - **Donde.** `LGA_NKS_ShotMarks_Edits` (sin host): `<carpeta del .hrox>/<proyecto sin
@@ -244,6 +265,13 @@ el tag.
   escribir y, al guardar o cancelar, se lo devuelve a NKS. Mientras se escribe no sigue al playhead
   (se guardaria en otro shot); Previous / Next guardan lo escrito antes de saltar.
 - Medido en NKS 17 con 640 marcas: leer las dificultades del timeline 6 ms, dibujar la ficha 16 ms.
+- **Scroll (`_Nav v1.15`).** La ventana tomaba el alto de todo su contenido: con un brief largo pasaba
+  el borde de la pantalla y lo de abajo (brief, preguntas, pie) no se podia ver ni alcanzar. Ahora el
+  encabezado (shot, TC, status, tiras) y el pie quedan fijos y el cuerpo va en un `QScrollArea` con
+  `Style.SCROLLBAR`. `_fit` calcula el alto natural (encabezado + cuerpo entero + pie) y lo corta en
+  `_max_height`, desde donde esta la ventana hasta el pie de su pantalla; la barra aparece solo si no
+  entra. Al pasar a otra marca vuelve arriba; al abrir el editor de una nota lo trae a la vista. El
+  thumb se escala al ancho menos la barra, para que no quede cortado cuando aparece.
 
 ## Comentarios de la planilla
 
@@ -697,8 +725,9 @@ agrega la barra antes de pasarla a ffmpeg. Medido en NKS 16.
   `sheet_id`, `fetch`, `access_token`, `login`, `cached`, `needs_download`, `safe_name`. Sin host;
   probado sin red por `tests/test_shot_marks_google.py`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_Nav.py`:
-  `go_to_mark`, `show_mark_at`, `mark_tags`, `mark_info`, `ShotMarkInfoWindow`, `DifficultyStrip`,
-  `info_window`. La
+  `go_to_mark`, `show_mark_at`, `mark_tags`, `mark_info`, `ShotMarkInfoWindow`, `LevelStrip`,
+  `LEVEL_FIELDS`, `_level_names`, `_level_html`, `info_window`. Los niveles son `difficulty_level` /
+  `priority_level` del nucleo. La
   eleccion del salto es `next_mark_index` y la metadata `mark_metadata` / `mark_info_from_metadata`,
   en el nucleo sin host.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_Edits.py`:

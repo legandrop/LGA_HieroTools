@@ -243,6 +243,20 @@ class ShotMarksSheetTests(unittest.TestCase):
         for text in ("", "?", "9", "TBD"):
             self.assertIsNone(sheet.difficulty_level(text))
 
+    def test_priority_column_and_levels(self):
+        columns = sheet.detect_columns(["VFX SHOT NAME", "Prioridad", "Dificultad", "STATUS VFX"])
+        self.assertEqual(columns["priority"], 1)
+        self.assertEqual(sheet.detect_columns(["SHOTNAME", "Priority"])["priority"], 1)
+        self.assertIsNone(sheet.detect_columns(["SHOTNAME", "BRIEF"])["priority"])
+        # Los cuatro valores del desplegable de una planilla real.
+        self.assertEqual([sheet.priority_level(t) for t in
+                          ("MAX PRIO", "MID Prio", "No Rush", "Wishlist")], [1, 2, 3, 4])
+        self.assertEqual([sheet.priority_level(t) for t in ("max prio", "Urgente", " 3 ")], [1, 1, 3])
+        for text in ("", "?", "5", "TBD"):
+            self.assertIsNone(sheet.priority_level(text))
+        self.assertIn("priority", sheet.CHANGE_FIELDS)
+        self.assertIn("priority", sheet.SEARCH_FIELDS)
+
     def test_shot_column_with_most_full_names_wins(self):
         headers = ["VFX SHOT NAME", "SHOT NAME", "STATUS"]
         rows = [(4, ["PROJA_001_010", "PROJA_001_010", "WIP"]),

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Sheet v1.19 | Lega
+  LGA_NKS_ShotMarks_Sheet v1.20 | Lega
 
   Nucleo sin host de Shot Marks: lee una planilla (xlsx o csv),
   detecta la fila de encabezado y las columnas de shot y timecode,
@@ -13,6 +13,11 @@ ____________________________________________________________________
   los sharedStrings), sin openpyxl: NKS no lo trae, y asi una
   planilla de cientos de MB por las imagenes se lee en segundos.
 
+  v1.20: Columna de prioridad (rol priority, se sugiere "Prioridad"): viaja
+         a cada marca, cuenta como cambio y se busca. priority_level lleva
+         el texto a un nivel de 1 (MAX PRIO) a 4 (Wishlist), como el
+         desplegable de la planilla, para pintarlo y editarlo en la
+         ventana de la marca.
   v1.19: Una marca por clip: with_clip_ranges toma el rango de cada clip
          del timeline cuyo nombre (o archivo) es el shot o empieza con el
          shot ("PROJA_010_0100_EditRef"), como columnas de TC nuevas, y
@@ -161,6 +166,15 @@ VENDOR_HEADERS = ("vendor", "proveedor")
 CATEGORY_HEADERS = ("shotcategory", "category", "categoria", "type", "vfxtype", "tipovfx")
 # Grupo de shots de la planilla (bloque, set o personaje: "TRAIN", "STATION").
 GROUP_HEADERS = ("grupo", "group", "shotgroup", "vfxgroup")
+PRIORITY_HEADERS = ("prioridad", "priority", "prio", "shotpriority", "vfxpriority")
+# Texto normalizado -> nivel de 1 (lo mas urgente) a 4. Los cuatro valores del
+# desplegable de la planilla real: MAX PRIO, MID Prio, No Rush y Wishlist.
+PRIORITY_LEVELS = {
+    "maxprio": 1, "max": 1, "maxpriority": 1, "urgent": 1, "urgente": 1, "top": 1,
+    "midprio": 2, "mid": 2, "midpriority": 2, "medium": 2, "media": 2, "normal": 2,
+    "norush": 3, "low": 3, "lowprio": 3, "baja": 3, "sinapuro": 3,
+    "wishlist": 4, "wish": 4, "nicetohave": 4,
+}
 DIFFICULTY_HEADERS = ("dificultad", "difficulty", "shotdifficulty", "complejidad", "complexity")
 # Texto normalizado (sin espacios ni simbolos) -> nivel de 1 a 5. Medido en una
 # planilla real: Very Easy, Easy, mid, hard y Very hard, con mayusculas mezcladas.
@@ -186,16 +200,16 @@ OMIT_TOKENS = ("omit", "omitted", "cbb", "removed")
 MAYBE_TOKENS = ("posible", "possible", "maybe", "tentative")
 
 ROLES = ("shot", "tc_in", "tc_out", "episode", "status", "note", "notes", "notes2",
-         "description", "scene", "vendor", "category", "group", "difficulty", "thumb", "located",
-         "clip")
+         "description", "scene", "vendor", "category", "group", "difficulty", "priority", "thumb",
+         "located", "clip")
 # Roles que viajan como texto a cada marca, para la ventana de info.
 INFO_ROLES = ("status", "description", "notes", "notes2", "comments", "scene", "vendor",
-              "category", "group", "difficulty", "episode", "thumb", "located", "clip")
+              "category", "group", "difficulty", "priority", "episode", "thumb", "located", "clip")
 # Campos que, si cambian entre una corrida y la siguiente, pintan la marca de
 # amarillo. El TC no esta: un shot que se movio es un cambio de corte, no de
 # planilla. Thumb, nivel de ubicacion y clip tampoco: salen de Shot Marks.
 CHANGE_FIELDS = ("brief", "description", "notes", "notes2", "status", "scene", "vendor",
-                 "category", "group", "difficulty")
+                 "category", "group", "difficulty", "priority")
 # Lo que comparaban las marcas de antes de la v1.09, que no guardan la key
 # compared: un campo que no existia no cuenta como cambio.
 LEGACY_CHANGE_FIELDS = ("brief", "description", "status", "scene", "vendor", "category")
@@ -218,6 +232,7 @@ _ROLE_HEADERS = {
     "category": CATEGORY_HEADERS,
     "group": GROUP_HEADERS,
     "difficulty": DIFFICULTY_HEADERS,
+    "priority": PRIORITY_HEADERS,
     "thumb": THUMB_HEADERS,
     "located": LOCATED_HEADERS,
     "clip": CLIP_HEADERS,
@@ -941,8 +956,8 @@ def mark_index_at(starts, ends, frame):
 # Campos donde busca Find Shot Mark. El orden decide que campo se informa
 # cuando el texto aparece en varios: el shot primero.
 SEARCH_FIELDS = ("shot", "description", "brief", "notes", "notes2", "comments", "status",
-                 "vendor", "scene", "category", "group", "difficulty", "episode", "tc_in",
-                 "tc_out", "clip")
+                 "vendor", "scene", "category", "group", "difficulty", "priority", "episode",
+                 "tc_in", "tc_out", "clip")
 
 
 def search_text(text):
@@ -1368,6 +1383,19 @@ def difficulty_level(text):
     if norm in DIFFICULTY_LEVELS:
         return DIFFICULTY_LEVELS[norm]
     if norm.isdigit() and 1 <= int(norm) <= 5:
+        return int(norm)
+    return None
+
+
+def priority_level(text):
+    """Nivel de 1 (MAX PRIO) a 4 (Wishlist) de una celda de prioridad, o None.
+
+    Acepta las palabras de PRIORITY_LEVELS con cualquier mayuscula y un
+    numero suelto de 1 a 4."""
+    norm = normalize_header(text)
+    if norm in PRIORITY_LEVELS:
+        return PRIORITY_LEVELS[norm]
+    if norm.isdigit() and 1 <= int(norm) <= 4:
         return int(norm)
     return None
 
