@@ -1,11 +1,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.87 | Lega
+  LGA_NKS_Flow_Pull v3.88 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
+
+  v3.88: Historial de Pulls: cada Pull agrega UNA linea de resumen a
+         logs/debugPy_FlowPull_History.log, que no se pisa (rota a .1 al
+         pasar 512 KB): modo, duracion, clips, doScan y setActiveVersion
+         con su tiempo, markers de keyshot, handles e hilos. El log de
+         siempre se pisa en cada corrida y de una sesion solo quedaba el
+         ultimo Pull.
 
   v3.87: El log anota los handles del proceso y los hilos de Python al
          empezar y al terminar el Pull ([Handles]), para rastrear la fuga
@@ -859,6 +866,88 @@ def _handles_log_text():
         return process_stats()
     except Exception:
         return "handles=?"
+
+
+# -- Historial de Pulls (log que NO se pisa) ------------------------------------
+#
+# debugPy_FlowPull.log se pisa en cada corrida: de una sesion con varios Pulls
+# solo queda el ultimo. Cada Pull deja ademas UNA linea de resumen en
+# debugPy_FlowPull_History.log (append). Al pasar de _PULL_HISTORY_MAX_BYTES el
+# archivo rota a .1 (se pisa el .1 anterior), asi nunca crece sin fin.
+
+_PULL_HISTORY_PATH = os.path.join(
+    os.path.dirname(__file__), "..", "logs", "debugPy_FlowPull_History.log"
+)
+_PULL_HISTORY_MAX_BYTES = 512 * 1024
+_pull_stats = {}
+
+
+def _process_counts():
+    """(handles, hilos de Python), con None si no se pudo leer."""
+    try:
+        import threading as _threading
+        from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_handle_count
+
+        return process_handle_count(), _threading.active_count()
+    except Exception:
+        return None, None
+
+
+def _pull_stats_reset(force_all_clips):
+    handles, threads = _process_counts()
+    _pull_stats.clear()
+    _pull_stats.update({
+        "t0": time.perf_counter(),
+        "mode": "todo" if force_all_clips else "seleccion",
+        "clips": 0,
+        "doscan_n": 0, "doscan_s": 0.0,
+        "setactive_n": 0, "setactive_s": 0.0,
+        "keyshot_s": 0.0,
+        "handles0": handles, "threads0": threads,
+    })
+
+
+def _pull_stats_add(key, seconds):
+    """Suma una llamada y su tiempo (key = doscan / setactive). Nunca falla."""
+    try:
+        _pull_stats[key + "_n"] = _pull_stats.get(key + "_n", 0) + 1
+        _pull_stats[key + "_s"] = _pull_stats.get(key + "_s", 0.0) + float(seconds)
+    except Exception:
+        pass
+
+
+def _write_pull_history():
+    """Escribe la linea de resumen del Pull en el historial. Nunca levanta."""
+    try:
+        if "t0" not in _pull_stats:
+            return
+        handles1, threads1 = _process_counts()
+        s = _pull_stats
+        line = (
+            "%s | modo=%s | total=%.1fs | clips=%d | doScan=%d (%.1fs) | "
+            "setActiveVersion=%d (%.1fs) | keyshot=%.1fs | handles %s->%s | hilos %s->%s\n"
+            % (
+                time.strftime("%Y-%m-%d %H:%M:%S"), s["mode"],
+                time.perf_counter() - s["t0"], s["clips"],
+                s["doscan_n"], s["doscan_s"], s["setactive_n"], s["setactive_s"],
+                s["keyshot_s"], s["handles0"], handles1, s["threads0"], threads1,
+            )
+        )
+        path = os.path.abspath(_PULL_HISTORY_PATH)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        try:
+            if os.path.getsize(path) > _PULL_HISTORY_MAX_BYTES:
+                os.replace(path, path + ".1")
+        except OSError:
+            pass
+        with open(path, "a", encoding="utf-8", newline="\n") as handle:
+            handle.write(line)
+        debug_print("[Historial] " + line.strip())
+    except Exception as exc:
+        try:
+            debug_print(f"[Historial] No se pudo escribir el resumen: {exc}")
+        except Exception:
+            pass
 
 
 def _flow_pull_window_registry():
@@ -1961,8 +2050,11 @@ class GUI_Table(QtWidgets.QDialog):
             # Markers rojos de keyshot: siempre, haya cambios o no. Un shot que
             # se movio en el timeline o cambio su flag en PipeSync no es un
             # "cambio" para el Pull, y el marker igual tiene que quedar bien.
+            _t_keyshot = time.perf_counter()
             pintar_markers_keyshot()
+            _pull_stats["keyshot_s"] = time.perf_counter() - _t_keyshot
             debug_print(f"[Handles] fin Pull: {_handles_log_text()}")
+            _write_pull_history()
 
             def show_pull_results():
                 self.update_title()
@@ -3355,6 +3447,7 @@ class HieroOperations:
                         debug_print(f"Procesando clips del track: {track.name()}")
             elif not selected_clips:
                 # Comportamiento original cuando no hay selección
+                _pull_stats["mode"] = "todo (sin seleccion)"
                 all_tracks = seq.videoTracks()
                 selected_clips = []
                 for track in all_tracks:
@@ -3403,6 +3496,7 @@ class HieroOperations:
             # id(clip) -> (clip, nota, assignee) de los clips que terminan el
             # Pull con la version de Flow sin bajar.
             self._mismatch_tags = {}
+            _pull_stats["clips"] = len(selected_clips)
             if selected_clips:
                 project = hiero.core.projects()[0]
                 for clip in selected_clips:
@@ -4025,7 +4119,9 @@ class HieroOperations:
             debug_print(f"Creando VersionScanner para clip: {clip.name()}")
             vc = hiero.core.VersionScanner()
             debug_print(f"VersionScanner creado, ejecutando doScan...")
+            _t_scan = time.perf_counter()
             vc.doScan(activeVersion)
+            _pull_stats_add("doscan", time.perf_counter() - _t_scan)
             debug_print(f"doScan completado para clip: {clip.name()}")
 
             debug_print(f"Obteniendo version mas alta para binItem: {binItem.name()}")
@@ -4038,7 +4134,9 @@ class HieroOperations:
                     debug_print(f"Ya estaba activa, sin setActiveVersion: {clip.name()}")
                     return highest_version
                 debug_print(f"Ejecutando setActiveVersion para clip: {clip.name()}")
+                _t_set = time.perf_counter()
                 binItem.setActiveVersion(highest_version)
+                _pull_stats_add("setactive", time.perf_counter() - _t_set)
                 debug_print(f"setActiveVersion completado exitosamente para clip: {clip.name()}")
 
                 # Si el clip estaba offline, intentar ponerlo online después del cambio de versión
@@ -4424,6 +4522,7 @@ def FPT_Hiero(force_all_clips=False):
     script_start_time = time.time()
     debug_print("Iniciando ejecución del pull...")
     debug_print(f"[Handles] inicio Pull: {_handles_log_text()}")
+    _pull_stats_reset(force_all_clips)
     is_valid, error_text, _state = validate_pull_preflight()
     if not is_valid:
         debug_print(f"Preflight Pull falló:\n{error_text}")

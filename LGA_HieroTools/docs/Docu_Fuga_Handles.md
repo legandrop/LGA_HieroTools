@@ -70,6 +70,15 @@ terminar, con `handles=<N> hilos_python=<M>`:
 | Push | `logs/debugPy_FlowPush.log` | `push_from_selected_clips()` (inicio) y el `finally` de `Worker.run()` (fin de cada clip) |
 | Convert to DWAA | `logs/DebugPy_ConvertToDWAA.log` | `refresh_clips_for_folder()` (inicio y fin, por carpeta) |
 
+**Historial de Pulls.** `debugPy_FlowPull.log` se pisa en cada Pull: de una
+sesión con varios Pulls sólo queda el último. Por eso cada Pull agrega además
+UNA línea a `logs/debugPy_FlowPull_History.log` (append, rota a `.1` al pasar
+512 KB), con fecha y hora, modo (`todo`, `todo (sin seleccion)` o `seleccion`),
+duración total, clips, `doScan` y `setActiveVersion` (cantidad y segundos),
+markers de keyshot (segundos), y handles e hilos al inicio y al fin. Lo escribe
+`_write_pull_history()` al final de `GUI_Table.update_table()`; un Pull que
+corta antes (preflight, base vacía) no deja línea.
+
 Si `hilos_python` crece de corrida en corrida, hay hilos de Python que no
 terminan. Si sólo crecen los handles, la fuga es de objetos que siguen vivos
 (locks de Python o código nativo de NKS).
