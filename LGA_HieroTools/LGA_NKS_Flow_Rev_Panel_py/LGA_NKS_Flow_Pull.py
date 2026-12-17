@@ -1,11 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.88 | Lega
+  LGA_NKS_Flow_Pull v3.89 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
+
+  v3.89: Click en una fila de la tabla: si el timeline de destino ya es el
+         activo, no se llama al switch del Projects Panel ni a
+         processEvents(). Un click llegaba a trabar NKS 2 s (medido
+         2026-12-17: dos trabas del BurnIn coinciden con esos clicks).
 
   v3.88: Historial de Pulls: cada Pull agrega UNA linea de resumen a
          logs/debugPy_FlowPull_History.log, que no se pisa (rota a .1 al
@@ -578,6 +583,21 @@ def _ensure_pull_result_sequence_active(nav_data):
         target_project_name = target_project.name() if target_project else None
     except Exception:
         target_project_name = None
+
+    # Ya es la activa: sin switch ni processEvents. El switch respondia "Ya
+    # activa" en 0,15 s, pero el processEvents de abajo vaciaba trabajo
+    # pendiente de NKS y un click en una fila llegaba a trabar 2 s.
+    try:
+        active = hiero.ui.activeSequence()
+        if (
+            active is not None
+            and active.name() == seq.name()
+            and (target_project is None or active.project() == target_project)
+        ):
+            debug_print(f"Secuencia '{seq.name()}' ya activa: sin switch")
+            return True
+    except Exception:
+        pass
 
     debug_print(
         f"Navegando primero a secuencia='{seq.name()}' "
