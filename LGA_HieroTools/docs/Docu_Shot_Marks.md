@@ -210,6 +210,48 @@ va entre las columnas de «Mark window».
 - Cuenta como cambio (amarillo) y Find la busca. Las marcas de antes de la v1.17 guardan en `_compared`
   la lista sin `difficulty`, asi que la primera corrida nueva no las pinta por la dificultad.
 
+## Prioridad
+
+La prioridad decide que se manda primero a cada vendor. En la planilla real es la columna **Paquete**
+(paquete de entrega: 1, 2 o 3), no la columna Prioridad, que tiene otro desplegable y esta vacia (Lega,
+2026-12-14; la primera version tomaba esa y la corrigio el mismo dia). Lega la quiso ver y cargar desde
+la ventana de la marca mientras recorre el corte. Rol `priority` (`_Sheet v1.20`): se sugiere con
+`Paquete` / `Package` y, si no hay, `Prioridad` / `Priority` / `Prio` (`PRIORITY_HEADERS`); en el
+dialogo va entre las columnas de «Mark window».
+
+- `priority_level` lleva el texto a un nivel de 1 a `PRIORITY_MAX` (3). Acepta el numero como lo guarda
+  Excel ("2.0"). Un 0 (hay tres en la planilla) o cualquier otro texto no es un nivel: la ventana lo
+  muestra tal cual («Sheet says 0»).
+- La ventana de la marca (`_Nav v1.15`, `PRIORITY_COLORS`) la muestra como tres pildoras debajo de la
+  dificultad, de rojo (1) a celeste (3). A diferencia de la dificultad, la tira se ve siempre que la
+  marca se pueda editar, aunque ninguna marca traiga prioridad: sirve para cargarla. La ortografia de
+  cada nivel sale de las marcas del timeline y, si ninguna tiene, de `DEFAULT_PRIORITIES`.
+- Se edita como la dificultad: cambio local en el archivo de cambios (`_Edits v1.01`, `EDITABLE`) y sale
+  en Export Changes con el campo `Priority`.
+- Cuenta como cambio (amarillo) y Find la busca. Las marcas de antes de la v1.20 guardan en
+  `_compared` la lista sin `priority`: la primera corrida nueva no las pinta por la prioridad. Para
+  verla en marcas ya puestas hay que volver a correr Shot Marks (o cargar la metadata `_priority`).
+
+## Keyshot
+
+Los keyshots son los planos que definen el look de una escena: se miran antes que el resto y se mandan
+primero. En la planilla real es la columna **Key Shot** (celda «Keyshot» o vacia). Lega pidio verlos en
+el timeline con la marca en violeta (2026-12-14). Rol `keyshot` (`_Sheet v1.21`): se sugiere con
+`Key Shot` / `Keyshot` / `Hero Shot` (`KEYSHOT_HEADERS`); viaja a la marca, cuenta como cambio y Find
+lo busca.
+
+- `is_keyshot` es True con cualquier texto salvo vacio o un no explicito (`KEYSHOT_NO`: no, false, 0,
+  -), asi sirven «Keyshot», «Yes» o una x.
+- **Icono (`LGA_NKS_ShotMarks v1.15`, `mark_icon`).** La marca de un keyshot va con
+  `icons:TagPurple.png` (`KEYSHOT_ICON`) en vez del icono comun o del verde de «sin cambios». Amarillo,
+  naranja y rojo le ganan (`KEYSHOT_OVER`): piden mirar algo que cambio, y al volver a correr Shot Marks
+  sin cambios vuelve al violeta. `TagPurple` es de los Tag Presets de NKS (medido: `#932C91`).
+- **Ventana de la marca (`_Nav v1.17`).** Un rombo y «Keyshot» al principio de la linea de status, en
+  `KEYSHOT_COLOR`, el violeta del icono aclarado para el fondo oscuro (distinto del violeta de los
+  cambios locales).
+- No es el keyshot de PipeSync (rombo rojo en PROD, markers rojos que pone Flow Pull): ese sale de
+  `pipesync_stats.db`; este, de la planilla.
+
 ## Cambios locales desde la ventanita
 
 Al revisar el corte las correcciones aparecen mirando el shot: subir la dificultad, ajustar una nota,
@@ -218,9 +260,10 @@ revision, y escribirle desde NKS podria pisar lo que otra persona esta cambiando
 eso la ventanita (`_Nav v1.13`) guarda esos cambios en un archivo local y nunca toca la planilla ni
 el tag.
 
-- **Que se cambia.** La dificultad, con cinco pildoras siempre a la vista (`DifficultyStrip`,
-  dibujadas a mano porque el color es dato): un click la cambia y la de borde punteado es la que dice
-  la planilla. Notes y Budget Alternative: click en el texto (o en la caja punteada `+ Add ...`) abre
+- **Que se cambia.** La dificultad y la prioridad, cada una en una tira de pildoras con su rotulo
+  (`LevelStrip`, dibujadas a mano porque el color es dato; `LEVEL_FIELDS` dice que tiras hay): un
+  click la cambia, la de borde punteado es la que dice la planilla y un click en la elegida vuelve a
+  esa (`_Nav v1.15`). Notes y Budget Alternative: click en el texto (o en la caja punteada `+ Add ...`) abre
   un editor con Save / Cancel / Use Sheet Value; Ctrl+Enter guarda, Esc cancela. Preguntas: un campo
   al pie, Enter la guarda y la `x` la borra.
 - **Donde.** `LGA_NKS_ShotMarks_Edits` (sin host): `<carpeta del .hrox>/<proyecto sin
@@ -244,6 +287,21 @@ el tag.
   escribir y, al guardar o cancelar, se lo devuelve a NKS. Mientras se escribe no sigue al playhead
   (se guardaria en otro shot); Previous / Next guardan lo escrito antes de saltar.
 - Medido en NKS 17 con 640 marcas: leer las dificultades del timeline 6 ms, dibujar la ficha 16 ms.
+- **Scroll (`_Nav v1.15`).** La ventana tomaba el alto de todo su contenido: con un brief largo pasaba
+  el borde de la pantalla y lo de abajo (brief, preguntas, pie) no se podia ver ni alcanzar. Ahora el
+  encabezado (shot, TC, status, tiras) y el pie quedan fijos y el cuerpo va en un `QScrollArea` con
+  `Style.SCROLLBAR`. `_fit` calcula el alto natural (encabezado + cuerpo entero + pie) y lo corta en
+  `_max_height`, desde donde esta la ventana hasta el pie de su pantalla; la barra aparece solo si no
+  entra. Al pasar a otra marca vuelve arriba; al abrir el editor de una nota lo trae a la vista. El
+  thumb se escala al ancho menos la barra, para que no quede cortado cuando aparece.
+- **Tamano a mano (`_Nav v1.16`).** Lega la quiso poder agrandar (2026-12-14). Ya no lleva tamano fijo:
+  se estira desde el borde (minimo `WINDOW_MIN_SIZE`). `resizeEvent` toma como del usuario solo un
+  resize espontaneo (nativo) con un tamano distinto del ultimo que puso `_fit` (`_last_set`): Windows
+  manda un aviso con el mismo tamano al mostrar la ventana, y sin ese control el alto automatico
+  quedaba guardado como si lo hubiera elegido el usuario. El tamano elegido se respeta en cada marca
+  (el cuerpo scrollea) y se guarda en `%LOCALAPPDATA%/LGA/HieroTools/ShotMarks_Window.json`
+  (`_load_window_size` / `_save_window_size`), asi vuelve igual al reabrir NKS. Sin ese archivo, el
+  alto automatico de arriba. El thumb se reescala al ancho en cada resize (`_scale_thumb`).
 
 ## Comentarios de la planilla
 
@@ -697,8 +755,9 @@ agrega la barra antes de pasarla a ffmpeg. Medido en NKS 16.
   `sheet_id`, `fetch`, `access_token`, `login`, `cached`, `needs_download`, `safe_name`. Sin host;
   probado sin red por `tests/test_shot_marks_google.py`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_Nav.py`:
-  `go_to_mark`, `show_mark_at`, `mark_tags`, `mark_info`, `ShotMarkInfoWindow`, `DifficultyStrip`,
-  `info_window`. La
+  `go_to_mark`, `show_mark_at`, `mark_tags`, `mark_info`, `ShotMarkInfoWindow`, `LevelStrip`,
+  `LEVEL_FIELDS`, `_level_names`, `_level_html`, `info_window`. Los niveles son `difficulty_level` /
+  `priority_level` del nucleo. La
   eleccion del salto es `next_mark_index` y la metadata `mark_metadata` / `mark_info_from_metadata`,
   en el nucleo sin host.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_Edits.py`:

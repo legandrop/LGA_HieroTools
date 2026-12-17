@@ -1,13 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Nav v1.14 | Lega
+  LGA_NKS_ShotMarks_Nav v1.17 | Lega
 
   Previous / Next Mark: Click en Previous / Next Mark del panel Review
   (con Shift esos botones navegan anotaciones). Salta el playhead a la
   marca de Shot Marks anterior o siguiente y muestra su info de la
   planilla (shot, REC TC, notas, descripcion, brief, status, vendor,
-  escena, categoria, grupo, clip) en una ventanita. Find Shot Mark salta por aca tambien.
+  escena, categoria, grupo, dificultad, prioridad, clip) en una ventanita. Find Shot Mark salta por aca tambien.
 
   Existe porque el salto nativo (Viewer > Next Tag) no muestra la nota, y
   la del tag de Hiero sale recortada. La ventana es una sola: cada salto
@@ -18,6 +18,21 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Nav.log.
 
+  v1.17: Keyshot: un rombo violeta y "Keyshot" al principio de la linea de
+         status, del mismo violeta que la marca.
+  v1.16: La ventana se puede agrandar y achicar desde el borde. El tamano
+         que deja el usuario se respeta (el cuerpo scrollea) y se guarda en
+         ShotMarks_Window.json, asi vuelve igual al reabrir NKS. Sin tamano
+         guardado sigue el alto automatico de la v1.15. El thumb se escala
+         al ancho que haya.
+  v1.15: Prioridad (columna Paquete: 1, 2 o 3) en tres pildoras debajo de
+         la dificultad, de rojo (1) a celeste (3): un click la
+         cambia como cambio local; se ve aunque la planilla no la tenga
+         cargada. Cada tira lleva su rotulo. Click en la pildora elegida
+         vuelve a lo que dice la planilla. El cuerpo (thumb, notas,
+         descripcion, brief, preguntas) va en un area con scroll: con un
+         brief largo la ventana crecia mas alla de la pantalla y lo de
+         abajo no se podia ver. Encabezado y pie quedan fijos.
   v1.14: Group (columna Grupo) en la linea de status. Una marca por clip
          muestra el clip del timeline (el edit ref) y su SRC TC, con su
          propio tooltip en vez del de evento del EDL.
@@ -84,6 +99,7 @@ ____________________________________________________________________
 import datetime
 import html
 import importlib.util
+import json
 import logging
 import os
 import re
@@ -109,7 +125,7 @@ DEBUG = False
 WINDOW_NAME = "LGA_ShotMarkInfo"
 # Sube cuando cambia la API de la ventana: el panel re-ejecuta este modulo en
 # cada click, y una ventana creada por una version vieja se reemplaza.
-WINDOW_API = 11
+WINDOW_API = 13
 
 _LOCAL = Path(os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")) / "LGA" / "HieroTools"
 # Cache de thumbs de Locate (la misma carpeta que cache_root() de Locate):
@@ -117,6 +133,8 @@ _LOCAL = Path(os.getenv("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local"
 LOCATE_THUMBS = _LOCAL / "ShotMarks_Locate" / "thumbs"
 # Cambios locales de un proyecto que todavia no se guardo (sin .hrox).
 EDITS_FALLBACK = _LOCAL / "ShotMarks_Edits"
+# Tamano que el usuario le dio a la ventana (ancho y alto), entre sesiones.
+WINDOW_STATE = _LOCAL / "ShotMarks_Window.json"
 
 # Tooltips en castellano, separados del widget para que pasar a bilingue sea
 # un cambio de datos.
@@ -132,19 +150,29 @@ TOOLTIPS = {
               "todavia no estan en la planilla, para revisarlos y pasarlos.",
     "remove_question": "Borrar esta pregunta.",
     "difficulty": "Cambiar la dificultad. Queda guardada en tu PC, no en la planilla.\n"
-                  "La de borde punteado es la que dice la planilla.",
+                  "La de borde punteado es la que dice la planilla; click en la elegida\n"
+                  "vuelve a esa.",
+    "priority": "Cambiar la prioridad. Queda guardada en tu PC, no en la planilla.\n"
+                "La de borde punteado es la que dice la planilla; click en la elegida\n"
+                "vuelve a esa.",
     "revert": "Descartar tu cambio y volver a lo que dice la planilla.",
 }
 # Dato, no estilo: lo cambiado aca y que todavia no esta en la planilla.
 LOCAL_EDIT_COLOR = "#A58BFF"
 # Dificultades si ninguna marca de la secuencia trae una (nivel 1 a 5).
 DEFAULT_DIFFICULTIES = ("Very Easy", "Easy", "Mid", "Hard", "Very Hard")
+# Prioridades (paquete de entrega) si ninguna marca trae una: niveles 1 a 3.
+DEFAULT_PRIORITIES = ("1", "2", "3")
+# Rotulo de cada tira de pildoras, todos del mismo ancho.
+LEVEL_LABEL_WIDTH = 64
 NOTE_PLACEHOLDER = "Write the %s for this shot."
 QUESTION_PLACEHOLDER = "Ask a question about this shot, then Enter"
 EMPTY_HINTS = {"notes": "Add notes", "notes2": "Add a budget alternative"}
 # Cancel y Save del editor, del mismo alto.
 EDITOR_BUTTON_HEIGHT = 28
 WINDOW_WIDTH = 520
+# Lo minimo al achicarla a mano: las tiras de pildoras y el pie entran.
+WINDOW_MIN_SIZE = (420, 260)
 SCREEN_MARGIN = 24
 # Lega pidio la letra mas grande: con el tamano del host (~12 px en NKS) no
 # llegaba a leerla. Va por apply_ui_font (QFont), no por font-size en la hoja.
@@ -284,31 +312,35 @@ def mark_info(sequence, tag, index, total):
 
 # -- ventana ---------------------------------------------------------------
 
-class DifficultyStrip(QtWidgets.QWidget):
-    """Las cinco dificultades como pildoras, siempre a la vista: un click
-    cambia la de la marca. Dibujadas a mano porque el color de cada una es
-    dato (verde a rojo), no estilo de boton. La que dice la planilla lleva
-    borde punteado; la elegida, el borde y el texto en su color."""
+class LevelStrip(QtWidgets.QWidget):
+    """Niveles de un campo (dificultad, prioridad) como pildoras, siempre a la
+    vista: un click cambia el de la marca. Dibujadas a mano porque el color
+    de cada una es dato, no estilo de boton. La que dice la planilla lleva
+    borde punteado; la elegida, el borde y el texto en su color. Click en la
+    elegida emite `reverted` (volver a lo que dice la planilla)."""
 
     picked = QtCore.Signal(str)
+    reverted = QtCore.Signal()
 
-    PAD_X = 9
+    PAD_X = 7
     DOT = 8
     GAP = 5
-    SPACING = 6
+    SPACING = 5
 
-    def __init__(self, parent=None):
-        super(DifficultyStrip, self).__init__(parent)
+    def __init__(self, colors, defaults, parent=None):
+        super(LevelStrip, self).__init__(parent)
         self.setMouseTracking(True)
         self.setCursor(Qt.PointingHandCursor)
-        self._names = list(DEFAULT_DIFFICULTIES)
+        # {nivel 1..n: color}
+        self._colors = colors
+        self._names = list(defaults)
         self._selected = None
         self._sheet = None
         self._hover = None
         self._rects = []
 
     def set_state(self, names, selected, sheet):
-        """names: texto de cada nivel 1..5; selected y sheet: nivel o None."""
+        """names: texto de cada nivel 1..n; selected y sheet: nivel o None."""
         self._names = list(names)
         self._selected = selected
         self._sheet = sheet
@@ -342,7 +374,7 @@ class DifficultyStrip(QtWidgets.QWidget):
         if event.type() == QtCore.QEvent.FontChange:
             self._layout_pills()
             self.updateGeometry()
-        super(DifficultyStrip, self).changeEvent(event)
+        super(LevelStrip, self).changeEvent(event)
 
     def _index_at(self, pos):
         for index, rect in enumerate(self._rects):
@@ -362,8 +394,12 @@ class DifficultyStrip(QtWidgets.QWidget):
 
     def mouseReleaseEvent(self, event):
         index = self._index_at(event.pos())
-        if index is not None and event.button() == Qt.LeftButton and index + 1 != self._selected:
+        if index is None or event.button() != Qt.LeftButton:
+            return
+        if index + 1 != self._selected:
             self.picked.emit(self._names[index])
+        elif self._selected != self._sheet:
+            self.reverted.emit()
 
     def paintEvent(self, event):
         painter = QtGui.QPainter(self)
@@ -371,7 +407,7 @@ class DifficultyStrip(QtWidgets.QWidget):
         regular, bold = QtGui.QFont(self.font()), self._bold()
         for index, (name, rect) in enumerate(zip(self._names, self._rects)):
             level = index + 1
-            color = QtGui.QColor(DIFFICULTY_COLORS[level])
+            color = QtGui.QColor(self._colors[level])
             on = level == self._selected
             radius = rect.height() / 2.0
             fill = Color.SURFACE_RAISED if on else (Color.SURFACE_HOVER if index == self._hover
@@ -488,6 +524,14 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.setWindowTitle("Shot Mark")
         self.setStyleSheet(Style.FORM)
         self._placed = False
+        # Tamano elegido a mano (QSize) o None: alto automatico. _resizing
+        # distingue el resize propio de _fit del que hace el usuario.
+        self._user_size = _load_window_size()
+        self._resizing = False
+        # Ultimo tamano que puso _fit: un aviso nativo con ese mismo tamano
+        # (al mostrarse) no es un resize del usuario.
+        self._last_set = None
+        self._thumb_image = None
         # Seguimiento del playhead: visor enganchado y marcas de su secuencia
         # (IN y OUT como enteros, para no tocar los tags en cada cuadro).
         self._viewer = None
@@ -503,9 +547,9 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self._shown = None
         self._editing = None
         self._edits_error = ""
-        # {nivel 1..5: texto como lo escribe la planilla}, de las marcas de la
-        # secuencia: el cambio se guarda con la misma ortografia.
-        self._difficulty_names = {}
+        # {campo: {nivel: texto como lo escribe la planilla}}, de las marcas de
+        # la secuencia: el cambio se guarda con la misma ortografia.
+        self._level_names = {}
         self._click_targets = {}
         self._build()
         apply_ui_font(self, INFO_FONT_PX)
@@ -539,17 +583,20 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         # Clip de camara y SRC TC (solo marcas ubicadas con el EDL del armado).
         self.source = self._label(head)
         self.meta = self._label(head)
-        self.difficulty = DifficultyStrip()
-        set_custom_tooltip(self.difficulty, TOOLTIPS["difficulty"])
-        self.difficulty.picked.connect(self._on_difficulty)
-        head.addWidget(self.difficulty)
-        # "Sheet says Mid · edited", o el aviso si la planilla cambio despues.
-        self.difficulty_note = self._label(head)
+        # Dificultad y prioridad: {campo: {row, strip, note}}. La nota dice
+        # "Sheet says Mid · edited", o avisa si la planilla cambio despues.
+        self.levels = {}
+        for field, title, colors, defaults in LEVEL_FIELDS:
+            self.levels[field] = self._level_row(head, field, title, colors, defaults)
         # Cambio contra la corrida anterior de Shot Marks (color del tag).
         self.change = self._label(head)
         layout.addWidget(header)
 
-        body = QtWidgets.QVBoxLayout()
+        # Cuerpo con scroll: con un brief largo la ventana crecia mas alla de la
+        # pantalla y lo de abajo no se veia (Lega, 2026-12-14). Encabezado y
+        # pie quedan fijos; la barra aparece solo si no entra.
+        self._body_widget = QtWidgets.QWidget()
+        body = QtWidgets.QVBoxLayout(self._body_widget)
         body.setContentsMargins(margin, 12, margin, margin - 8)
         body.setSpacing(4)
         # Thumb de la planilla (solo marcas ubicadas desde thumbnails): se
@@ -600,7 +647,14 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.question_line.installEventFilter(self)
         questions_layout.addWidget(self.question_line)
         body.addWidget(self.questions_holder)
-        layout.addLayout(body)
+        self.scroll = QtWidgets.QScrollArea()
+        self.scroll.setFrameShape(QtWidgets.QFrame.NoFrame)
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.scroll.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.scroll.setStyleSheet(Style.SCROLLBAR)
+        self.scroll.setWidget(self._body_widget)
+        layout.addWidget(self.scroll, 1)
 
         # Pie fijo: numero de marca, cambios pendientes y Export Changes.
         bar = QtWidgets.QWidget()
@@ -621,7 +675,27 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         set_custom_tooltip(self.export, TOOLTIPS["export"])
         self.export.clicked.connect(self._export)
         row.addWidget(self.export)
+        self._footer_bar = bar
         layout.addWidget(bar)
+
+    def _level_row(self, layout, field, title, colors, defaults):
+        row = QtWidgets.QWidget()
+        line = QtWidgets.QHBoxLayout(row)
+        line.setContentsMargins(0, 0, 0, 0)
+        line.setSpacing(8)
+        label = QtWidgets.QLabel(title)
+        label.setStyleSheet("color: %s;" % Color.TEXT_DIM)
+        label.setFixedWidth(LEVEL_LABEL_WIDTH)
+        line.addWidget(label)
+        strip = LevelStrip(colors, defaults)
+        set_custom_tooltip(strip, TOOLTIPS[field])
+        strip.picked.connect(lambda name, f=field: self._on_level(f, name))
+        strip.reverted.connect(lambda f=field: self._on_level(f, (self._base or {}).get(f) or ""))
+        line.addWidget(strip)
+        line.addStretch(1)
+        layout.addWidget(row)
+        note = self._label(layout)
+        return {"row": row, "strip": strip, "note": note, "title": title, "defaults": defaults}
 
     def _label(self, layout):
         label = QtWidgets.QLabel()
@@ -706,11 +780,14 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
     def show_mark(self, info):
         """Muestra una marca. Si se estaba escribiendo en otra, lo escrito se
         guarda antes de cambiar (nada se pierde por apretar Next)."""
-        if self._base is not None and info.get("shot") != self._base.get("shot"):
+        other = self._base is None or info.get("shot") != self._base.get("shot")
+        if self._base is not None and other:
             self._commit_drafts()
         self._editing = None
         self._base = info
         self._render()
+        if other:
+            self.scroll.verticalScrollBar().setValue(0)
 
     def _render(self):
         edits = _edits_module()
@@ -769,6 +846,9 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
                 set_custom_tooltip(self.source, TOOLTIPS["edl_event"] % source["event"])
         self.source.setVisible(bool(source))
         meta = []
+        if _sheet_module().is_keyshot(info.get("keyshot")):
+            meta.append('<span style="color:%s; %s">&#9670; Keyshot</span>' % (
+                KEYSHOT_COLOR, semibold_css()))
         for field, label in (("status", "Status"), ("vendor", "Vendor"), ("scene", "Scene"),
                              ("category", "Category"), ("group", "Group")):
             if not info.get(field):
@@ -784,7 +864,8 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
             meta.append("%s %s" % (_dim(label), value))
         self.meta.setText(" &nbsp;&middot;&nbsp; ".join(meta))
         self.meta.setVisible(bool(meta))
-        self._paint_difficulty(info, editable)
+        for field in self.levels:
+            self._paint_level(field, info, editable)
         self._show_thumb(info)
         self.change.setText(_change_html(info.get("change"), info.get("changed") or {},
                                          info.get("change_reason"), info))
@@ -827,17 +908,22 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.export.setVisible(bool(pending))
         self._fit()
 
-    def _paint_difficulty(self, info, editable):
-        level = _sheet_module().difficulty_level
-        sheet_value = (self._base or {}).get("difficulty") or ""
-        shown = info.get("difficulty") or ""
-        visible = editable and bool(shown or self._difficulty_names)
-        self.difficulty.setVisible(visible)
-        edited = "difficulty" in info.get("edited", {})
+    def _paint_level(self, field, info, editable):
+        parts = self.levels[field]
+        level = _level_function(field)
+        sheet_value = (self._base or {}).get(field) or ""
+        shown = info.get(field) or ""
+        names_found = self._level_names.get(field, {})
+        # La prioridad se ve siempre que se pueda editar: la planilla puede
+        # tener la columna vacia y justamente se quiere cargarla desde aca.
+        visible = editable and bool(shown or names_found or field == "priority")
+        parts["row"].setVisible(visible)
+        edited = field in info.get("edited", {})
         note = ""
         if visible:
-            names = [self._difficulty_names.get(n, DEFAULT_DIFFICULTIES[n - 1]) for n in range(1, 6)]
-            self.difficulty.set_state(names, level(shown), level(sheet_value))
+            defaults = parts["defaults"]
+            names = [names_found.get(n, defaults[n - 1]) for n in range(1, len(defaults) + 1)]
+            parts["strip"].set_state(names, level(shown), level(sheet_value))
             if edited:
                 note = _dim("Sheet says %s &middot; " % (_escape(sheet_value) or "nothing")) + \
                     '<span style="color:%s">&#9998; edited</span>' % LOCAL_EDIT_COLOR
@@ -845,14 +931,14 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
                 # Un valor que no es un nivel conocido: se muestra tal cual.
                 note = _dim("Sheet says ") + _escape(shown)
         elif shown:
-            # Sin archivo de cambios (marca suelta): la dificultad, solo lectura.
-            note = _dim("Difficulty ") + _difficulty_html(shown)
-        if "difficulty" in info.get("conflict", {}):
+            # Sin archivo de cambios (marca suelta): el valor, solo lectura.
+            note = _dim(parts["title"] + " ") + _level_html(field, shown)
+        if field in info.get("conflict", {}):
             note += '<br><span style="color:%s">The sheet changed after your edit.</span>' % (
                 Color.WARNING_TEXT) + _dim(" You changed it from %s." % (
-                    _escape(info["conflict"]["difficulty"]) or "nothing"))
-        self.difficulty_note.setText(note)
-        self.difficulty_note.setVisible(bool(note))
+                    _escape(info["conflict"][field]) or "nothing"))
+        parts["note"].setText(note)
+        parts["note"].setVisible(bool(note))
 
     def _paint_note(self, field, parts, info, editable):
         value = info.get(field) or ""
@@ -914,12 +1000,30 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.thumb.setVisible(has_thumb)
         self.thumb_caption.setVisible(bool(path))
         self._thumb_gap.changeSize(0, 8 if path else 0)
-        if has_thumb:
-            width = WINDOW_WIDTH - 2 * Metric.WINDOW_MARGIN
-            self.thumb.setPixmap(QtGui.QPixmap.fromImage(image).scaledToWidth(
-                width, Qt.SmoothTransformation))
+        self._thumb_image = image if has_thumb else None
+        self._scale_thumb()
         if path:
             self.thumb_caption.setText(_located_html(info.get("located"), has_thumb))
+
+    def _scale_thumb(self):
+        if self._thumb_image is None:
+            return
+        # Al ancho de la ventana menos margenes y la barra de scroll, por si
+        # aparece: un pixmap mas ancho que el cuerpo quedaba cortado.
+        width = max(120, self.width() - 2 * Metric.WINDOW_MARGIN - Metric.SCROLLBAR_WIDTH)
+        if self.thumb.pixmap() is not None and not self.thumb.pixmap().isNull()                 and self.thumb.pixmap().width() == width:
+            return
+        self.thumb.setPixmap(QtGui.QPixmap.fromImage(self._thumb_image).scaledToWidth(
+            width, Qt.SmoothTransformation))
+
+    def resizeEvent(self, event):
+        super(ShotMarkInfoWindow, self).resizeEvent(event)
+        if (not self._resizing and self.isVisible() and event.spontaneous()
+                and event.size() != self._last_set):
+            # Lo hizo el usuario desde el borde: se respeta y se recuerda.
+            self._user_size = QtCore.QSize(event.size())
+            _save_window_size(self._user_size)
+        self._scale_thumb()
 
     def _fit(self):
         # Ancho fijo y alto segun el texto: una descripcion larga crece hacia
@@ -929,7 +1033,12 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         # devuelve el alto cacheado de la marca anterior. Medido en NKS 16:
         # sin esto, si Vendor/Category pasaba a dos lineas, la ventana quedaba
         # con el alto viejo, la descripcion recortada y restos del pie abajo.
-        self.setFixedWidth(WINDOW_WIDTH)
+        # Sin tamano fijo: el usuario la puede estirar desde el borde.
+        self.setMinimumSize(*WINDOW_MIN_SIZE)
+        self.setMaximumSize(16777215, 16777215)
+        width = self._user_size.width() if self._user_size is not None else WINDOW_WIDTH
+        if self.width() != width:
+            self._set_size(width, self.height())
         # Todos los layouts, no solo el de arriba: al abrir el editor dentro de
         # una caja de nota, el layout de la caja seguia con el alto de antes y
         # la ventana quedaba aplastada.
@@ -940,11 +1049,50 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
                 child.updateGeometry()
         self.layout().invalidate()
         self.layout().activate()
-        self.setFixedHeight(self.layout().totalHeightForWidth(self.width())
-                            if self.layout().hasHeightForWidth()
-                            else self.sizeHint().height())
+        # Alto natural = encabezado + cuerpo entero + pie; si no entra en la
+        # pantalla, se corta ahi y el cuerpo scrollea.
+        width = self.width()
+        body_layout = self._body_widget.layout()
+        body = (body_layout.totalHeightForWidth(width) if body_layout.hasHeightForWidth()
+                else self._body_widget.sizeHint().height())
+        header_layout = self._header.layout()
+        header = (header_layout.totalHeightForWidth(width) if header_layout.hasHeightForWidth()
+                  else self._header.sizeHint().height())
+        natural = header + body + self._footer_bar.sizeHint().height()
         if not self._placed:
             self._place()
+        if self._user_size is not None:
+            height = self._user_size.height()
+        else:
+            height = max(WINDOW_MIN_SIZE[1], min(natural, self._max_height()))
+        self._set_size(width, height)
+        if self._editing:
+            self.scroll.ensureWidgetVisible(self.note_boxes[self._editing]["editor"])
+
+    def _set_size(self, width, height):
+        self._resizing = True
+        self._last_set = QtCore.QSize(width, height)
+        try:
+            self.resize(width, height)
+        finally:
+            self._resizing = False
+
+    def _screen_area(self):
+        handle = self.windowHandle()
+        screen = handle.screen() if handle is not None else None
+        if screen is None:
+            main = hiero.ui.mainWindow()
+            if main is not None and main.windowHandle() is not None:
+                screen = main.windowHandle().screen()
+        if screen is None:
+            screen = QtWidgets.QApplication.primaryScreen()
+        return screen.availableGeometry()
+
+    def _max_height(self):
+        """Alto maximo: desde donde esta la ventana hasta el pie de la pantalla."""
+        area = self._screen_area()
+        top = max(self.y(), area.top())
+        return area.bottom() - top - SCREEN_MARGIN
 
     def _place(self):
         # Primera vez: arriba a la izquierda de la pantalla de NKS, como Shot
@@ -1017,8 +1165,8 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self._render()
         self._return_focus()
 
-    def _on_difficulty(self, name):
-        self._store("difficulty", name)
+    def _on_level(self, field, name):
+        self._store(field, name)
         self._render()
 
     def _add_question(self):
@@ -1183,13 +1331,13 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self._ends = _sheet_module().follow_ends(self._starts, ends, last_frame)
         self._index = None
         self._in_gap = False
-        self._difficulty_names = _difficulty_names(self._tags)
+        self._level_names = dict((field, _level_names(self._tags, field)) for field in self.levels)
         single = sum(1 for start, end in zip(self._starts, ends) if end <= start)
         if self._tags:
             logging.getLogger(LOGGER_NAME).info(
                 "Siguiendo %s: %d marcas, %d de un cuadro estiradas hasta la siguiente, "
                 "dificultades %s", sequence.name() if sequence is not None else "-",
-                len(self._tags), single, self._difficulty_names or "-")
+                len(self._tags), single, self._level_names.get("difficulty") or "-")
 
     def _on_sequence_changed(self, *args):
         try:
@@ -1240,10 +1388,17 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         super(ShotMarkInfoWindow, self).closeEvent(event)
 
 
-def _difficulty_names(tags):
-    """{nivel: texto} como lo escribe la planilla, de los tags de la secuencia."""
+def _level_function(field):
     sheet = _sheet_module()
-    key = sheet.meta_key("difficulty")
+    return sheet.priority_level if field == "priority" else sheet.difficulty_level
+
+
+def _level_names(tags, field):
+    """{nivel: texto} de un campo de niveles como lo escribe la planilla, de los
+    tags de la secuencia."""
+    sheet = _sheet_module()
+    key = sheet.meta_key(field)
+    level_of = _level_function(field)
     names = {}
     for tag in tags:
         try:
@@ -1253,10 +1408,32 @@ def _difficulty_names(tags):
             value = str(data.value(key)).strip()
         except Exception:
             continue
-        level = sheet.difficulty_level(value)
+        level = level_of(value)
         if level and level not in names:
             names[level] = value
     return names
+
+
+def _load_window_size():
+    """QSize guardado por el usuario, o None (alto automatico)."""
+    try:
+        with open(str(WINDOW_STATE), encoding="utf-8") as handle:
+            data = json.load(handle)
+        width, height = int(data["width"]), int(data["height"])
+        if width >= WINDOW_MIN_SIZE[0] and height >= WINDOW_MIN_SIZE[1]:
+            return QtCore.QSize(width, height)
+    except Exception:
+        pass
+    return None
+
+
+def _save_window_size(size):
+    try:
+        WINDOW_STATE.parent.mkdir(parents=True, exist_ok=True)
+        with open(str(WINDOW_STATE), "w", encoding="utf-8", newline="\n") as handle:
+            json.dump({"width": size.width(), "height": size.height()}, handle)
+    except Exception as exc:
+        logging.getLogger(LOGGER_NAME).warning("No se pudo guardar el tamano: %s", exc)
 
 
 def _escape(text):
@@ -1284,14 +1461,27 @@ STATUS_COLORS = {"omit": Color.ERROR_TEXT, "maybe_omit": Color.WARNING_TEXT}
 DIFFICULTY_COLORS = {1: "#4FC3A1", 2: "#8CC85A", 3: "#E8C547", 4: "#F2913D", 5: "#E5534B"}
 
 
-def _difficulty_html(text):
-    """La dificultad con un punto y el texto en el color de su nivel. Un valor
-    que no es un nivel conocido va como texto comun."""
-    level = _sheet_module().difficulty_level(text)
+# Dato, no estilo: el violeta del icono de marca de un keyshot (TagPurple,
+# #932C91 medido en NKS 17), aclarado para leerse sobre el fondo oscuro.
+KEYSHOT_COLOR = "#C861C6"
+# Dato, no estilo: lo urgente en rojo, lo que puede esperar apagado.
+PRIORITY_COLORS = {1: "#E5534B", 2: "#F2913D", 3: "#5FA8D3"}
+# Tiras de pildoras del encabezado: (campo, rotulo, colores, niveles por defecto).
+LEVEL_FIELDS = (
+    ("difficulty", "Difficulty", DIFFICULTY_COLORS, DEFAULT_DIFFICULTIES),
+    ("priority", "Priority", PRIORITY_COLORS, DEFAULT_PRIORITIES),
+)
+
+
+def _level_html(field, text):
+    """El valor con un punto y el texto en el color de su nivel. Un valor que
+    no es un nivel conocido va como texto comun."""
+    level = _level_function(field)(text)
+    colors = PRIORITY_COLORS if field == "priority" else DIFFICULTY_COLORS
     if level is None:
         return _escape(text)
     return '<span style="color:%s; %s">&#9679; %s</span>' % (
-        DIFFICULTY_COLORS[level], semibold_css(), _escape(text))
+        colors[level], semibold_css(), _escape(text))
 LOCATED_LABELS = {
     "auto": ("accepted automatically", Color.TEXT_DIM),
     "confirmed": ("confirmed by hand", Color.OK_TEXT),
@@ -1328,7 +1518,7 @@ CHANGE_TEXTS = {
 FIELD_LABELS = {"brief": "Brief", "description": "Description", "notes": "Notes",
                 "notes2": "Budget Alternative", "status": "Status", "scene": "Scene",
                 "vendor": "Vendor", "category": "Category", "group": "Group",
-                "difficulty": "Difficulty"}
+                "difficulty": "Difficulty", "priority": "Priority", "keyshot": "Keyshot"}
 # Textos largos: el anterior va debajo de su seccion, no en la linea de cambio.
 LONG_FIELDS = ("description", "brief", "notes", "notes2")
 

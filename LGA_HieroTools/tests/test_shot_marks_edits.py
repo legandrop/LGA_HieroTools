@@ -18,6 +18,15 @@ WHEN = "2026-11-04 10:00"
 
 class EditsTest(unittest.TestCase):
 
+    def test_prioridad_editable_sin_mayusculas(self):
+        data = edits.empty()
+        edit = edits.set_value(data, "S", 1, "priority", "", "1", author="a", when=WHEN)
+        self.assertEqual((edit["field"], edit["before"]), ("priority", ""))
+        # Volver a lo que dice la planilla (aunque cambien las mayusculas) borra el cambio.
+        self.assertIsNone(edits.set_value(data, "S", 1, "priority", "", "", author="a"))
+        edits.set_value(data, "S", 1, "priority", "2", "3", author="a", when=WHEN)
+        self.assertIsNone(edits.set_value(data, "S", 1, "priority", "2", "2", author="a"))
+
     def test_path_sin_version(self):
         path = edits.edits_path("T:/VFX-PROJA/PROJA_SUP/PROJA_Spotting_v10.hrox", "PROJA_Spotting_v10", "C:/tmp")
         self.assertEqual(os.path.basename(path), "PROJA_Spotting_ShotMarks_Edits.json")

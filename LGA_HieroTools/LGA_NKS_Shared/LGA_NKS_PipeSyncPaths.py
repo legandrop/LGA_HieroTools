@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPaths v1.03 | Lega
+  LGA_NKS_PipeSyncPaths v1.04 | Lega
 
   Helpers de rutas de PipeSync para LGA_HieroTools.
   Centraliza resolución de DB/cache por contexto (studio/client).
@@ -13,6 +13,8 @@ ____________________________________________________________________
   desarrollo (C:/Portable/LGA_PipeSync_2/...) cuando se corrió el PipeSync de
   dev, y no queremos que HieroTools lea/escriba ahí.
 
+  v1.04: Suma C:/Portable/LGA/ShotSync y C:/Portable/LGA_PipeSync en las rutas
+         Windows del runtime de ShotSync.
   v1.03: Expone rutas absolutas del runtime y scripts instalados de PipeSync;
          permite fijar el contexto de cada ruta durante una operación.
   v1.02: La cache del perfil client usa el layout instalado `PipeSync_Client/cacheClient`.
@@ -123,10 +125,12 @@ def _get_shotsync_runtime_paths(script_name, exists=os.path.isfile):
         roots = []
         if exe_path:
             roots.append(Path(exe_path).resolve().parent)
+        roots.append(Path("C:/Portable/LGA/ShotSync"))
         roots.append(Path("C:/Portable/LGA_ShotSync"))
         local_app_data = str(os.getenv("LOCALAPPDATA") or "").strip()
         if local_app_data:
             roots.append(Path(local_app_data) / "Programs" / "LGA" / "ShotSync")
+        roots.append(Path("C:/Portable/LGA_PipeSync"))
         roots.append(Path("C:/Portable/LGA_PipeSync_2"))
 
         for root in roots:

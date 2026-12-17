@@ -1,10 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_EditToolsPanel v3.16 | Lega
+  LGA_EditToolsPanel v3.18 | Lega
 
   Tools panel for Hiero / Nuke Studio
 
+  v3.18: Convert to DWAA lleva color propio, el verde de Delivery Apr del
+         Flow Panel, para distinguirlo del resto del panel.
+  v3.17: Nuevo boton Convert to DWAA, debajo de Check Frames, que llama a
+         LGA_NKS_ConvertToDWAA.py.
   v3.16: El tooltip de Fix Colorspaces dice que tambien pasa los MXF del
          timeline a Video Range y Rec.709.
   v3.15: Arrastrar una o varias carpetas de shot al panel abre Import Shot
@@ -92,6 +96,11 @@ TOOLTIP_FIX_ZOMBIES = (
     "Revisa todos los clips del timeline y arregla los que quedaron sin Properties "
     "ni metadata (su ficha del bin quedo huerfana), haciendoles un self replace. "
     "Los que estan offline hay que arreglarlos a mano con Replace Clip"
+)
+TOOLTIP_CONVERT_TO_DWAA = (
+    "Convierte a DWAA 45 las secuencias EXR de los clips seleccionados, en su misma carpeta, "
+    "y borra los originales cuando cada conversion termina bien. Sirve para liberar disco.\n"
+    "No cambia el espacio de color. Los suma a la Transcode Queue y abre su ventana"
 )
 import importlib.util
 import importlib.machinery
@@ -373,6 +382,10 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
             ("Self ReplaceClip", self.execute_SelfReplaceClip, "#4a4329", None, "Reemplaza el clip seleccionado por su propio media para reconstruir su relacion con el bin, conservando trims y color"),
             ("Fix Zombies", self.execute_FixZombieClips, "#4a4329", None, TOOLTIP_FIX_ZOMBIES),
             ("Check Frames", self.check_frames, "#4a4329", None, "Revisa los clips seleccionados para ver si tienen frames faltantes o corruptos"),
+            # Color propio, distinto a las familias del panel: es el unico boton
+            # que borra originales. Es el verde de "Delivery Apr" del Flow Panel
+            # (codigo `apr` de LGA_NKS_Flow_Status_Config.TASK_STATUS_CATALOG).
+            ("Convert to DWAA", self.convert_to_dwaa, "#266612", None, TOOLTIP_CONVERT_TO_DWAA),
             (
                 "Clear Tag",
                 self.run_clear_tag_script,
@@ -1348,6 +1361,10 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
     # Nuevo metodo para ejecutar LGA_NKS_mediaMissingFrames.py
     def check_frames(self):
         self.execute_external_script("LGA_NKS_mediaMissingFrames.py")
+
+    ###### Convert to DWAA
+    def convert_to_dwaa(self):
+        self.execute_external_script("LGA_NKS_ConvertToDWAA.py")
 
     #### Clear Tag - Movido desde Flow Rev Panel
     def run_clear_tag_script(self):

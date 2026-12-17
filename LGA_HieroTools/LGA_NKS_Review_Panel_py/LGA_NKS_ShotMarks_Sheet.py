@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Sheet v1.19 | Lega
+  LGA_NKS_ShotMarks_Sheet v1.21 | Lega
 
   Nucleo sin host de Shot Marks: lee una planilla (xlsx o csv),
   detecta la fila de encabezado y las columnas de shot y timecode,
@@ -13,6 +13,14 @@ ____________________________________________________________________
   los sharedStrings), sin openpyxl: NKS no lo trae, y asi una
   planilla de cientos de MB por las imagenes se lee en segundos.
 
+  v1.21: Columna de keyshot (rol keyshot, se sugiere "Key Shot"): viaja a
+         cada marca, cuenta como cambio y se busca. is_keyshot dice si la
+         celda marca el shot como keyshot ("Keyshot", "Yes", "x", "1").
+  v1.20: Columna de prioridad (rol priority): viaja a cada marca, cuenta
+         como cambio y se busca. Se sugiere la columna Paquete (antes que
+         Prioridad): en la planilla real la prioridad de entrega es el
+         numero de paquete, 1, 2 o 3. priority_level lleva el texto a ese
+         nivel ("2", "2.0") para pintarlo y editarlo en la ventana.
   v1.19: Una marca por clip: with_clip_ranges toma el rango de cada clip
          del timeline cuyo nombre (o archivo) es el shot o empieza con el
          shot ("PROJA_010_0100_EditRef"), como columnas de TC nuevas, y
@@ -161,6 +169,15 @@ VENDOR_HEADERS = ("vendor", "proveedor")
 CATEGORY_HEADERS = ("shotcategory", "category", "categoria", "type", "vfxtype", "tipovfx")
 # Grupo de shots de la planilla (bloque, set o personaje: "TRAIN", "STATION").
 GROUP_HEADERS = ("grupo", "group", "shotgroup", "vfxgroup")
+KEYSHOT_HEADERS = ("keyshot", "keyshots", "shotkey", "hero", "heroshot")
+# Celdas que NO marcan keyshot aunque tengan texto.
+KEYSHOT_NO = ("no", "n", "false", "0", "-", "none", "nokeyshot")
+# Paquete primero: en la planilla real la prioridad es el paquete de entrega
+# (1, 2, 3) y la columna Prioridad, con otro desplegable, esta vacia (Lega,
+# 2026-12-14). Si no hay Paquete, se toma una columna de prioridad.
+PRIORITY_HEADERS = ("paquete", "package", "prioridad", "priority", "prio", "shotpriority")
+# Niveles de prioridad: 1 (lo primero) a PRIORITY_MAX.
+PRIORITY_MAX = 3
 DIFFICULTY_HEADERS = ("dificultad", "difficulty", "shotdifficulty", "complejidad", "complexity")
 # Texto normalizado (sin espacios ni simbolos) -> nivel de 1 a 5. Medido en una
 # planilla real: Very Easy, Easy, mid, hard y Very hard, con mayusculas mezcladas.
@@ -186,16 +203,17 @@ OMIT_TOKENS = ("omit", "omitted", "cbb", "removed")
 MAYBE_TOKENS = ("posible", "possible", "maybe", "tentative")
 
 ROLES = ("shot", "tc_in", "tc_out", "episode", "status", "note", "notes", "notes2",
-         "description", "scene", "vendor", "category", "group", "difficulty", "thumb", "located",
-         "clip")
+         "description", "scene", "vendor", "category", "group", "difficulty", "priority", "keyshot",
+         "thumb", "located", "clip")
 # Roles que viajan como texto a cada marca, para la ventana de info.
 INFO_ROLES = ("status", "description", "notes", "notes2", "comments", "scene", "vendor",
-              "category", "group", "difficulty", "episode", "thumb", "located", "clip")
+              "category", "group", "difficulty", "priority", "keyshot", "episode", "thumb", "located",
+              "clip")
 # Campos que, si cambian entre una corrida y la siguiente, pintan la marca de
 # amarillo. El TC no esta: un shot que se movio es un cambio de corte, no de
 # planilla. Thumb, nivel de ubicacion y clip tampoco: salen de Shot Marks.
 CHANGE_FIELDS = ("brief", "description", "notes", "notes2", "status", "scene", "vendor",
-                 "category", "group", "difficulty")
+                 "category", "group", "difficulty", "priority", "keyshot")
 # Lo que comparaban las marcas de antes de la v1.09, que no guardan la key
 # compared: un campo que no existia no cuenta como cambio.
 LEGACY_CHANGE_FIELDS = ("brief", "description", "status", "scene", "vendor", "category")
@@ -218,6 +236,8 @@ _ROLE_HEADERS = {
     "category": CATEGORY_HEADERS,
     "group": GROUP_HEADERS,
     "difficulty": DIFFICULTY_HEADERS,
+    "priority": PRIORITY_HEADERS,
+    "keyshot": KEYSHOT_HEADERS,
     "thumb": THUMB_HEADERS,
     "located": LOCATED_HEADERS,
     "clip": CLIP_HEADERS,
@@ -941,8 +961,8 @@ def mark_index_at(starts, ends, frame):
 # Campos donde busca Find Shot Mark. El orden decide que campo se informa
 # cuando el texto aparece en varios: el shot primero.
 SEARCH_FIELDS = ("shot", "description", "brief", "notes", "notes2", "comments", "status",
-                 "vendor", "scene", "category", "group", "difficulty", "episode", "tc_in",
-                 "tc_out", "clip")
+                 "vendor", "scene", "category", "group", "difficulty", "priority", "keyshot",
+                 "episode", "tc_in", "tc_out", "clip")
 
 
 def search_text(text):
@@ -1369,6 +1389,28 @@ def difficulty_level(text):
         return DIFFICULTY_LEVELS[norm]
     if norm.isdigit() and 1 <= int(norm) <= 5:
         return int(norm)
+    return None
+
+
+def is_keyshot(text):
+    """True si la celda de la columna Key Shot marca el shot como keyshot:
+    cualquier texto ("Keyshot", "Yes", "x") salvo vacio o un no explicito."""
+    norm = normalize_header(text)
+    return bool(norm) and norm not in KEYSHOT_NO
+
+
+def priority_level(text):
+    """Nivel de 1 a PRIORITY_MAX de una celda de prioridad (paquete), o None.
+
+    Acepta el numero suelto, tambien como lo guarda Excel ("2.0"). Un 0 o
+    cualquier otro texto no es un nivel: la ventana lo muestra tal cual."""
+    text = str(text or "").strip()
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if value.is_integer() and 1 <= int(value) <= PRIORITY_MAX:
+        return int(value)
     return None
 
 

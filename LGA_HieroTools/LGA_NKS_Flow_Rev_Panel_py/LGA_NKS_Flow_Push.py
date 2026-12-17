@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.24 | Lega
+  LGA_NKS_Flow_Push v4.25 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.25: Dispara Dual-Write silencioso en segundo plano hacia shotsync-gateway
+         en contexto Studio con los flow_ids exactos y staging síncrono de
+         ReviewPic_Cache/extra_images antes de la limpieza en finally.
   v4.24: Si alguna imagen no llega a la nota, ReviewPic_Cache ya no se
          borra (antes se borraba igual y la captura se perdia). El timeout
          del conector suma 15 s por imagen para sus reintentos de subida.
@@ -213,6 +216,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_push_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     get_status_translation,
     get_task_status_dict,
@@ -2458,6 +2462,21 @@ class Worker(QRunnable):
 
             if result["success"]:
                 debug_print("Worker: Operación de red completada exitosamente")
+                # Dual-Write silencioso ANTES de que finally borre ReviewPic_Cache
+                flow_ids = result.get("flow_ids")
+                if isinstance(flow_ids, dict):
+                    all_push_imgs = list(self.review_images or []) + list(
+                        self.extra_images or []
+                    )
+                    enqueue_dual_write(
+                        "push",
+                        {
+                            "flow_ids": flow_ids,
+                            "review_images": list(self.review_images or []),
+                            "extra_images": list(self.extra_images or []),
+                        },
+                        temp_files=all_push_imgs if all_push_imgs else None,
+                    )
                 # Verificar si hay información sobre imágenes adjuntadas en el resultado
                 if "images_attached" in result:
                     images_attached = result["images_attached"]

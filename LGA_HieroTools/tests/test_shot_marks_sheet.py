@@ -243,6 +243,30 @@ class ShotMarksSheetTests(unittest.TestCase):
         for text in ("", "?", "9", "TBD"):
             self.assertIsNone(sheet.difficulty_level(text))
 
+    def test_priority_column_and_levels(self):
+        # Paquete le gana a Prioridad: en la planilla real la prioridad es el paquete.
+        columns = sheet.detect_columns(["VFX SHOT NAME", "Prioridad", "Dificultad", "Paquete"])
+        self.assertEqual(columns["priority"], 3)
+        self.assertEqual(sheet.detect_columns(["SHOTNAME", "Priority"])["priority"], 1)
+        self.assertIsNone(sheet.detect_columns(["SHOTNAME", "BRIEF"])["priority"])
+        self.assertEqual([sheet.priority_level(t) for t in ("1", "2", "3", "2.0", " 3 ")],
+                         [1, 2, 3, 2, 3])
+        for text in ("", "0", "4", "1.5", "MAX PRIO", "?"):
+            self.assertIsNone(sheet.priority_level(text))
+        self.assertIn("priority", sheet.CHANGE_FIELDS)
+        self.assertIn("priority", sheet.SEARCH_FIELDS)
+
+    def test_keyshot_column(self):
+        columns = sheet.detect_columns(["VFX SHOT NAME", "Tags", "Key Shot", "Netflix type"])
+        self.assertEqual(columns["keyshot"], 2)
+        self.assertIsNone(sheet.detect_columns(["SHOTNAME", "BRIEF"])["keyshot"])
+        for text in ("Keyshot", "keyshot", "Yes", "x", "1"):
+            self.assertTrue(sheet.is_keyshot(text), text)
+        for text in ("", None, "No", "0", "-", "false"):
+            self.assertFalse(sheet.is_keyshot(text), text)
+        self.assertIn("keyshot", sheet.CHANGE_FIELDS)
+        self.assertIn("keyshot", sheet.SEARCH_FIELDS)
+
     def test_shot_column_with_most_full_names_wins(self):
         headers = ["VFX SHOT NAME", "SHOT NAME", "STATUS"]
         rows = [(4, ["PROJA_001_010", "PROJA_001_010", "WIP"]),

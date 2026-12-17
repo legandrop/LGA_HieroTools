@@ -37,8 +37,11 @@ class ShotSyncBinaryLookupTests(unittest.TestCase):
             cands,
             [
                 r"D:\Custom\ShotSync.exe",
+                r"C:\Portable\LGA\ShotSync\ShotSync.exe",
                 r"C:\Portable\LGA_ShotSync\ShotSync.exe",
                 r"C:\Users\u\AppData\Local\Programs\LGA\ShotSync\ShotSync.exe",
+                r"C:\Portable\LGA_ShotSync\build\ShotSync.exe",
+                r"C:\Portable\LGA_PipeSync\build\ShotSync.exe",
                 r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe",
             ],
         )
@@ -49,6 +52,43 @@ class ShotSyncBinaryLookupTests(unittest.TestCase):
             cands,
             ["/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync"],
         )
+
+    def test_binary_candidates_reads_shotsync_json_registry_macos_and_windows(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            mac_reg = Path(tmp) / "Library" / "Application Support" / "LGA" / "ShotSync.json"
+            mac_reg.parent.mkdir(parents=True, exist_ok=True)
+            mac_reg.write_text(
+                json.dumps({"executable": "/Users/test/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync"}),
+                encoding="utf-8",
+            )
+            mac_cands = sp_cli.get_shotsync_binary_candidates(
+                environ={"HOME": tmp},
+                platform_name="darwin",
+            )
+            self.assertEqual(
+                mac_cands[0],
+                "/Users/test/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync",
+            )
+            self.assertIn("/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync", mac_cands)
+
+            win_reg = Path(tmp) / "LGA" / "ShotSync.json"
+            win_reg.parent.mkdir(parents=True, exist_ok=True)
+            win_reg.write_text(
+                json.dumps({"executable": r"D:\Apps\LGA ShotSync\ShotSync.exe"}),
+                encoding="utf-8",
+            )
+            win_exe = sp_cli.read_shotsync_registry_executable(
+                environ={"APPDATA": r"C:\Users\u\AppData\Roaming"},
+                platform_name="win32",
+                read_text_fn=lambda p: win_reg.read_text(encoding="utf-8") if p.endswith(r"LGA\ShotSync.json") else "",
+            )
+            self.assertEqual(win_exe, r"D:\Apps\LGA ShotSync\ShotSync.exe")
+            win_cands = sp_cli.get_shotsync_binary_candidates(
+                environ={"SHOTSYNC_EXE": r"D:\Env\ShotSync.exe"},
+                platform_name="win32",
+                registry_executable=win_exe,
+            )
+            self.assertEqual(win_cands[:2], [r"D:\Env\ShotSync.exe", r"D:\Apps\LGA ShotSync\ShotSync.exe"])
 
     def test_find_shotsync_binary_picks_first_existing(self):
         env = {"LOCALAPPDATA": r"C:\Users\u\AppData\Local"}

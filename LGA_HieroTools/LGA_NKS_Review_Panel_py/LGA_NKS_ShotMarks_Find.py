@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Find v1.05 | Lega
+  LGA_NKS_ShotMarks_Find v1.07 | Lega
 
   Find Shot Mark: Shift+Click en Shot Marks del panel Review. Una
   ventanita con un campo de texto que busca entre las marcas de Shot
@@ -23,6 +23,8 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Find.log.
 
+  v1.07: Busca tambien en Keyshot ("found in Keyshot").
+  v1.06: Busca tambien en la prioridad ("found in Priority").
   v1.05: Busca tambien en Group ("found in Group"). El clip se informa como
          "Clip": en una marca por clip es el del timeline, no uno de camara.
   v1.04: Notes 2 se muestra como Budget Alternative.
@@ -85,6 +87,7 @@ FIELD_LABELS = {"shot": "Shot name", "description": "Description", "brief": "Bri
                 "notes": "Notes", "notes2": "Budget Alternative", "comments": "Comments",
                 "status": "Status", "vendor": "Vendor", "scene": "Scene",
                 "category": "Category", "group": "Group", "difficulty": "Difficulty",
+                "priority": "Priority", "keyshot": "Keyshot",
                 "episode": "Episode",
                 "tc_in": "REC TC IN",
                 "tc_out": "REC TC OUT", "clip": "Clip"}

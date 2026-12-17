@@ -1,6 +1,6 @@
 <p>
   <span style="font-size:1.6em;font-weight:700;line-height:1;">LGA HIERO TOOLS</span><br>
-  <span style="font-style:italic;line-height:1;">Lega | v4.029</span><br>
+  <span style="font-style:italic;line-height:1;">Lega | v4.030</span><br>
 </p>
 <br clear="left">
 
@@ -337,6 +337,8 @@ indicators.
   Scans every clip in the timeline and repairs the broken ones (no Properties, no metadata, Reconnect Media does nothing) with a self replace. Offline ones are listed so you can fix them with Replace Clip.
 - **Check Frames**  
   Checks selected clips for missing or corrupted frames.
+- **Convert to DWAA**  
+  Converts the EXR sequences of the selected clips to DWAA 45 in place and deletes the originals once each conversion finishes OK, to free disk space. The color space is not touched. Jobs go to the Transcode Queue, which opens by itself; sequences that are already DWAA are skipped. Windows only. See [Docu_ConvertToDWAA.md](LGA_HieroTools/docs/Docu_ConvertToDWAA.md).
 - **Clear Tag**
   Removes all tags from the selected clips.
 
@@ -361,15 +363,18 @@ opening related Nuke scripts.
 - **Next Mark**
   Click: jumps to the next Shot Mark and shows its sheet info: shot,
   REC TC in and out, duration, status, difficulty (colored from green, very
-  easy, to red, very hard), vendor, scene, category, description
+  easy, to red, very hard), priority (the delivery package, 1 in red to 3), vendor, scene, category, description
   and brief, with the Notes and Budget Alternative columns highlighted on top
   when the shot has them, and the comments left on the shot's row of the sheet
   (Google Sheets or Excel), with their replies. It is a single small window that updates on every jump and does
-  not take the keyboard focus. While it is open it follows the playhead:
+  not take the keyboard focus; when the brief is long, its body scrolls.
+  Keyshots (the Key Shot column of the sheet) get a purple mark and a
+  purple "Keyshot" in the window. Drag
+  its border to resize it: the size is kept for the next time. While it is open it follows the playhead:
   scrubbing or playing into another Shot Mark shows that shot. The vendor is
   shown in its PipeSync color.
   You can also make changes from it without leaving Nuke Studio: click a
-  difficulty to change it, click Notes or Budget Alternative to edit them (or
+  difficulty or a priority to change it, click Notes or Budget Alternative to edit them (or
   add them from the dashed box), and ask a question about the shot. Changes are
   saved on your computer next to the project, never in the sheet, and are
   marked EDITED with what the sheet says. **Export Changes...** saves every

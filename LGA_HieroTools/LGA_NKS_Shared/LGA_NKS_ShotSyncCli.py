@@ -1,10 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.00 | Lega
+  LGA_NKS_ShotSyncCli v1.01 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
-  (`ShotSync.exe`) para operar en modo `ShotSync` sin `shotgun_api3`.
+  (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
 
   Subcomandos soportados:
     - `--session-info [--context studio|client]`
@@ -12,11 +12,15 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.01: Lee `ShotSync.json` del registro compartido LGA (macOS y Windows),
+         normaliza rutas Windows con `ntpath` para compatibilidad multiplataforma
+         y suma rutas de instalacion estandar en Windows.
 ____________________________________________________________________
 """
 
 from dataclasses import dataclass, field
 import json
+import ntpath
 import os
 import subprocess
 import sys
@@ -161,26 +165,101 @@ def _normalize_context(context: Optional[str]) -> str:
     return "client" if value == "client" else "studio"
 
 
+def get_shotsync_registry_path(
+    environ: Optional[Dict[str, str]] = None,
+    platform_name: Optional[str] = None,
+) -> Optional[str]:
+    """Devuelve la ruta esperada de `ShotSync.json` segun plataforma."""
+    plat = str(sys.platform if platform_name is None else platform_name)
+    use_host_fallback = environ is None
+    env = os.environ if environ is None else environ
+
+    if plat.startswith("win"):
+        app_data = str(env.get("APPDATA", "") or "").strip()
+        if not app_data and use_host_fallback:
+            app_data = ntpath.join(os.path.expanduser("~"), "AppData", "Roaming")
+        if not app_data:
+            return None
+        return ntpath.join(app_data, "LGA", "ShotSync.json")
+
+    if plat == "darwin":
+        home = str(env.get("HOME", "") or "").strip()
+        if not home and use_host_fallback:
+            home = os.path.expanduser("~")
+        if not home:
+            return None
+        return os.path.join(home, "Library", "Application Support", "LGA", "ShotSync.json")
+
+    xdg_cfg = str(env.get("XDG_CONFIG_HOME", "") or "").strip()
+    if xdg_cfg:
+        return os.path.join(xdg_cfg, "LGA", "ShotSync.json")
+    home = str(env.get("HOME", "") or "").strip()
+    if not home and use_host_fallback:
+        home = os.path.expanduser("~")
+    if not home:
+        return None
+    return os.path.join(home, ".config", "LGA", "ShotSync.json")
+
+
+def read_shotsync_registry_executable(
+    environ: Optional[Dict[str, str]] = None,
+    platform_name: Optional[str] = None,
+    read_text_fn: Optional[Callable[[str], str]] = None,
+) -> Optional[str]:
+    """Lee el campo `executable` desde `ShotSync.json` si existe y es valido."""
+    reg_path = get_shotsync_registry_path(environ=environ, platform_name=platform_name)
+    if not reg_path:
+        return None
+    try:
+        if read_text_fn is not None:
+            raw_text = read_text_fn(reg_path)
+        else:
+            if not os.path.isfile(reg_path):
+                return None
+            with open(reg_path, "r", encoding="utf-8-sig") as handle:
+                raw_text = handle.read()
+        data = json.loads(raw_text)
+        if not isinstance(data, dict):
+            return None
+        exe = str(data.get("executable") or "").strip()
+        return exe or None
+    except Exception:
+        return None
+
+
 def get_shotsync_binary_candidates(
     environ: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
+    registry_executable: Optional[str] = None,
 ) -> List[str]:
     """Devuelve candidatos al binario `ShotSync.exe` / `LGA ShotSync` en orden."""
     env = os.environ if environ is None else environ
-    plat = sys.platform if platform_name is None else platform_name
+    plat = str(sys.platform if platform_name is None else platform_name)
+    is_win = plat.startswith("win")
     candidates: List[str] = []
 
     env_exe = str(env.get(ENV_SHOTSYNC_EXE, "") or "").strip()
     if env_exe:
         candidates.append(env_exe)
 
-    if str(plat).startswith("win"):
+    reg_exe = (
+        str(registry_executable).strip()
+        if registry_executable is not None
+        else read_shotsync_registry_executable(environ=environ, platform_name=plat)
+    )
+    if reg_exe:
+        candidates.append(reg_exe)
+
+    if is_win:
+        candidates.append(r"C:\Portable\LGA\ShotSync\ShotSync.exe")
         candidates.append(r"C:\Portable\LGA_ShotSync\ShotSync.exe")
         local_app_data = str(env.get("LOCALAPPDATA", "") or "").strip()
         if local_app_data:
             candidates.append(
-                os.path.join(local_app_data, "Programs", "LGA", "ShotSync", "ShotSync.exe")
+                ntpath.join(local_app_data, "Programs", "LGA", "ShotSync", "ShotSync.exe")
             )
+        candidates.append(r"C:\Portable\LGA_ShotSync\build\ShotSync.exe")
+        candidates.append(r"C:\Portable\LGA_PipeSync\build\ShotSync.exe")
         candidates.append(r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe")
     elif plat == "darwin":
         candidates.append("/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync")
@@ -188,7 +267,11 @@ def get_shotsync_binary_candidates(
     deduped: List[str] = []
     seen = set()
     for path in candidates:
-        norm = os.path.normcase(os.path.normpath(path))
+        norm = (
+            ntpath.normcase(ntpath.normpath(path))
+            if is_win
+            else os.path.normcase(os.path.normpath(path))
+        )
         if norm not in seen:
             seen.add(norm)
             deduped.append(path)
@@ -199,9 +282,14 @@ def find_shotsync_binary(
     exists: Callable[[str], bool] = os.path.isfile,
     environ: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
+    registry_executable: Optional[str] = None,
 ) -> Optional[str]:
     """Busca el ejecutable de ShotSync respetando el orden canonico."""
-    for candidate in get_shotsync_binary_candidates(environ=environ, platform_name=platform_name):
+    for candidate in get_shotsync_binary_candidates(
+        environ=environ,
+        platform_name=platform_name,
+        registry_executable=registry_executable,
+    ):
         if candidate and exists(candidate):
             return candidate
     return None
@@ -275,7 +363,7 @@ def _run_shotsync_process(
     if not exe:
         checked = ", ".join(get_shotsync_binary_candidates())
         raise ShotSyncCliError(
-            f"No se encontro ShotSync.exe. Rutas verificadas: {checked}",
+            f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
             action=action,
             error_code="binary_not_found",
         )
@@ -337,7 +425,7 @@ def get_session_info(
     if not resolved_exe:
         checked = ", ".join(get_shotsync_binary_candidates())
         raise ShotSyncCliError(
-            f"No se encontro ShotSync.exe. Rutas verificadas: {checked}",
+            f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
             action="session_info",
             error_code="binary_not_found",
         )
