@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.25 | Lega
+  LGA_NKS_Flow_Push v4.26 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.26: El log anota los handles del proceso y los hilos de Python al
+         empezar el Push y al terminar cada Worker ([Handles]), para
+         rastrear la fuga de handles de NKS (docs/Docu_Fuga_Handles.md).
   v4.25: Dispara Dual-Write silencioso en segundo plano hacia shotsync-gateway
          en contexto Studio con los flow_ids exactos y staging síncrono de
          ReviewPic_Cache/extra_images antes de la limpieza en finally.
@@ -397,6 +400,16 @@ def debug_print(*message, level="info"):
             script_start_time = time.time()
         relative_time = time.time() - script_start_time
         print(f"[{relative_time:.3f}s] {msg}")
+
+
+def _handles_log_text():
+    """Handles e hilos del proceso para el log (rastreo de la fuga). Nunca falla."""
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_stats
+
+        return process_stats()
+    except Exception:
+        return "handles=?"
 
 
 def debug_resumen_print(message):
@@ -2508,6 +2521,7 @@ class Worker(QRunnable):
             # Cerrar la conexión a la base de datos
             if db_manager:
                 db_manager.close()
+            debug_print(f"[Handles] fin Push (Worker {self.base_name}): {_handles_log_text()}")
 
             # Borrar imagenes SOLO si se completó exitosamente, todas llegaron
             # a la nota y el usuario lo solicitó. Si alguna no subió, la
@@ -3630,6 +3644,7 @@ def push_from_selected_clips(
         bool: True si se inició la operación exitosamente, False si se canceló o hubo error
     """
     debug_print(f"push_from_selected_clips iniciado: estado='{button_name}'")
+    debug_print(f"[Handles] inicio Push: {_handles_log_text()}")
 
     is_valid, error_text, _state = validate_push_preflight()
     if not is_valid:

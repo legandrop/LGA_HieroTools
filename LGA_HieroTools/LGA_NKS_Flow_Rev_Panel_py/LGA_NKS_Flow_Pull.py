@@ -1,11 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.86 | Lega
+  LGA_NKS_Flow_Pull v3.87 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
+
+  v3.87: El log anota los handles del proceso y los hilos de Python al
+         empezar y al terminar el Pull ([Handles]), para rastrear la fuga
+         de handles de NKS (docs/Docu_Fuga_Handles.md).
 
   v3.86: El tag rojo "Version Mismatch" ya no se borra y se vuelve a poner
          en cada Pull: se deja si ya esta igual (misma version de Flow y
@@ -845,6 +849,16 @@ def debug_print(*message):
 
 _FLOW_PULL_WINDOW_REGISTRY_ATTR = "_LGA_HIEROTOOLS_FLOW_PULL_WINDOWS"
 _FLOW_PULL_WINDOW_UPDATER_ATTR = "_LGA_HIEROTOOLS_UPDATE_FLOW_PULL_WINDOWS_AFTER_PUSH"
+
+
+def _handles_log_text():
+    """Handles e hilos del proceso para el log (rastreo de la fuga). Nunca falla."""
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_stats
+
+        return process_stats()
+    except Exception:
+        return "handles=?"
 
 
 def _flow_pull_window_registry():
@@ -1948,6 +1962,7 @@ class GUI_Table(QtWidgets.QDialog):
             # se movio en el timeline o cambio su flag en PipeSync no es un
             # "cambio" para el Pull, y el marker igual tiene que quedar bien.
             pintar_markers_keyshot()
+            debug_print(f"[Handles] fin Pull: {_handles_log_text()}")
 
             def show_pull_results():
                 self.update_title()
@@ -4408,6 +4423,7 @@ def FPT_Hiero(force_all_clips=False):
     # Reiniciar el tiempo de inicio para cada ejecución del pull
     script_start_time = time.time()
     debug_print("Iniciando ejecución del pull...")
+    debug_print(f"[Handles] inicio Pull: {_handles_log_text()}")
     is_valid, error_text, _state = validate_pull_preflight()
     if not is_valid:
         debug_print(f"Preflight Pull falló:\n{error_text}")
