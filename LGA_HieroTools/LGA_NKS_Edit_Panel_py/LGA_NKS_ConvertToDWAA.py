@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ConvertToDWAA v1.04 | Lega
+  LGA_NKS_ConvertToDWAA v1.05 | Lega
 
   Convierte a DWAA las secuencias EXR de los clips seleccionados en el
   timeline, en su misma carpeta, y borra los originales al terminar bien.
@@ -16,6 +16,12 @@ ____________________________________________________________________
 
   Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
 
+  v1.05: Los jobs entran a la Transcode Queue en pausa (flag start_paused):
+         encolar no mueve originales, no convierte ni hace rescan hasta que
+         Lega aprieta Play en la ventana de la cola. Pedido de Lega: juntar
+         todos los clips sin olvidarse de ninguno y convertir despues, con
+         Studio recien abierto (tras un Convert, NKS queda lento hasta
+         reiniciar; ver docs/Docu_Fuga_Handles.md).
   v1.04: El log anota los handles del proceso y los hilos de Python al
          empezar y al terminar el refresh de clips de cada carpeta
          ([Handles]), para rastrear la fuga de handles de NKS
@@ -377,7 +383,14 @@ class ConvertCoordinator(QtCore.QObject):
             "channels": "all",
             "pixel_aspect_ratio": None,
         }
-        flags = {"test_mode": False, "move_originals": True, "delete_originals": True}
+        # start_paused: el job espera el Play de la Transcode Queue. Encolar no
+        # mueve originales ni convierte; Lega junta los clips y arranca despues.
+        flags = {
+            "test_mode": False,
+            "move_originals": True,
+            "delete_originals": True,
+            "start_paused": True,
+        }
         # Un enqueue por shot: la columna Shot de la cola sale del shot_name del lote.
         for item in items:
             row_i = int(self.state.get("row_seq", 0)) + 1

@@ -13,6 +13,52 @@ andaba bien un rato. Medido desde afuera del proceso (sin tocar NKS):
   Thread ~220, File ~125 (sólo ~50 de disco: logs, la base de PipeSync, un
   puñado de EXR/MOV del timeline). No es una fuga de archivos abiertos.
 
+## Lo que sí explica la lentitud: el caché de NKS en ciclo (2026-12-17)
+
+La cantidad de handles resultó ser un indicador de cuánto media tiene cargado
+NKS, no la causa: una sesión con 41.000 handles andaba mejor que otra con
+28.000. Lo que coincide con «se congela todo» es esto, medido desde afuera en
+las dos sesiones que se degradaron:
+
+- **Estado sano:** la memoria privada de NKS se queda fija en ~67 GB (el caché
+  de reproducción reservado) y la memoria en uso sube y baja adentro de eso.
+- **Estado roto:** a cada acción (mover el cabezal, cambiar de pestaña) NKS
+  reserva los ~58 GB, carga cuadros a ~1,1 GB/s durante 3 a 8 s usando ~3,5
+  núcleos y **suelta todo** (la privada cae a ~9 GB). Nada queda cacheado y cada
+  acción repite el ciclo. Las trabas de «NKS trabado» del BurnIn caen adentro
+  de esos ciclos. En reposo no hay ciclos (0 CPU), por eso parece que «anda»
+  hasta que se lo toca.
+- **Lo dispara un Convert to DWAA.** En las dos sesiones el ciclo arrancó
+  durante o 1 a 3 min después del Convert (en la segunda, a las 15:14:23, al
+  terminar de escribir los 524 cuadros de un clip), y antes no estaba aunque
+  ya hubiera 41.000 handles. Un Pull que cambia ~110 versiones da ciclos
+  parecidos pero NKS se estabiliza a los pocos minutos; tras el Convert no.
+- **Es global.** Lega probó en otro timeline, lejos de los clips convertidos, y
+  sigue igual de mal. No es el media de esos clips: NKS entero queda en el ciclo
+  hasta reiniciarlo.
+- **No es falta de RAM** (140 GB libres de 192) ni código LGA que quede
+  corriendo: la Transcode Queue no deja timers ni procesos al terminar, el
+  refresh hace solo `clip.rescan()` (0 handles) y el BurnIn no reacciona
+  («ultima actividad del efecto: ninguna» en todas las trabas).
+- **Hipótesis abierta:** la conversión mueve los originales a `Originals/` y
+  escribe archivos nuevos con los mismos nombres mientras NKS tiene ese media en
+  uso; algo del estado interno del caché de NKS queda inválido después.
+
+**Mitigación hoy:** juntar los Convert to DWAA en la cola en pausa (ver
+`Docu_ConvertToDWAA.md`), darle Play y reiniciar Nuke Studio al terminar.
+
+### Cola que sobreviva al cierre (propuesta, sin hacer)
+
+Hoy la cola vive en memoria: cerrar NKS con jobs en pausa los pierde. Cerrarlo
+con un job corriendo deja el convert (proceso aparte, en un Job Object sin
+`KILL_ON_JOB_CLOSE`) terminando solo, pero el borrado verificado de originales y
+el rescan los hace NKS: los originales quedan en `Originals/` y la carpeta queda
+rechazada por el chequeo hasta revisarla a mano. Propuesta: guardar los jobs de
+Convert to DWAA en un JSON de la carpeta de settings al encolar y al terminar
+cada uno, y al abrir Studio ofrecer retomarlos (en pausa); para el job que quedó
+a medias, verificar la salida contra `Originals/` y terminar el borrado o
+restaurar. Medio día de trabajo con pruebas.
+
 ## Qué se agregó para medir
 
 Cada operación escribe en su log una línea `[Handles]` al empezar y al
@@ -58,5 +104,14 @@ terminan. Si sólo crecen los handles, la fuga es de objetos que siguen vivos
   `setup_debug_logging()`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py`:
   `_handles_log_text()`, `refresh_clips_for_folder()`, `_read_header()`.
+- `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py`:
+  `TranscodeQueueManager.set_held_paused()`, `held_paused()`, `has_held_jobs()`,
+  `_start_next_if_idle()`, `snapshot()`.
+  Import: `from LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue import get_manager`.
+- `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue_ui.py`:
+  `TranscodeQueueWindow._toggle_held_paused()`, `_update_play_button()`,
+  `_set_status_widget()`.
+- `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py`:
+  `TranscodeWorker._move_exrs()`, `_attach_kill_group()`.
 - `LGA_HieroTools/LGA_NKS_Flow_Panel.py`: `run_FPT_pull()`,
   `run_FPT_pull_with_deselect()` (recargan el módulo del Pull en cada click).

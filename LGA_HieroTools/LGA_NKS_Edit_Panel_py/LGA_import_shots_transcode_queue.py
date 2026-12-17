@@ -1,12 +1,21 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_transcode_queue v0.02 | Lega
+  LGA_import_shots_transcode_queue v0.03 | Lega
 
   Coordina la cola global de Transcode Plates para Import Shot.
   Recibe jobs desde ventanas de Import Shot y garantiza que solo una
   secuencia EXR se convierta a la vez dentro de la misma sesion de
   Hiero/Nuke Studio.
+
+  v0.03: Jobs retenidos: un job encolado con flags["start_paused"] (los de
+         Convert to DWAA) no arranca hasta set_held_paused(False), el Play
+         de la ventana. Mientras tanto no toca el disco: ni move a
+         Originals, ni convert, ni rescan. Pausar de nuevo deja terminar el
+         job en curso y frena antes del siguiente. Cuando no queda ningun
+         retenido, la pausa se rearma sola para el proximo lote. Los jobs
+         de Import Shot no llevan el flag y corren como siempre, aunque
+         haya retenidos esperando delante.
 
   v0.02: skip_active_job() saltea el plate que se esta convirtiendo y la
          cola sigue con el siguiente (pedido: un plate colgado frenaba toda
@@ -149,6 +158,7 @@ class TranscodeQueueManager(QtCore.QObject):
     job_cancelled = QtCore.Signal(str, int, dict)
     batch_done = QtCore.Signal(str, list)
     fatal_error = QtCore.Signal(str, str)
+    held_state_changed = QtCore.Signal(bool)           # True = retenidos en pausa
 
     def __init__(self, parent=None):
         super(TranscodeQueueManager, self).__init__(parent)
@@ -161,6 +171,9 @@ class TranscodeQueueManager(QtCore.QObject):
         self._closed_windows = set()
         self._job_seq = 0
         self._cpu_preset = DEFAULT_CPU_PRESET
+        # Pausa de los jobs retenidos (flags["start_paused"]). Arranca en pausa:
+        # encolar no mueve ni convierte nada hasta el Play de la ventana.
+        self._held_paused = True
         debug_print("=== TranscodeQueueManager init ===")
 
     def enqueue_jobs(self, window_id, shot_name, job_sequences, global_opts, flags, shared_dir, ui_parent=None):
@@ -191,12 +204,14 @@ class TranscodeQueueManager(QtCore.QObject):
                 "created_at": time.time(),
                 "status": "queued",
                 "name": seq_name,
+                # Retenido: espera el Play aunque la cola este libre.
+                "held": bool((flags or {}).get("start_paused")),
             }
             self._pending.append(job)
             job_ids.append(job_id)
             debug_print(
-                "job queued id=%s window=%s shot=%s row=%s name=%s"
-                % (job_id, window_id, shot_name, row_i, seq_name)
+                "job queued id=%s window=%s shot=%s row=%s name=%s held=%s"
+                % (job_id, window_id, shot_name, row_i, seq_name, job["held"])
             )
 
         self._emit_queue_changed()
@@ -253,7 +268,8 @@ class TranscodeQueueManager(QtCore.QObject):
         if self._active_job:
             data.append(self._job_snapshot(self._active_job, "running", 0))
         for pos, job in enumerate(self._pending, 1):
-            data.append(self._job_snapshot(job, "queued", pos))
+            status = "paused" if (job.get("held") and self._held_paused) else "queued"
+            data.append(self._job_snapshot(job, status, pos))
         return data
 
     def cpu_presets(self):
@@ -282,12 +298,58 @@ class TranscodeQueueManager(QtCore.QObject):
         )
         self.cpu_preset_changed.emit(preset, opts)
 
+    # -- jobs retenidos (Play / Pause) ------------------------------------
+
+    def held_paused(self):
+        return bool(self._held_paused)
+
+    def has_held_jobs(self):
+        """Hay retenidos esperando o uno retenido corriendo."""
+        if self._active_job is not None and self._active_job.get("held"):
+            return True
+        return any(job.get("held") for job in self._pending)
+
+    def set_held_paused(self, paused):
+        """Play (False) o Pause (True) de los retenidos.
+
+        Pausar no corta el job en curso: termina y la cola frena antes del
+        siguiente retenido. Un job a medias dejaria los originales en Originals/.
+        """
+        paused = bool(paused)
+        if paused == self._held_paused:
+            return
+        self._held_paused = paused
+        debug_print("held jobs %s" % ("paused" if paused else "playing"))
+        self.held_state_changed.emit(paused)
+        self._emit_queue_changed()
+        if not paused:
+            self._start_next_if_idle()
+
+    def _next_runnable_index(self):
+        for index, job in enumerate(self._pending):
+            if job.get("held") and self._held_paused:
+                continue
+            return index
+        return None
+
     def _start_next_if_idle(self):
         if self._active_job is not None:
             return
 
+        # Sin retenidos pendientes, la pausa se rearma: el proximo lote de
+        # Convert to DWAA tambien arranca esperando el Play.
+        if not self._held_paused and not any(job.get("held") for job in self._pending):
+            self._held_paused = True
+            debug_print("held jobs: no queda ninguno, se vuelve a pausar")
+            self.held_state_changed.emit(True)
+
         while self._pending:
-            job = self._pending.pop(0)
+            index = self._next_runnable_index()
+            if index is None:
+                debug_print("queue waiting: %d held job(s) paused" % len(self._pending))
+                self._emit_queue_changed()
+                return
+            job = self._pending.pop(index)
             job["status"] = "starting"
             self._active_job = job
             self._emit_queue_changed()
@@ -555,6 +617,7 @@ class TranscodeQueueManager(QtCore.QObject):
             "row_i": job.get("row_i"),
             "name": job.get("name"),
             "status": status,
+            "held": bool(job.get("held")),
             "skip_requested": bool(job.get("skip_requested")),
             "position": position,
             "frame_count": (job.get("item") or {}).get("frame_count"),

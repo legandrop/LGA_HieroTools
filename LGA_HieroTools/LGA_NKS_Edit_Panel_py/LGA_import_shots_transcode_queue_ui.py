@@ -1,12 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_transcode_queue_ui v0.06 | Lega
+  LGA_import_shots_transcode_queue_ui v0.07 | Lega
 
   Ventana no modal para visualizar la cola global de Transcode Plates.
   Muestra jobs activos, pendientes y completados en una tabla unica
-  ordenada globalmente. La unica accion sobre la cola es saltear el
-  plate en curso.
+  ordenada globalmente. Las acciones sobre la cola son saltear el plate
+  en curso y el Play / Pause de los Convert to DWAA.
+
+  v0.07: Boton Play / Pause (el de accion, a la derecha): los Convert to
+         DWAA entran en pausa y su fila dice "Paused #n" hasta el Play.
+         Pause frena antes del siguiente; el que corre termina. Sin
+         retenidos el boton queda deshabilitado.
 
   v0.06: La cola recibe tambien los Convert to DWAA del Edit Panel: el
          titulo pasa a "Transcode Queue". Un job que convirtio bien pero no
@@ -81,6 +86,15 @@ _TOOLTIPS = {
         "originales a su lugar y la cola sigue con el siguiente."
     ),
     "error_fallback": "El transcode fallo sin informar el motivo.",
+    "play": (
+        "Arranca los Convert to DWAA en pausa, de a uno.<br>"
+        "Hasta apretarlo no se mueve ni se convierte ningun EXR."
+    ),
+    "pause": (
+        "Frena la cola antes del proximo Convert to DWAA.<br>"
+        "El que se esta convirtiendo termina igual."
+    ),
+    "paused_row": "Espera el Play: todavia no se toco nada en disco.",
 }
 
 # Hojas del modulo de estilo del pack; este archivo ya no define QSS propio.
@@ -279,6 +293,14 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
         self.keep_chk.setChecked(bool(self._keep_on_top))
         self.keep_chk.stateChanged.connect(lambda _state: self._set_keep_on_top(self.keep_chk.isChecked()))
         btn_row.addWidget(self.keep_chk)
+
+        # Play / Pause de los Convert to DWAA retenidos: la accion de la
+        # ventana, ultima a la derecha y el unico boton violeta.
+        self.play_btn = QtWidgets.QPushButton("Play")
+        self.play_btn.setStyleSheet(Style.BTN_PRIMARY)
+        self.play_btn.setEnabled(False)
+        self.play_btn.clicked.connect(self._toggle_held_paused)
+        btn_row.addWidget(self.play_btn)
         layout.addLayout(btn_row)
 
         # Fuente del pack al final del armado: recorre los hijos ya creados.
@@ -295,6 +317,28 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
         self.manager.job_cancelled.connect(self._on_job_cancelled)
         if hasattr(self.manager, "cpu_preset_changed"):
             self.manager.cpu_preset_changed.connect(self._on_cpu_preset_changed)
+        if hasattr(self.manager, "held_state_changed"):
+            self.manager.held_state_changed.connect(
+                lambda _paused: self._render(self.manager.snapshot())
+            )
+
+    def _toggle_held_paused(self):
+        if not hasattr(self.manager, "set_held_paused"):
+            return
+        try:
+            self.manager.set_held_paused(not self.manager.held_paused())
+        except Exception:
+            self._render(self.manager.snapshot())
+
+    def _update_play_button(self):
+        """Texto, tooltip y habilitado del Play segun el estado de los retenidos."""
+        if not hasattr(self.manager, "has_held_jobs"):
+            self.play_btn.setEnabled(False)
+            return
+        paused = self.manager.held_paused()
+        self.play_btn.setText("Play" if paused else "Pause")
+        set_custom_tooltip(self.play_btn, _TOOLTIPS["play" if paused else "pause"])
+        self.play_btn.setEnabled(self.manager.has_held_jobs())
 
     def _populate_cpu_combo(self):
         presets = self.manager.cpu_presets() if hasattr(self.manager, "cpu_presets") else ["High", "Medium", "Low", "Minimal"]
@@ -493,6 +537,7 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
             j.get("status") in ("running", "starting") and not j.get("skip_requested")
             for j in self._last_snapshot
         ))
+        self._update_play_button()
 
     def _shot_colors(self, rows):
         colors = {}
@@ -567,6 +612,15 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
                 self._start_progress_timer(_job_key(job), Path(dst), total, pbar)
             return
 
+        if status == "paused":
+            # Convert to DWAA retenido: espera el Play, no toco el disco.
+            label = _make_html_label(
+                "<span style='color:%s;'>Paused #%d</span>"
+                % (_CLR_SKIPPED, int(job.get("position") or 0))
+            )
+            set_custom_tooltip(label, _TOOLTIPS["paused_row"])
+            self.table.setCellWidget(row_i, 3, label)
+            return
         if status == "queued":
             text = "Queued #%d" % int(job.get("position") or 0)
             color = _CLR_PENDING

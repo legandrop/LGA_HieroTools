@@ -338,7 +338,7 @@ indicators.
 - **Check Frames**  
   Checks selected clips for missing or corrupted frames.
 - **Convert to DWAA**  
-  Converts the EXR sequences of the selected clips to DWAA 45 in place and deletes the originals once each conversion finishes OK, to free disk space. The color space is not touched. Jobs go to the Transcode Queue, which opens by itself; sequences that are already DWAA are skipped. Windows only. See [Docu_ConvertToDWAA.md](LGA_HieroTools/docs/Docu_ConvertToDWAA.md).
+  Converts the EXR sequences of the selected clips to DWAA 45 in place and deletes the originals once each conversion finishes OK, to free disk space. The color space is not touched. Jobs go to the Transcode Queue, which opens by itself, and wait there paused: nothing is moved or converted until you press Play in the queue window (Pause stops before the next one). Sequences that are already DWAA are skipped. Windows only. See [Docu_ConvertToDWAA.md](LGA_HieroTools/docs/Docu_ConvertToDWAA.md).
 - **Clear Tag**
   Removes all tags from the selected clips.
 
