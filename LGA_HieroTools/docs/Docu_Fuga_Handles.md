@@ -100,6 +100,46 @@ terminan. Si sólo crecen los handles, la fuga es de objetos que siguen vivos
   `FileHandler` sigue abierto (se ven dos handles abiertos sobre
   `debugPy_FlowPush.log`).
 
+## Listeners de log huérfanos (arreglado en Pull y Push)
+
+Los módulos que el panel vuelve a ejecutar con `spec_from_file_location` en cada
+click arrancan su `QueueListener` a nivel de módulo. El global
+`debug_log_listener` del módulo nuevo empieza en `None`, así que el `.stop()`
+del anterior nunca corría: cada recarga dejaba un hilo y su `FileHandler`
+abiertos. Medido el 2026-12-17: Push 19 → 42 hilos en 9 corridas (dos recargas
+por Push), Pull +1 hilo por corrida. Arreglo (Pull v3.90, Push v4.27): el
+listener se guarda en el logger (`logger._lga_queue_listener`), que es global
+del proceso, y `_stop_previous_listener()` lo detiene y cierra sus handlers
+antes de crear el nuevo.
+
+**Mismo patrón, sin tocar todavía** (cada uno deja un hilo por recarga si el
+panel lo vuelve a ejecutar; los que se importan una sola vez no pierden nada):
+`LGA_NKS_Assignee_Panel.py`, `LGA_NKS_Edit_Panel.py`,
+`LGA_NKS_Edit_Panel_py/LGA_NKS_CreateV000.py`,
+`LGA_NKS_Edit_Panel_py/LGA_NKS_Reconnect.py`,
+`LGA_NKS_Edit_Panel_py/LGA_import_shots.py`,
+`LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py`,
+`LGA_NKS_Flow_Panel.py`, `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py`,
+`LGA_NKS_Flow_S3_Panel.py`, `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_DownloadClip_Watcher.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_Download.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_DownloadAmf.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_DownloadClip.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_OpenPath.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_Upload.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_PipeSync_CreatePsync.py`,
+`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_PipeSync_OpenPath.py`,
+`LGA_NKS_Projects_Panel_py/LGA_NKS_CleanProject.py`,
+`LGA_NKS_Projects_Panel_py/LGA_NKS_OrganizeProject.py`,
+`LGA_NKS_Projects_Panel_py/LGA_NKS_ProjectsPanel_Logging.py`,
+`LGA_NKS_Review_Panel.py`, `LGA_NKS_Review_Panel_py/LGA_Contact_Sheet_OpenInNukeX.py`,
+`LGA_NKS_Shared/LGA_NKS_SelfReplaceClip.py`, `LGA_NKS_ViewerTL_Panel.py`,
+`LGA_NKS_ViewerTL_Panel_py/LGA_NKS_PrevNext_Rev.py`,
+`LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Timeline_Refresh.py`,
+`LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Timeline_Refresh_Wrap.py`.
+`LGA_NKS_Shared/LGA_EXR_Convert.py` también tiene uno, pero corre en un proceso
+aparte y muere con él.
+
 ## Referencias técnicas
 
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProcessStats.py`:

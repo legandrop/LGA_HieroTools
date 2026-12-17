@@ -1,11 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.89 | Lega
+  LGA_NKS_Flow_Pull v3.90 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
+
+  v3.90: El QueueListener del log de la corrida anterior se detiene y se
+         cierra su FileHandler: se guarda en el logger (global del
+         proceso), porque el Flow Panel recarga este archivo como modulo
+         nuevo en cada Pull y el global quedaba en None. Antes cada Pull
+         dejaba un hilo y un archivo abiertos.
 
   v3.89: Click en una fila de la tabla: si el timeline de destino ya es el
          activo, no se llama al switch del Projects Panel ni a
@@ -819,18 +825,39 @@ def setup_debug_logging():
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    # Detener listener anterior si existe
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    # Detener el listener anterior. El Flow Panel vuelve a ejecutar este
+    # archivo en cada click como un modulo NUEVO, asi que el global
+    # debug_log_listener arranca en None y el de la corrida anterior quedaba
+    # vivo (un hilo y su FileHandler abiertos por cada Pull). El logger si es
+    # global del proceso: ahi se guarda el listener para encontrarlo.
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(log_queue, file_handler, respect_handler_level=True)
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 # Inicializar el logger de debug

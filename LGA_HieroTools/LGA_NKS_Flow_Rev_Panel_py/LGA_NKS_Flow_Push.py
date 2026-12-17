@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.26 | Lega
+  LGA_NKS_Flow_Push v4.27 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,11 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.27: El QueueListener del log de la corrida anterior se detiene y se
+         cierra su FileHandler: se guarda en el logger (global del
+         proceso), porque el Flow Panel recarga este archivo como modulo
+         nuevo dos veces por Push. Antes cada Push dejaba dos hilos y sus
+         archivos abiertos (medido 2026-12-17: 19 a 42 hilos en 9 Push).
   v4.26: El log anota los handles del proceso y los hilos de Python al
          empezar el Push y al terminar cada Worker ([Handles]), para
          rastrear la fuga de handles de NKS (docs/Docu_Fuga_Handles.md).
@@ -357,19 +362,41 @@ def setup_debug_logging(script_name="FlowPush"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    # Detener el listener anterior. El Flow Panel vuelve a ejecutar este
+    # archivo como un modulo NUEVO dos veces por Push, asi que el global
+    # debug_log_listener arranca en None y los de corridas anteriores quedaban
+    # vivos (dos hilos y sus FileHandler por Push, medido 2026-12-17). El
+    # logger si es global del proceso: ahi se guarda el listener.
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="FlowPush")
