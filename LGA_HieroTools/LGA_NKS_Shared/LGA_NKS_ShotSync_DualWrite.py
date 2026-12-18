@@ -1255,6 +1255,7 @@ class DualWriteWorker:
         allow_reauth: bool = True,
         log_409_duplicate_as_ok: bool = False,
         suppress_report_statuses: Tuple[int, ...] = (),
+        report_error: bool = True,
     ) -> _GatewayResponse:
         tok = str((self._session or {}).get("access_token") or "")
         extra_hdrs = {"Idempotency-Key": idem_key[:120]} if idem_key else None
@@ -1278,6 +1279,7 @@ class DualWriteWorker:
                     allow_reauth=False,
                     log_409_duplicate_as_ok=log_409_duplicate_as_ok,
                     suppress_report_statuses=suppress_report_statuses,
+                    report_error=report_error,
                 )
 
         if log_409_duplicate_as_ok and resp.http_status == 409:
@@ -1305,7 +1307,7 @@ class DualWriteWorker:
             error=resp.error,
             dual_dir=self.dual_dir,
         )
-        if not resp.ok and resp.http_status not in suppress_report_statuses:
+        if report_error and not resp.ok and resp.http_status not in suppress_report_statuses:
             self.report_error(op=op, action=action, resp=resp, entity=entity)
         return resp
 
@@ -1544,7 +1546,10 @@ class DualWriteWorker:
         retry_on_404: bool = False,
         log_409_duplicate_as_ok: bool = False,
         from_outbox: bool = False,
+        suppress_report_statuses: Tuple[int, ...] = (),
+        report_error: bool = True,
     ) -> _GatewayResponse:
+        suppressed = tuple(suppress_report_statuses) + ((404,) if retry_on_404 else ())
         resp = self.call_cmd(
             op,
             action,
@@ -1552,7 +1557,8 @@ class DualWriteWorker:
             entity=entity,
             idem_key=idem_key,
             log_409_duplicate_as_ok=log_409_duplicate_as_ok,
-            suppress_report_statuses=(404,) if retry_on_404 else (),
+            suppress_report_statuses=suppressed,
+            report_error=report_error,
         )
         if not resp.ok and not from_outbox:
             if resp.is_transient or (retry_on_404 and resp.http_status == 404):
@@ -1763,6 +1769,7 @@ class DualWriteWorker:
                 "recipient_ids": [int(rid) for rid in recipient_ids if rid is not None],
                 "attachments": attachments,
             }
+            has_image_only_fallback = bool(attachments) and not str(note_content or "").strip()
             note_resp = self._call_or_queue(
                 "push",
                 "note.create",
@@ -1770,12 +1777,12 @@ class DualWriteWorker:
                 entity=entity_meta,
                 idem_key=f"dual_note_{note_id}",
                 from_outbox=from_outbox,
+                suppress_report_statuses=(400,) if has_image_only_fallback else (),
             )
             if (
                 not note_resp.ok
                 and note_resp.http_status == 400
-                and not str(note_content or "").strip()
-                and attachments
+                and has_image_only_fallback
             ):
                 # Fallback si el gateway exige texto no vacío en notas de solo imagen
                 fallback_payload = dict(note_payload, content="[Attachment]")

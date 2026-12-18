@@ -609,8 +609,21 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                 sp_run_command("note.create", note_payload, context=context)
                 applied["note"] = True
             except ShotSyncCliError as exc:
-                warnings.append(f"No se pudo crear la nota en ShotSync ({exc})")
-                images_attached = 0
+                if (
+                    exc.http_status == 400
+                    and attachments
+                    and not str(message or "").strip()
+                ):
+                    try:
+                        fallback_payload = dict(note_payload, content="[Attachment]")
+                        sp_run_command("note.create", fallback_payload, context=context)
+                        applied["note"] = True
+                    except ShotSyncCliError as fallback_exc:
+                        warnings.append(f"No se pudo crear la nota en ShotSync ({fallback_exc})")
+                        images_attached = 0
+                else:
+                    warnings.append(f"No se pudo crear la nota en ShotSync ({exc})")
+                    images_attached = 0
 
             return {
                 "success": True,

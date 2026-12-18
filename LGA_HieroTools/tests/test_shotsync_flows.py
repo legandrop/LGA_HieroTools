@@ -360,6 +360,105 @@ class ShotSyncPushFlowTests(unittest.TestCase):
         self.assertEqual(note_payload["attachments"][0]["frame_number"], 42)
         self.assertIn(55, note_payload["recipient_ids"])
 
+    def test_execute_full_push_image_only_note_empty_message_v0812(self):
+        commands_called = []
+
+        def fake_run_command(action, payload=None, context="studio", **kwargs):
+            commands_called.append((action, dict(payload or {})))
+            if action == "project.list":
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA", "code": "PROJA"}]})
+            if action == "project.inspect":
+                return ShotSyncCommandResult(ok=True, action=action, data=self._sample_project_inspect())
+            if action == "version.list_for_task":
+                return ShotSyncCommandResult(
+                    ok=True,
+                    action=action,
+                    data={"versions": [{"id": 901, "code": "PROJA_101_010_WAN_comp_v005", "created_by_person_id": 55}]},
+                )
+            return ShotSyncCommandResult(ok=True, action=action, data={"id": 778})
+
+        def fake_upload(file_path, upload_kind, payload=None, context="studio", **kwargs):
+            return {"ok": True, "upload_kind": upload_kind, "data": {"r2_key": "attachments/10/rev_0042.jpg"}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rev_img = Path(tmp) / "PROJA_101_010_WAN_comp_v005_0042.jpg"
+            rev_img.write_bytes(b"img")
+
+            with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run_command), \
+                 mock.patch.object(sp_push, "sp_run_command", side_effect=fake_run_command), \
+                 mock.patch.object(sp_push, "sp_upload_file", side_effect=fake_upload):
+                res = sp_push.execute_shotsync_push_operation(
+                    "execute_full_push",
+                    context="studio",
+                    button_name="Corrections",
+                    base_name="PROJA_101_010_WAN_comp_v005",
+                    message="",
+                    review_images=[str(rev_img)],
+                    file_path=r"T:\VFX-PROJA\101\PROJA_101_010_WAN\PROJA_101_010_WAN_comp_v005.exr",
+                )
+
+        self.assertTrue(res["success"], res)
+        self.assertTrue(res["applied"]["note"])
+        self.assertEqual(res["images_attached"], 1)
+        self.assertEqual(res["warnings"], [])
+        note_calls = [p for a, p in commands_called if a == "note.create"]
+        self.assertEqual(len(note_calls), 1)
+        self.assertEqual(note_calls[0]["content"], "")
+        self.assertEqual(len(note_calls[0]["attachments"]), 1)
+
+    def test_execute_full_push_image_only_note_legacy_400_fallback(self):
+        commands_called = []
+
+        def fake_run_command(action, payload=None, context="studio", **kwargs):
+            commands_called.append((action, dict(payload or {})))
+            if action == "project.list":
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA", "code": "PROJA"}]})
+            if action == "project.inspect":
+                return ShotSyncCommandResult(ok=True, action=action, data=self._sample_project_inspect())
+            if action == "version.list_for_task":
+                return ShotSyncCommandResult(
+                    ok=True,
+                    action=action,
+                    data={"versions": [{"id": 901, "code": "PROJA_101_010_WAN_comp_v005", "created_by_person_id": 55}]},
+                )
+            if action == "note.create" and not str((payload or {}).get("content") or "").strip():
+                raise sp_push.ShotSyncCliError(
+                    "content required",
+                    action="note.create",
+                    http_status=400,
+                    error_code="empty_note",
+                )
+            return ShotSyncCommandResult(ok=True, action=action, data={"id": 779})
+
+        def fake_upload(file_path, upload_kind, payload=None, context="studio", **kwargs):
+            return {"ok": True, "upload_kind": upload_kind, "data": {"r2_key": "attachments/10/rev_0042.jpg"}}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            rev_img = Path(tmp) / "PROJA_101_010_WAN_comp_v005_0042.jpg"
+            rev_img.write_bytes(b"img")
+
+            with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run_command), \
+                 mock.patch.object(sp_push, "sp_run_command", side_effect=fake_run_command), \
+                 mock.patch.object(sp_push, "sp_upload_file", side_effect=fake_upload):
+                res = sp_push.execute_shotsync_push_operation(
+                    "execute_full_push",
+                    context="studio",
+                    button_name="Corrections",
+                    base_name="PROJA_101_010_WAN_comp_v005",
+                    message="",
+                    review_images=[str(rev_img)],
+                    file_path=r"T:\VFX-PROJA\101\PROJA_101_010_WAN\PROJA_101_010_WAN_comp_v005.exr",
+                )
+
+        self.assertTrue(res["success"], res)
+        self.assertTrue(res["applied"]["note"])
+        self.assertEqual(res["images_attached"], 1)
+        self.assertEqual(res["warnings"], [])
+        note_calls = [p for a, p in commands_called if a == "note.create"]
+        self.assertEqual(len(note_calls), 2)
+        self.assertEqual(note_calls[0]["content"], "")
+        self.assertEqual(note_calls[1]["content"], "[Attachment]")
+
     def test_read_submission_and_list_versions_for_task(self):
         def fake_run_command(action, payload=None, context="studio", **kwargs):
             if action == "project.list":
