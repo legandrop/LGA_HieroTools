@@ -16,6 +16,7 @@ platforms: [win, mac]
 - [new][win] El Edit Panel suma `Convert to DWAA`: convierte a DWAA las secuencias EXR de los clips que seleccionaste, en su misma carpeta, y borra los originales al terminar, para liberar disco. Los suma en pausa a la `Transcode Queue`, que se abre sola: podés ir juntando clips sin que se toque nada en disco y convertirlos todos juntos con `Play`. Es el botón verde del panel.
 - [new] Shot Marks lee la columna Key Shot de la planilla: la marca de cada keyshot va en violeta y la ventana de la marca lo indica.
 - [new] La ventana de la marca de Shot Marks muestra la prioridad del shot (el paquete: 1, 2 o 3) y podés cambiarla con un click, como la dificultad.
+- [improved] Al convertir un proyecto a Nuke 16 desde el Projects Panel, el diálogo arranca en `Increment version`: la copia sale con la versión siguiente y queda como la última del proyecto. `Rename` sigue a un click.
 - [improved] La ventana de la marca de Shot Marks se puede agrandar y achicar desde el borde, y recuerda el tamaño que le diste. Con un brief largo ya no se sale de la pantalla: el contenido se puede scrollear.
 
 ## v4.030

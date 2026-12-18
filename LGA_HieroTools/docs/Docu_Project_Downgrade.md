@@ -6,10 +6,10 @@ introdujo el formato hrox 12 en 16.1; NKS/Hiero 16.0 admite hasta el 11 y rechaz
 el proyecto antes de cargarlo. El numero del formato es independiente de la version
 del programa. Cambiar solamente el atributo `release` no resuelve el problema.
 
-`LGA_NKS_Project_Downgrade.py` v1.03 crea otra copia con formato 11. Conserva
+`LGA_NKS_Project_Downgrade.py` v1.04 crea otra copia con formato 11. Conserva
 todos los bytes del proyecto salvo el valor de `hieroXML/@version`, sin
 reconstruir bins, versiones, cortes, media, efectos, presets ni CDATA. El destino
-por defecto lleva `NKS16_` justo antes del número de versión
+por defecto de `convert_project()` y del CLI lleva `NKS16_` justo antes del número de versión
 (`PROJA_SUP_NKS16_v105.hrox`; sin versión, `<nombre>_NKS16.hrox`), junto al original, para conservar tambien
 la base de las rutas relativas. Si se elige otra carpeta, comprobar esas rutas.
 Nunca sobrescribe el original ni un destino existente. Tampoco abre el host.
@@ -20,15 +20,21 @@ Nunca sobrescribe el original ni un destino existente. Tampoco abre el host.
 
 Arrastrar un único `.hrox` local sobre el panel, o elegir `Convert to Nuke 16...`
 en el clic derecho sobre el nombre de un proyecto, abre `Save a Nuke 16 copy`,
-el diálogo compacto de `LGA_NKS_ProjectDrop_Dialog.py` v1.02. Muestra el original,
+el diálogo compacto de `LGA_NKS_ProjectDrop_Dialog.py` v1.03. Muestra el original,
 el switch `Naming`, un nombre editable y la carpeta original con `Browse...`
 para elegir otra. El switch decide el nombre que aparece en `Save as`:
 
-- `Rename` (default): misma versión con `NKS16` justo antes de ella
-  (`renamed_project_name()`): `PROJA_SUP_v105.hrox` pasa a `PROJA_SUP_NKS16_v105.hrox`.
-- `Increment version`: la versión siguiente conservando prefijo y padding, también
-  con `NKS16` antes (`suggest_project_name()`): `PROJA_SUP_v105.hrox` pasa a
+- `Increment version` (default): la versión siguiente conservando prefijo y padding,
+  con `NKS16` justo antes (`suggest_project_name()`): `PROJA_SUP_v105.hrox` pasa a
   `PROJA_SUP_NKS16_v106.hrox`, que en el Projects Panel queda como la última versión.
+- `Rename`: misma versión, también con `NKS16` antes (`renamed_project_name()`):
+  `PROJA_SUP_v105.hrox` pasa a `PROJA_SUP_NKS16_v105.hrox`.
+
+El modo con que abre el diálogo lo fija `DEFAULT_NAMING`. Tuvo idas y vueltas,
+y por eso queda escrito: en v1.00 el diálogo solo incrementaba la versión. El
+switch de v1.01 (2026-11-03) abrió en `Rename`, y el 2026-12-03 se confirmó así. El
+2026-12-17 Lega lo pasó a `Increment version`. Quien vuelva a cambiarlo, que deje
+la fecha acá.
 
 `NKS16` va antes y no después de la versión para que el número siga siendo el
 último bloque del nombre: así el panel y las tools que buscan la versión al final
@@ -128,6 +134,29 @@ cancelación, media y original intacto. Los bancos usan XML ficticio y el harnes
 sin abrir el host. Se inspeccionaron los estados normal, annotations, destino
 ocupado y versión desconocida contra el diseño compacto. Esto verifica la UI y
 el enrutado Qt; el arrastre físico dentro del host no se repitió en esta etapa.
+
+## Referencias técnicas
+
+- `LGA_HieroTools/LGA_NKS_Project_Downgrade.py`
+  (`from LGA_NKS_Project_Downgrade import ...`, como lo importa el diálogo):
+  `convert_project()` y `inspect_project()` para la conversión y la lectura;
+  `suggest_project_name()` (Increment), `renamed_project_name()` (Rename y el
+  destino del CLI), `_version_match()` y `_tagged_name()` para el nombre;
+  `main()` para el CLI.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_ProjectDrop_Dialog.py`
+  (`from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectDrop_Dialog import ProjectConversionDialog`):
+  `ProjectConversionDialog`, `_ProjectTask` (el worker de inspección y guardado),
+  `NAMING_MODES`, `DEFAULT_NAMING`, `_build_naming_switch()` y `_set_naming()`.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel.py`: `_handle_dropped_file()` (el drop)
+  y `open_project_conversion()`, que abre el diálogo.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_ProjectItem.py`:
+  `build_project_menu()` y `_show_project_menu()`, el clic derecho con
+  `Convert to Nuke 16...`.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_Projects_Panel_Smart_Reload.py`:
+  recarga el diálogo con Reload Panel.
+- Tests: `tests/test_project_downgrade.py` y `tests/test_projects_panel_media_drop.py`.
+  La captura de los dos modos sale de
+  `+Building_Blocks/UI_Capture/fixtures/h10c_projects_panel_context_menus.py`.
 
 ## Fuentes
 

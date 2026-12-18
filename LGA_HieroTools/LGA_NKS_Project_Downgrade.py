@@ -1,15 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Project_Downgrade v1.03 | Lega
+  LGA_NKS_Project_Downgrade v1.04 | Lega
 
   Crea una copia de proyectos Hiero/NKS 16.1 o 17 compatible con 16.0.
   Conserva el XML original salvo la version del formato; no reconstruye
   el timeline. Las annotations nuevas requieren descarte explicito.
 
+  v1.04: Docstrings y ayuda del CLI al dia: suggest_project_name() es el
+         default del dialogo; renamed_project_name() queda solo para el CLI.
   v1.03: NKS16 va justo antes del numero de version (PROJA_SUP_NKS16_v105),
          en Rename y tambien en Increment; sin version, al final como antes.
-
   v1.02: renamed_project_name(): el nombre con _NKS16 para el modo Rename del
          dialogo del Projects Panel.
   v1.01: Inspeccion y nombre con siguiente version para el Projects Panel.
@@ -55,7 +56,7 @@ def _tagged_name(stem, match):
 
 
 def suggest_project_name(source):
-    """Incrementa el ultimo bloque de version y pone NKS16 antes de ella."""
+    """Incrementa el ultimo bloque de version y pone NKS16 antes: el default del dialogo."""
     stem = Path(source).stem
     match = _version_match(stem)
     if match is not None:
@@ -67,7 +68,7 @@ def suggest_project_name(source):
 
 
 def renamed_project_name(source):
-    """Misma version con NKS16 antes de ella: el default del dialogo y del CLI."""
+    """Misma version con NKS16 antes de ella: el default del CLI y el modo Rename."""
     stem = Path(source).stem
     return _tagged_name(stem, _version_match(stem))
 
@@ -212,7 +213,8 @@ def convert_project(source, destination=None, *, drop_annotations=False):
 def main(argv=None):
     parser = argparse.ArgumentParser(description='Crea una copia .hrox para NKS/Hiero 16.0.')
     parser.add_argument('source', help='Proyecto .hrox de NKS/Hiero 16.1 o 17')
-    parser.add_argument('-o', '--output', help='Destino nuevo; por defecto <origen>_NKS16.hrox')
+    parser.add_argument('-o', '--output', help='Destino nuevo; por defecto NKS16 antes de la version '
+                             '(PROJA_SUP_NKS16_v105.hrox) o al final si no hay version')
     parser.add_argument('--drop-annotations', action='store_true',
                         help='Acepta descartar las annotations nuevas solo en la copia')
     args = parser.parse_args(argv)

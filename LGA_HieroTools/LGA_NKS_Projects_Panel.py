@@ -2,14 +2,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.54 | Lega
+  LGA_NKS_Projects_Panel v2.55 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
-  - Escanea proyectos en AltTPath (PipeSync) o T:\ como fallback.
+  - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
   - Permite abrir proyectos y secuencias (cross-project) sin perder ajustes de viewer.
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.55: El header ya no lleva la barra invertida suelta despues de T:, que
+         Python marcaba como secuencia de escape invalida al compilar.
   v2.54: open_project_conversion() (antes _convert_dropped_project) abre el
          dialogo de copia Nuke 16 tambien desde el menu de un proyecto, y
          reveal_project_folder() abre su carpeta con el explorador default.
