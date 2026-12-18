@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.55 | Lega
+  LGA_NKS_Projects_Panel v2.56 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,10 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.56: close_project() limpia con deleteLater() + DeferredDelete los
+         TimelineEditor, Viewer y SpreadsheetView del proyecto antes de
+         cerrarlo cuando no hay otro timeline abierto al que switchear,
+         evitando retencion de TrackItems y secuencia zombi sin crashear NKS.
   v2.55: El header ya no lleva la barra invertida suelta despues de T:, que
          Python marcaba como secuencia de escape invalida al compilar.
   v2.54: open_project_conversion() (antes _convert_dropped_project) abre el
@@ -149,6 +153,7 @@ import time
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, is_widget_alive, iter_live_widgets
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     get_context_mode,
     find_context_ini,
@@ -229,6 +234,13 @@ FILEMANAGERS3_SCRIPT_DIR = os.path.join(os.path.dirname(__file__), "LGA_NKS_Flow
 # de sus frames, igual que Import Shot.
 _DROP_MEDIA_EXTENSIONS = {".mp4", ".mov", ".mxf", ".jpg", ".png", ".exr"}
 _DROP_IMAGE_EXTENSIONS = {".jpg", ".png", ".exr"}
+
+# Textos de tooltip del panel en castellano (preparados para i18n).
+TOOLTIPS = {
+    "ctx_client": "Contexto Client (PipeSyncClient)",
+    "ctx_studio": "Contexto Studio (PipeSync normal)",
+    "project_color": "Color de {name} en PipeSync: {color}",
+}
 
 # Opciones de intervalo de auto-refresh (minutos)
 AUTO_REFRESH_OPTIONS = {
@@ -547,6 +559,7 @@ class ProjectsPanel(QtWidgets.QWidget):
         self._drop_has_supported_media = False
         self._drop_overlay = None
         self._project_conversion_dialog = None
+        self._closing_project_keys = set()
 
         UIManager.setup_ui(self)
         UIManager.setup_connections(self)
@@ -1314,8 +1327,8 @@ class ProjectsPanel(QtWidgets.QWidget):
         else:
             self.ctx_studio_btn.setStyleSheet(Style.PILL_ACTIVE)
             self.ctx_client_btn.setStyleSheet(Style.PILL_INACTIVE)
-        self.ctx_client_btn.setToolTip("Contexto Client (PipeSyncClient)")
-        self.ctx_studio_btn.setToolTip("Contexto Studio (PipeSync normal)")
+        set_custom_tooltip(self.ctx_client_btn, TOOLTIPS["ctx_client"])
+        set_custom_tooltip(self.ctx_studio_btn, TOOLTIPS["ctx_studio"])
 
     def _write_context_mode(self, mode):
         ini_path = self._get_context_ini_path()
@@ -1501,51 +1514,225 @@ class ProjectsPanel(QtWidgets.QWidget):
         con modifiedSinceLastSave(); si esa llamada falla, se pregunta igual.
         """
         try:
-            name, path = project.name(), project.path()
-        except Exception as e:
-            debug_print(f"[Cerrar] Proyecto invalido: {e}")
-            return
-
-        modified = None
-        try:
-            modified = bool(project.modifiedSinceLastSave())
-        except Exception as e:
-            debug_print(f"[Cerrar] modifiedSinceLastSave() fallo: {e}")
-        debug_print(f"[Cerrar] {name}: modifiedSinceLastSave={modified}")
-
-        if modified is not False:
-            text = (
-                f"{name} has unsaved changes. Save them before closing?"
-                if modified
-                else f"Couldn't check if {name} has unsaved changes. Save before closing?"
-            )
-            answer = ask_save_discard_cancel(self, "Close project", text)
-            debug_print(f"[Cerrar] Respuesta: {answer}")
-            if answer == "cancel":
-                return
-            if answer == "save":
-                try:
-                    project.save()
-                except Exception as e:
-                    show_warning(self, "Close project", f"Couldn't save {name}:\n{e}")
-                    return
-
-        try:
-            active = hiero.ui.activeSequence()
-            was_active = bool(active and active.project() == project)
+            proj_guid = project.guid() if hasattr(project, "guid") else None
         except Exception:
-            was_active = False
+            proj_guid = None
+        close_key = proj_guid if proj_guid is not None else id(project)
+        if close_key in self._closing_project_keys:
+            return
+        self._closing_project_keys.add(close_key)
 
         try:
-            project.close()
-        except Exception as e:
-            show_warning(self, "Close project", f"Couldn't close {name}:\n{e}")
-            return
-        debug_print(f"[Cerrar] {name} cerrado | era el del timeline activo: {was_active}")
+            try:
+                name, path = project.name(), project.path()
+            except Exception as e:
+                debug_print(f"[Cerrar] Proyecto invalido: {e}")
+                return
 
-        if was_active:
-            self._go_to_other_open_project(path)
-        self.start_scan()
+            modified = None
+            try:
+                modified = bool(project.modifiedSinceLastSave())
+            except Exception as e:
+                debug_print(f"[Cerrar] modifiedSinceLastSave() fallo: {e}")
+            debug_print(f"[Cerrar] {name}: modifiedSinceLastSave={modified}")
+
+            if modified is not False:
+                text = (
+                    f"{name} has unsaved changes. Save them before closing?"
+                    if modified
+                    else f"Couldn't check if {name} has unsaved changes. Save before closing?"
+                )
+                answer = ask_save_discard_cancel(self, "Close project", text)
+                debug_print(f"[Cerrar] Respuesta: {answer}")
+                if answer == "cancel":
+                    return
+                if answer == "save":
+                    try:
+                        project.save()
+                    except Exception as e:
+                        show_warning(self, "Close project", f"Couldn't save {name}:\n{e}")
+                        return
+
+            try:
+                open_projects = list(hiero.core.projects())
+            except Exception:
+                open_projects = []
+            still_open = any(
+                (p is project) or (proj_guid is not None and hasattr(p, "guid") and p.guid() == proj_guid)
+                for p in open_projects
+            )
+            if open_projects and not still_open:
+                debug_print(f"[Cerrar] {name} ya fue cerrado durante el dialogo")
+                return
+
+            try:
+                active = hiero.ui.activeSequence()
+                was_active = False
+                if active is not None:
+                    a_proj = active.project()
+                    if a_proj is project:
+                        was_active = True
+                    elif proj_guid is not None and a_proj is not None and hasattr(a_proj, "guid"):
+                        was_active = (a_proj.guid() == proj_guid)
+            except Exception:
+                was_active = False
+
+            has_other_open = self._has_other_open_project_target(project)
+            has_other_panel_target = (
+                self._has_other_open_project_in_panel(path) if was_active else False
+            )
+            if not (was_active and has_other_panel_target):
+                self._cleanup_project_ui_before_close(
+                    project, clean_all_if_last=(was_active and not has_other_open)
+                )
+
+            try:
+                project.close()
+            except Exception as e:
+                show_warning(self, "Close project", f"Couldn't close {name}:\n{e}")
+                return
+            debug_print(f"[Cerrar] {name} cerrado | era el del timeline activo: {was_active}")
+
+            if was_active and has_other_panel_target:
+                self._go_to_other_open_project(path)
+            self.start_scan()
+        finally:
+            self._closing_project_keys.discard(close_key)
+
+    def _has_other_open_project_in_panel(self, closed_path):
+        """True si otro proyecto del panel tiene una secuencia destino para switchear."""
+        for item in self.project_items.values():
+            project = item.project_info.get("proyecto_abierto")
+            if not item.is_open or project is None:
+                continue
+            try:
+                if project.path() == closed_path:
+                    continue
+                target = timeline_memory.recall_last_sequence(project)
+                if not target:
+                    sequences = project.sequences()
+                    target = sequences[0].name() if sequences else None
+                if target:
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _has_other_open_project_target(self, closed_project):
+        """True si queda otro proyecto abierto en Hiero con al menos una secuencia."""
+        try:
+            closed_guid = closed_project.guid() if hasattr(closed_project, "guid") else None
+        except Exception:
+            closed_guid = None
+        try:
+            open_projects = list(hiero.core.projects())
+        except Exception:
+            open_projects = []
+        for project in open_projects:
+            if project is None or project is closed_project:
+                continue
+            try:
+                if closed_guid is not None and hasattr(project, "guid"):
+                    if project.guid() == closed_guid:
+                        continue
+                if project.sequences():
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _cleanup_project_ui_before_close(self, project, clean_all_if_last=False):
+        """Limpia TimelineEditor, Viewer y SpreadsheetView del proyecto antes de close().
+
+        Usa deleteLater() + DeferredDelete (sin w.close() previo ni removeItem,
+        que crashean NKS17), evitando que quede una secuencia zombi reteniendo
+        miles de TrackItems cuando se cierra el ultimo proyecto abierto.
+        """
+        try:
+            proj_guid = project.guid() if hasattr(project, "guid") else None
+        except Exception:
+            proj_guid = None
+        try:
+            proj_seq_guids = {
+                s.guid() for s in project.sequences() if hasattr(s, "guid")
+            }
+        except Exception:
+            proj_seq_guids = set()
+
+        def _belongs_to_project(seq):
+            if seq is None:
+                return False
+            try:
+                s_proj = seq.project()
+                if s_proj is not None:
+                    if proj_guid is not None and hasattr(s_proj, "guid"):
+                        return s_proj.guid() == proj_guid
+                    return s_proj == project
+            except Exception:
+                pass
+            try:
+                if hasattr(seq, "guid") and seq.guid() in proj_seq_guids:
+                    return True
+            except Exception:
+                pass
+            return False
+
+        scheduled = 0
+        for w in list(iter_live_widgets()):
+            if not is_widget_alive(w):
+                continue
+            try:
+                cls = w.metaObject().className()
+            except Exception:
+                continue
+            should_delete = False
+            if "TimelineEditor" in cls:
+                try:
+                    w_seq = w.sequence() if hasattr(w, "sequence") else None
+                except Exception:
+                    w_seq = None
+                should_delete = clean_all_if_last or _belongs_to_project(w_seq)
+            elif cls == "Foundry::Storm::UI::Viewer":
+                try:
+                    objn = w.objectName() or ""
+                except Exception:
+                    objn = ""
+                if "contactsheet" in objn.lower():
+                    continue
+                try:
+                    player = w.player() if hasattr(w, "player") else None
+                    v_seq = player.sequence() if player is not None else None
+                except Exception:
+                    v_seq = None
+                should_delete = clean_all_if_last or _belongs_to_project(v_seq)
+            elif "SpreadsheetView" in cls:
+                try:
+                    s_seq = w.sequence() if hasattr(w, "sequence") else None
+                except Exception:
+                    s_seq = None
+                if s_seq is not None:
+                    should_delete = clean_all_if_last or _belongs_to_project(s_seq)
+                elif clean_all_if_last:
+                    should_delete = True
+
+            if should_delete:
+                try:
+                    w.deleteLater()
+                    scheduled += 1
+                except Exception:
+                    pass
+
+        if scheduled:
+            try:
+                QtCore.QCoreApplication.sendPostedEvents(
+                    None, QtCore.QEvent.DeferredDelete
+                )
+                QtCore.QCoreApplication.processEvents()
+            except Exception:
+                pass
+            debug_print(
+                f"[Cerrar] Limpieza UI previa al cierre: {scheduled} widget(s) liberados"
+            )
 
     def _go_to_other_open_project(self, closed_path):
         """Tras cerrar el proyecto activo, va al ultimo timeline de otro abierto del panel."""
@@ -2301,7 +2488,10 @@ class ProjectsPanel(QtWidgets.QWidget):
         swatch.setStyleSheet(
             f"background-color: {color}; border: 1px solid {swatch_border_color}; border-radius: 3px;"
         )
-        swatch.setToolTip(f"Color de {name} en PipeSync: {color}")
+        set_custom_tooltip(
+            swatch,
+            TOOLTIPS["project_color"].format(name=name, color=color),
+        )
 
         hex_label = QtWidgets.QLabel(color)
         hex_label.setStyleSheet("color: #888888; font-size: 11px;")

@@ -1,12 +1,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.90 | Lega
+  LGA_NKS_Flow_Pull v3.91 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.91: Pre-chequeo en disco antes de VersionScanner().doScan() (con cache
+         por carpeta base): si en disco no hay version mayor a la maxima del
+         binItem (o el clip esta offline), salta doScan(). Ademas GUI_Table y
+         StatusFilterPopup llevan WA_DeleteOnClose, closeEvent limpia
+         row_navigation_data y referencias Hiero, y FPT_Hiero cierra ventanas
+         previas de Pull antes de abrir la nueva.
   v3.90: El QueueListener del log de la corrida anterior se detiene y se
          cierra su FileHandler: se guarda en el logger (global del
          proceso), porque el Flow Panel recarga este archivo como modulo
@@ -735,7 +741,12 @@ from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import (
     refresh_custom_tooltip,
     set_custom_tooltip,
 )
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
+
+_is_widget_alive = getattr(
+    _qt_adapter, "is_widget_alive", lambda widget: widget is not None
+)
 QApplication = QtWidgets.QApplication
 QWidget = QtWidgets.QWidget
 QVBoxLayout = QtWidgets.QVBoxLayout
@@ -794,22 +805,25 @@ def setup_debug_logging():
     # Asegurar que el directorio de logs existe
     os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
 
-    # Limpiar el archivo de log al iniciar el script y escribir encabezado
-    try:
-        with open(log_file_path, 'w', encoding='utf-8') as f:
-            f.write(f"Fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-    except Exception as e:
-        print(f"Warning: No se pudo limpiar el archivo de log: {e}")
-
-    # Configurar el logger
+    # Detener el listener anterior ANTES de truncar el archivo: si ya habia
+    # un FileHandler abierto de una corrida previa, cerrarlo primero evita
+    # truncar un archivo con handle abierto en Windows. El Flow Panel vuelve
+    # a ejecutar este archivo en cada click como un modulo NUEVO, asi que el
+    # global debug_log_listener arranca en None y el logger guarda la ref.
     logger = logging.getLogger('debug_logger')
     logger.setLevel(logging.DEBUG)
     # 🔑 CLAVE: Desactivar propagación al logger root (consola CMD)
     logger.propagate = False
-
-    # Limpiar handlers existentes para evitar duplicados
     if logger.handlers:
         logger.handlers.clear()
+    _stop_previous_listener(logger, debug_log_listener)
+
+    # Limpiar el archivo de log al iniciar el script y escribir encabezado
+    try:
+        with open(log_file_path, 'w', encoding='utf-8', newline='\n') as f:
+            f.write(f"Fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
+    except Exception as e:
+        print(f"Warning: No se pudo limpiar el archivo de log: {e}")
 
     # Crear handler para archivo con encoding UTF-8
     file_handler = logging.FileHandler(log_file_path, encoding='utf-8')
@@ -824,13 +838,6 @@ def setup_debug_logging():
     queue_handler = QueueHandler(log_queue)
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
-
-    # Detener el listener anterior. El Flow Panel vuelve a ejecutar este
-    # archivo en cada click como un modulo NUEVO, asi que el global
-    # debug_log_listener arranca en None y el de la corrida anterior quedaba
-    # vivo (un hilo y su FileHandler abiertos por cada Pull). El logger si es
-    # global del proceso: ahi se guarda el listener para encontrarlo.
-    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(log_queue, file_handler, respect_handler_level=True)
     debug_log_listener.daemon = True
@@ -1022,11 +1029,47 @@ def get_open_flow_pull_windows():
     registry = _flow_pull_window_registry()
     for window in list(registry):
         try:
-            if window and window.isVisible():
+            if window and _is_widget_alive(window) and window.isVisible():
                 windows.append(window)
         except RuntimeError:
-            registry.remove(window)
+            if window in registry:
+                registry.remove(window)
     return windows
+
+
+def close_previous_flow_pull_windows():
+    """Cierra y agenda destruccion de cualquier GUI_Table previa viva."""
+    seen = set()
+    candidates = []
+    registry = _flow_pull_window_registry()
+    for win in list(registry):
+        if win is not None and id(win) not in seen:
+            seen.add(id(win))
+            candidates.append(win)
+    app = QApplication.instance()
+    if app is not None:
+        try:
+            for win in list(app.topLevelWidgets()):
+                if not _is_widget_alive(win):
+                    continue
+                if type(win).__name__ == "GUI_Table" and id(win) not in seen:
+                    seen.add(id(win))
+                    candidates.append(win)
+        except Exception:
+            pass
+    for win in candidates:
+        if not _is_widget_alive(win):
+            continue
+        try:
+            win.close()
+        except Exception:
+            pass
+        if _is_widget_alive(win):
+            try:
+                win.deleteLater()
+            except Exception:
+                pass
+    registry[:] = []
 
 
 def _normalize_path_for_match(path):
@@ -1834,6 +1877,7 @@ class StatusFilterPopup(QtWidgets.QFrame):
 
     def __init__(self, owner, codes, checked, counts, review_codes, my_codes, on_apply):
         super(StatusFilterPopup, self).__init__(owner, Qt.Popup)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.setObjectName("pullStatusFilter")
         self._codes = list(codes)
         self._review_set = set(review_codes)
@@ -1869,18 +1913,14 @@ class StatusFilterPopup(QtWidgets.QFrame):
         self.only_review_chk = self._add_row(layout, "Only in review", None, None)
         set_custom_tooltip(self.only_review_chk, _tooltip("only_in_review"))
         self.only_review_chk.setEnabled(bool(self._review_set))
-        self.only_review_chk.clicked.connect(
-            lambda on: self._apply_preset(self._review_set, on)
-        )
+        self.only_review_chk.clicked.connect(self._on_only_review_clicked)
         self.only_me_chk = self._add_row(layout, "Only for me", None, None)
         if self._my_set:
             set_custom_tooltip(self.only_me_chk, _tooltip("only_for_me"))
         else:
             self.only_me_chk.setEnabled(False)
             set_custom_tooltip(self.only_me_chk, _tooltip("only_for_me_off"))
-        self.only_me_chk.clicked.connect(
-            lambda on: self._apply_preset(self._my_set, on)
-        )
+        self.only_me_chk.clicked.connect(self._on_only_me_clicked)
 
         layout.addWidget(self._make_line())
         title = QtWidgets.QLabel("New Status")
@@ -1916,7 +1956,7 @@ class StatusFilterPopup(QtWidgets.QFrame):
         layout.addWidget(self.apply_btn)
 
         for chk in self._checks.values():
-            chk.toggled.connect(lambda _on: self._sync_presets())
+            chk.toggled.connect(self._on_status_check_toggled)
         self._sync_presets()
         self.setMinimumWidth(235)
         apply_ui_font(self)
@@ -1984,6 +2024,20 @@ class StatusFilterPopup(QtWidgets.QFrame):
         debug_print(f"[StatusFilter] Shift+click: solo '{code}'")
         self._set_checked({code})
 
+    def _on_only_review_clicked(self, on):
+        self._apply_preset(self._review_set, on)
+
+    def _on_only_me_clicked(self, on):
+        self._apply_preset(self._my_set, on)
+
+    def _on_status_check_toggled(self, _on=False):
+        self._sync_presets()
+
+    def closeEvent(self, event):
+        self._on_apply = None
+        self._checks.clear()
+        super(StatusFilterPopup, self).closeEvent(event)
+
     def _apply_preset(self, preset, on):
         """Only in review / Only for me: pisan la lista. Apagarlos muestra todo."""
         self._set_checked(set(preset) if on else set(self._codes))
@@ -2007,9 +2061,10 @@ class StatusFilterPopup(QtWidgets.QFrame):
 
     def _apply(self):
         codes = self.checked_codes()
+        callback = self._on_apply
         self.close()
-        if self._on_apply:
-            self._on_apply(codes)
+        if callback:
+            callback(codes)
 
     def popup_under(self, button):
         """Abre el popup bajo el boton, alineado a su borde derecho y adentro
@@ -2030,10 +2085,13 @@ class StatusFilterPopup(QtWidgets.QFrame):
 class GUI_Table(QtWidgets.QDialog):
     def __init__(self, sg_manager, parent=None):
         super(GUI_Table, self).__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         # Igual que la Transcode Queue del Import Shot: QDialog no modal. Esto evita
         # el parpadeo/minimizado al re-aplicar window flags que sufre un QWidget pelado.
         self.setModal(False)
         self.sg_manager = sg_manager
+        self._closing = False
+        self._filter_popup = None
         self.row_background_colors = (
             []
         )  # Lista para almacenar listas de colores de fondo por fila
@@ -2113,25 +2171,29 @@ class GUI_Table(QtWidgets.QDialog):
                 # singleShot(0) para que corra DESPUES de que Qt termine de procesar
                 # el show (si no, Qt reposiciona la ventana y pisa el topmost).
                 if sys.platform.startswith("win"):
-                    QtCore.QTimer.singleShot(
-                        0, lambda: self._set_topmost_native(self._keep_on_top)
-                    )
+                    QtCore.QTimer.singleShot(0, self._apply_initial_topmost)
 
             def show_shots_not_found_warning():
-                show_warning(
-                    self,
-                    "Shots not found in PipeSync",
-                    _shots_not_found_message(
-                        self.hiero_ops.shots_not_found_names, self.sg_manager
-                    ),
-                )
+                try:
+                    show_warning(
+                        self,
+                        "Shots not found in PipeSync",
+                        _shots_not_found_message(
+                            self.hiero_ops.shots_not_found_names, self.sg_manager
+                        ),
+                    )
+                finally:
+                    self._dismiss_hidden_window()
 
             def show_no_changes_info():
-                show_info(
-                    self,
-                    "No Changes",
-                    "No changes were detected in the selected shots.",
-                )
+                try:
+                    show_info(
+                        self,
+                        "No Changes",
+                        "No changes were detected in the selected shots.",
+                    )
+                finally:
+                    self._dismiss_hidden_window()
 
             next_action = None
             # Con filas la ventana se abre aunque no haya cambios: lista todos
@@ -2168,20 +2230,26 @@ class GUI_Table(QtWidgets.QDialog):
                     ),
                 )
 
+            def run_next_action():
+                if not _is_widget_alive(self) or getattr(self, "_closing", False):
+                    return
+                if next_action:
+                    next_action()
+
             task_mismatches = getattr(self.hiero_ops, "task_mismatches", [])
             if task_mismatches:
                 try:
                     dialog = show_task_mismatch_warning(task_mismatches)
                     if dialog and next_action:
-                        dialog.closed.connect(next_action)
+                        dialog.closed.connect(run_next_action)
                     elif next_action:
-                        next_action()
+                        run_next_action()
                 except Exception as e:
                     debug_print(f"Error mostrando ventana de task mismatch: {e}")
                     if next_action:
-                        next_action()
+                        run_next_action()
             elif next_action:
-                next_action()
+                run_next_action()
 
     def add_color_to_background_list(self, row_colors):
         """Agrega una lista de colores de fondo para una nueva fila."""
@@ -2291,8 +2359,8 @@ class GUI_Table(QtWidgets.QDialog):
         if navigate_to_pull_result(nav_data) and self._row_opens_shot_info(nav_data):
             # navigate_to_pull_result deja encolado el Zoom to Fit con un
             # singleShot(0); este va detras y lee el playhead ya movido.
-            task_name = nav_data.get("task_name")
-            QtCore.QTimer.singleShot(0, lambda: self._open_shot_info(task_name))
+            self._pending_shot_info_task = nav_data.get("task_name")
+            QtCore.QTimer.singleShot(0, self._open_pending_shot_info)
 
     def _row_opens_shot_info(self, nav_data):
         """True si el checkbox Shot Info esta prendido (vale para cualquier fila)."""
@@ -2303,6 +2371,46 @@ class GUI_Table(QtWidgets.QDialog):
             f"Click en fila: status_code='{nav_data.get('status_code')}' abre Shot Info={opens}"
         )
         return opens
+
+    def _open_pending_shot_info(self):
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
+        task_name = getattr(self, "_pending_shot_info_task", None)
+        self._open_shot_info(task_name)
+
+    def _dismiss_hidden_window(self):
+        if getattr(self, "_closing", False):
+            return
+        if _is_widget_alive(self):
+            try:
+                self.close()
+            except Exception:
+                pass
+            if not getattr(self, "_closing", False):
+                self._cleanup_on_close()
+            if _is_widget_alive(self):
+                try:
+                    self.deleteLater()
+                except Exception:
+                    pass
+
+    def _apply_initial_topmost(self):
+        if _is_widget_alive(self):
+            self._set_topmost_native(self._keep_on_top)
+
+    def _on_shot_info_toggled(self, checked):
+        _save_window_setting("shot_info", checked)
+
+    def _on_keep_on_top_state_changed(self, _state=0):
+        self._set_keep_on_top(self.keep_on_top_chk.isChecked())
+
+    def _on_download_button_clicked(self, _checked=False):
+        btn = self.sender()
+        if btn is None:
+            return
+        row = btn.property("lgaRow")
+        if row is not None:
+            self.download_row_clip(int(row))
 
     def _open_shot_info(self, task_name):
         """Abre el Shot Info de la fila sin sacarle el foco al Pull.
@@ -2358,7 +2466,8 @@ class GUI_Table(QtWidgets.QDialog):
         set_custom_tooltip(button, tip.format(flow=flow_version, nks=nks_version))
         # La fila se captura por indice: las filas nunca se borran, solo se
         # ocultan con los filtros, asi que el indice sigue valiendo.
-        button.clicked.connect(lambda _checked=False, r=row: self.download_row_clip(r))
+        button.setProperty("lgaRow", row)
+        button.clicked.connect(self._on_download_button_clicked)
         self.table.setCellWidget(row, _COL_DOWNLOAD, button)
 
     def download_row_clip(self, row):
@@ -2435,9 +2544,7 @@ class GUI_Table(QtWidgets.QDialog):
         self.shot_info_chk.setProperty("lgaLabeled", True)
         set_custom_tooltip(self.shot_info_chk, _tooltip("shot_info"))
         self.shot_info_chk.setChecked(_load_window_setting("shot_info"))
-        self.shot_info_chk.toggled.connect(
-            lambda checked: _save_window_setting("shot_info", checked)
-        )
+        self.shot_info_chk.toggled.connect(self._on_shot_info_toggled)
         header_row.addWidget(self.shot_info_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
         # Aire entre los dos checkboxes.
         header_row.addSpacing(Metric.SPACING * 2)
@@ -2446,9 +2553,7 @@ class GUI_Table(QtWidgets.QDialog):
         # etiqueta (el default de la hoja del pack es spacing 0)
         self.keep_on_top_chk.setProperty("lgaLabeled", True)
         self.keep_on_top_chk.setChecked(bool(self._keep_on_top))
-        self.keep_on_top_chk.stateChanged.connect(
-            lambda _state: self._set_keep_on_top(self.keep_on_top_chk.isChecked())
-        )
+        self.keep_on_top_chk.stateChanged.connect(self._on_keep_on_top_state_changed)
         header_row.addWidget(self.keep_on_top_chk, 0, Qt.AlignRight | Qt.AlignVCenter)
         # El filtro va ultimo, a la derecha de los checkboxes. Es un icono que
         # abre el popup de estados (el de Tasks de PipeSync) y reemplaza a los
@@ -2680,6 +2785,14 @@ class GUI_Table(QtWidgets.QDialog):
         )
 
     def open_status_filter(self):
+        prev_popup = getattr(self, "_filter_popup", None)
+        if prev_popup is not None and _is_widget_alive(prev_popup):
+            try:
+                prev_popup.close()
+                prev_popup.deleteLater()
+            except Exception:
+                pass
+        self._filter_popup = None
         counts = {}
         for row in range(self.table.rowCount()):
             code = self._row_status_code(row)
@@ -3009,11 +3122,53 @@ class GUI_Table(QtWidgets.QDialog):
         else:
             super(GUI_Table, self).keyPressEvent(event)
 
-    def closeEvent(self, event):
+    def _cleanup_on_close(self):
+        if getattr(self, "_closing", False):
+            return
+        self._closing = True
         unregister_flow_pull_window(self)
+        popup = getattr(self, "_filter_popup", None)
+        self._filter_popup = None
+        if popup is not None and _is_widget_alive(popup):
+            try:
+                popup.close()
+            except Exception:
+                pass
+            if _is_widget_alive(popup):
+                try:
+                    popup.deleteLater()
+                except Exception:
+                    pass
+        self.row_navigation_data.clear()
+        self.row_background_colors.clear()
+        if hasattr(self, "table") and _is_widget_alive(self.table):
+            try:
+                self.table.setRowCount(0)
+            except Exception:
+                pass
+        ops = getattr(self, "hiero_ops", None)
+        self.hiero_ops = None
+        if ops is not None:
+            try:
+                if hasattr(ops, "_mismatch_tags"):
+                    ops._mismatch_tags = {}
+                if hasattr(ops, "task_mismatches"):
+                    ops.task_mismatches = []
+                if hasattr(ops, "_disk_max_version_cache"):
+                    ops._disk_max_version_cache.clear()
+                ops.gui_table = None
+                ops.sg_manager = None
+            except Exception:
+                pass
         if self.sg_manager:
             self.sg_manager.close()
             self.sg_manager = None
+        if globals().get("window") is self:
+            globals()["window"] = None
+            globals()["hiero_ops"] = None
+
+    def closeEvent(self, event):
+        self._cleanup_on_close()
         super(GUI_Table, self).closeEvent(event)
 
 
@@ -3177,6 +3332,8 @@ class HieroOperations:
         # Shots con task CG en la DB y sin ningun clip en un track de CG en el
         # timeline: [(shot_code, version_code_de_la_ultima_subida), ...]
         self.missing_cg_streams = []
+        # Cache por carpeta base para pre-chequeo en disco antes de doScan().
+        self._disk_max_version_cache = {}
 
     def parse_exr_name(self, file_name):
         """Extrae el nombre base del archivo y el numero de version con prefijo."""
@@ -4140,6 +4297,146 @@ class HieroOperations:
             debug_print(f"CG: error reemplazando el clip: {exc}")
             return None
 
+    # Token de version al estilo extract_version_number: admite _v004, v004,
+    # _v004-wip, _v004_DWAA, _v004 (1) tomando el ultimo bloque de version.
+    _RE_DISK_VERSION = re.compile(r"(?:_v|^v)(\d+)(?=$|[-_\s\(])", re.IGNORECASE)
+    _IMAGE_SEQ_EXTS = {
+        ".exr",
+        ".dpx",
+        ".tif",
+        ".tiff",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".tga",
+        ".cin",
+    }
+
+    @classmethod
+    def _extract_disk_version(cls, name):
+        if not name:
+            return None
+        matches = cls._RE_DISK_VERSION.findall(name)
+        if not matches:
+            return None
+        try:
+            return int(matches[-1])
+        except ValueError:
+            return None
+
+    def _disk_max_version_for_clip(self, clip):
+        """Devuelve el maximo de version en disco si se pudo verificar, o None como fallback seguro."""
+        try:
+            media_source = clip.source().mediaSource()
+            fileinfos = media_source.fileinfos() if media_source else None
+            fp = fileinfos[0].filename() if fileinfos else None
+        except Exception:
+            return None
+        if not fp:
+            return None
+
+        norm = os.path.normpath(str(fp))
+        ver_dir = os.path.dirname(norm)
+        ver_dir_name = os.path.basename(ver_dir)
+        base_name = os.path.basename(norm)
+        stem, ext = os.path.splitext(base_name)
+        ext_lower = ext.lower()
+
+        is_single = None
+        try:
+            if hasattr(media_source, "singleFile"):
+                is_single = bool(media_source.singleFile())
+        except Exception:
+            is_single = None
+
+        is_image_sequence = (
+            "%" in base_name
+            or "#" in base_name
+            or ext_lower in self._IMAGE_SEQ_EXTS
+            or (is_single is False)
+        )
+
+        dir_v = self._extract_disk_version(ver_dir_name)
+
+        if is_image_sequence:
+            # Estructura estandar de secuencia: .../<shot_ver_dir>/<frames>.<ext>.
+            # Si vive en una subcarpeta intermedia (ej. .../comp_v003/exr/...),
+            # devolver None para no saltear doScan().
+            if dir_v is None:
+                return None
+            scan_dir = os.path.dirname(ver_dir)
+            if not scan_dir or not os.path.isdir(scan_dir):
+                return None
+            cache_key = ("dir", os.path.normcase(os.path.normpath(scan_dir)))
+            if cache_key in self._disk_max_version_cache:
+                return self._disk_max_version_cache[cache_key]
+            max_v = None
+            try:
+                with os.scandir(scan_dir) as it:
+                    for entry in it:
+                        if not entry.is_dir():
+                            continue
+                        v = self._extract_disk_version(entry.name)
+                        if v is not None and (max_v is None or v > max_v):
+                            max_v = v
+            except OSError:
+                return None
+            if max_v is not None:
+                self._disk_max_version_cache[cache_key] = max_v
+            return max_v
+
+        # Archivo suelto (ej. .mov / .mxf / .mp4): mirar primero el nombre del archivo
+        # para no confundir seq_v02/shot_v001.mov con una carpeta de version.
+        file_v = self._extract_disk_version(stem)
+        if file_v is None:
+            return None
+
+        if dir_v is not None and dir_v == file_v:
+            # Archivo dentro de su propia carpeta de version (ej. .../comp_v003/shot_v003.mov)
+            scan_dir = os.path.dirname(ver_dir)
+            if not scan_dir or not os.path.isdir(scan_dir):
+                return None
+            cache_key = ("dir", os.path.normcase(os.path.normpath(scan_dir)))
+            if cache_key in self._disk_max_version_cache:
+                return self._disk_max_version_cache[cache_key]
+            max_v = None
+            try:
+                with os.scandir(scan_dir) as it:
+                    for entry in it:
+                        if not entry.is_dir():
+                            continue
+                        v = self._extract_disk_version(entry.name)
+                        if v is not None and (max_v is None or v > max_v):
+                            max_v = v
+            except OSError:
+                return None
+            if max_v is not None:
+                self._disk_max_version_cache[cache_key] = max_v
+            return max_v
+
+        if not os.path.isdir(ver_dir):
+            return None
+        cache_key = ("file", os.path.normcase(os.path.normpath(ver_dir)), ext_lower)
+        if cache_key in self._disk_max_version_cache:
+            return self._disk_max_version_cache[cache_key]
+        max_v = None
+        try:
+            with os.scandir(ver_dir) as it:
+                for entry in it:
+                    if not entry.is_file():
+                        continue
+                    e_stem, e_ext = os.path.splitext(entry.name)
+                    if ext_lower and e_ext.lower() != ext_lower:
+                        continue
+                    v = self._extract_disk_version(e_stem)
+                    if v is not None and (max_v is None or v > max_v):
+                        max_v = v
+        except OSError:
+            return None
+        if max_v is not None:
+            self._disk_max_version_cache[cache_key] = max_v
+        return max_v
+
     def change_to_highest_version(self, clip):
         """Cambia el clip a la versión mas alta disponible incluso si está offline."""
         debug_print(f"Cambiando a la version mas alta para el clip: {clip.name()}")
@@ -4163,13 +4460,27 @@ class HieroOperations:
                 return None
             debug_print(f"Version activa obtenida: {activeVersion.name()}")
 
-            debug_print(f"Creando VersionScanner para clip: {clip.name()}")
-            vc = hiero.core.VersionScanner()
-            debug_print(f"VersionScanner creado, ejecutando doScan...")
-            _t_scan = time.perf_counter()
-            vc.doScan(activeVersion)
-            _pull_stats_add("doscan", time.perf_counter() - _t_scan)
-            debug_print(f"doScan completado para clip: {clip.name()}")
+            bin_items = list(binItem.items())
+            bin_max = max(
+                (extract_version_number(v.name()) for v in bin_items),
+                default=0,
+            )
+            disk_max = self._disk_max_version_for_clip(clip)
+            if disk_max is not None and bin_max > 0 and disk_max <= bin_max:
+                debug_print(
+                    f"doScan saltado para {clip.name()}: "
+                    f"disk_max={disk_max} <= bin_max={bin_max}"
+                )
+            else:
+                debug_print(
+                    f"Pre-chequeo disco para {clip.name()}: "
+                    f"disk_max={disk_max}, bin_max={bin_max}, ejecutando doScan..."
+                )
+                vc = hiero.core.VersionScanner()
+                _t_scan = time.perf_counter()
+                vc.doScan(activeVersion)
+                _pull_stats_add("doscan", time.perf_counter() - _t_scan)
+                debug_print(f"doScan completado para clip: {clip.name()}")
 
             debug_print(f"Obteniendo version mas alta para binItem: {binItem.name()}")
             highest_version = self.get_highest_version(binItem)
@@ -4609,6 +4920,7 @@ def FPT_Hiero(force_all_clips=False):
         return
 
     app = QApplication.instance() if QApplication.instance() else QApplication(sys.argv)
+    close_previous_flow_pull_windows()
     window = GUI_Table(sg_manager)
     hiero_ops = HieroOperations(sg_manager, window)
     window.force_all_clips = force_all_clips

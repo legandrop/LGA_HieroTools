@@ -67,7 +67,19 @@ Cambia, a propósito:
   checkbox necesitan reconstruir el hover a mano; acá el `:hover` de las hojas
   del pack sigue andando en el control que tiene el tooltip.
 - **Se oculta al hacer click** en el control.
+- **Retencion por `weakref` (v1.01):** `_texts` guarda `(weakref.ref(widget, _on_widget_gc), text)` y `_pending_ref` / `_anchor_ref` usan `weakref.ref`. Si un dialogo o popup se destruye o se recolecta sin pasar por `_forget()`, el tooltip no lo retiene en memoria y `_resolve_widget()` limpia la entrada muerta.
 - **Sin master switches** de settings: los packs no tienen esa pantalla.
+
+## Referencias tecnicas
+
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_UI_CustomTooltip_HieroTools.py`: `CustomTooltip` (`_resolve_widget()`, `_on_widget_gc()`, `set_tooltip()`, `refresh_if_visible()`, `_forget()`), `set_custom_tooltip()`, `refresh_custom_tooltip()`, `hide_custom_tooltip()`, `tooltip_label()`.
+  Import: `from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip, tooltip_label`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_QtAdapter_HieroTools.py`: `QtCore`, `QtGui`, `QtWidgets`, `Qt`, `is_widget_alive()`.
+  Import: `from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtGui, QtWidgets, Qt, is_widget_alive`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_UI_Style_HieroTools.py`: `apply_ui_font()`.
+  Import: `from LGA_NKS_Shared.LGA_UI_Style_HieroTools import apply_ui_font`.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel.py`: `TOOLTIPS`, `ProjectsPanel._refresh_context_toggle()`, `ProjectsPanel._add_settings_row()`.
+  Import: `from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip`.
 
 ## Los otros packs
 

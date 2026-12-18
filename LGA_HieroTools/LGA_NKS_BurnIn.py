@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn v1.12 | Lega
+  LGA_NKS_BurnIn v1.13 | Lega
 
   Registra el soft effect LGA_BurnIn (solo Text2; fondos redondeados
   con la fuente LGA Shapes) en el menu Effects del timeline de NKS. Muestra
@@ -13,6 +13,10 @@ ____________________________________________________________________
   "foundry.timeline.effect." + setData(clase del nodo), via
   hiero.ui.registerAction (patron oficial de custom_soft_effect.py).
 
+  v1.13: Vigia de mascara (_mask_tick): clave estable con seq.guid() (no
+         id(seq)), ignora secuencias de proyectos cerrados (zombi), saltea si
+         el viewer/player no coincide con la secuencia activa y aplica debounce
+         a 0.0 durante transiciones de SwitchSequence para no invalidar cache.
   v1.12: El knobChanged ignora bi_pm (lo escribe la propia actualizacion).
   v1.11: Registro de tiempos [Perf]: el vigia de 500 ms anota cuando el
          hilo principal estuvo trabado (con la ultima actividad del
@@ -180,6 +184,49 @@ def _on_knob_changed():
 # de la secuencia y les escribe bi_mask_aspect.
 
 _MASK_POLL_MS = 500
+_MASK_ZERO_DEBOUNCE_TICKS = 2
+
+
+def _seq_project_open(seq):
+    """True si la secuencia pertenece a un proyecto actualmente abierto."""
+    try:
+        import hiero.core
+
+        proj = seq.project()
+        if proj is None:
+            return False
+        if hasattr(proj, "guid"):
+            pguid = proj.guid()
+            return any(
+                hasattr(p, "guid") and p.guid() == pguid for p in hiero.core.projects()
+            )
+        return any(p == proj for p in hiero.core.projects())
+    except Exception:
+        return False
+
+
+def _seq_stable_key(seq):
+    """Clave estable entre wrappers Python efimeros de la misma Sequence."""
+    try:
+        return seq.guid()
+    except Exception:
+        return id(seq)
+
+
+def _viewer_matches_sequence(viewer, seq_key):
+    """True si el currentViewer tiene player activo sobre la misma secuencia."""
+    if viewer is None:
+        return False
+    try:
+        player = viewer.player()
+        if player is None:
+            return False
+        p_seq = player.sequence()
+        if p_seq is None:
+            return False
+        return _seq_stable_key(p_seq) == seq_key
+    except Exception:
+        return False
 
 
 def _burnins_of(seq):
@@ -237,11 +284,43 @@ def _mask_tick():
         import hiero.ui
         import LGA_NKS_BurnIn_Effect as bi_effect
 
-        aspect = round(bi_effect.viewer_mask_aspect(), 4)
         seq = hiero.ui.activeSequence()
-        key = (aspect, id(seq) if seq is not None else None)
-        if key == _state.get("mask_key") or seq is None:
-            _state["mask_key"] = key
+        if seq is None or not _seq_project_open(seq):
+            _state["mask_key"] = None
+            _state["mask_in_transition"] = True
+            _state["mask_zero_streak"] = 0
+            return
+        seq_key = _seq_stable_key(seq)
+        prev_key = _state.get("mask_key")
+        prev_seq = prev_key[1] if prev_key is not None else None
+        was_transition = bool(_state.get("mask_in_transition", False))
+        viewer = hiero.ui.currentViewer()
+        if not _viewer_matches_sequence(viewer, seq_key):
+            # En transicion (SwitchSequence / cierre): no tocar la mascara ni
+            # avanzar el debounce hasta que el viewer vuelva a coincidir.
+            _state["mask_in_transition"] = True
+            _state["mask_zero_streak"] = 0
+            return
+
+        aspect = round(bi_effect.viewer_mask_aspect(), 4)
+        if aspect == 0.0:
+            streak = _state.get("mask_zero_streak", 0) + 1
+            _state["mask_zero_streak"] = streak
+            # Solo debouncear 0.0 tras cambio de secuencia o transicion de viewer;
+            # si la secuencia ya estaba estable, aplicar 0.0 de inmediato.
+            in_transition_or_new_seq = was_transition or (prev_seq != seq_key)
+            if (
+                in_transition_or_new_seq
+                and prev_key != (0.0, seq_key)
+                and streak < _MASK_ZERO_DEBOUNCE_TICKS
+            ):
+                return
+        else:
+            _state["mask_zero_streak"] = 0
+        _state["mask_in_transition"] = False
+
+        key = (aspect, seq_key)
+        if key == _state.get("mask_key"):
             return
         _state["mask_key"] = key
         changed = 0

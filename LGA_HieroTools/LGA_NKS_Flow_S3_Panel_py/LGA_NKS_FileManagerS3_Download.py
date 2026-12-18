@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_FileManagerS3_Download v1.02 | Lega
+  LGA_NKS_FileManagerS3_Download v1.03 | Lega
 
   Descarga el shot seleccionado desde Wasabi S3 usando FileManagerS3 CLI.
   Extrae la ruta del shot tomando las primeras 4 partes: unidad/proyecto/grupo/shot.
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
+  v1.03: _stop_previous_listener() en setup_debug_logging() guardando el
+         QueueListener en logger._lga_queue_listener.
   v1.02: la carpeta del shot se detecta con is_shot_folder_name() de
          NamingUtils, que valida el vendor code contra la DB de PipeSync.
          El regex local no reconocia el naming PROYECTO_SEQ_SHOT_VENDOR y
@@ -121,19 +123,36 @@ def setup_debug_logging(script_name="FileManagerS3_Download"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="FileManagerS3_Download")

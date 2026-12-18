@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectDrop_Dialog v1.04 | Lega
+  LGA_NKS_ProjectDrop_Dialog v1.05 | Lega
 
   Ofrece guardar una copia compatible con Nuke 16 de un proyecto arrastrado.
   El original se conserva y las operaciones de disco van fuera del hilo UI.
 
+  v1.05: WA_DeleteOnClose en ProjectConversionDialog.
   v1.04: Increment version es un version up puro, sin NKS16; tooltip al dia.
   v1.03: El dialogo abre en Increment version en vez de Rename.
   v1.02: NKS16 va antes de la version en los dos modos. Tooltips nativos
@@ -140,6 +141,7 @@ class ProjectConversionDialog(QtWidgets.QDialog):
 
     def __init__(self, source, parent=None):
         super().__init__(parent)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         self.source = os.path.abspath(os.fspath(source))
         self._info = None
         self._busy = False

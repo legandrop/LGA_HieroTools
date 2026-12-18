@@ -520,6 +520,23 @@ class HeartbeatTest(unittest.TestCase):
         dict(self.s.registered)["kShutdown"](types.SimpleNamespace())
         self.assertEqual(os.listdir(sin_carpeta), [])
 
+    def test_secuencia_zombi_de_proyecto_cerrado_se_ignora(self):
+        cerrado = FakeProject("PROJA_v001", PATH_A)
+        self.s.projects = []
+        self.s.active = FakeSequence("101", cerrado)
+        snap = self.s.module.snapshot()
+        self.assertEqual(snap["basis"], "none")
+        self.assertIsNone(snap["project"])
+        self.assertIsNone(snap["sequence"])
+
+        # Si quedo un unico proyecto abierto distinto (ej. Untitled), cae a only-open.
+        otro = FakeProject("Untitled 1", "")
+        self.s.projects = [otro]
+        snap2 = self.s.module.snapshot()
+        self.assertEqual(snap2["basis"], "only-open")
+        self.assertEqual(snap2["project"]["name"], "Untitled 1")
+        self.assertIsNone(snap2["sequence"])
+
     # -- lo que no se negocia -----------------------------------------------------
 
     def test_el_modulo_nunca_llama_a_os_kill(self):

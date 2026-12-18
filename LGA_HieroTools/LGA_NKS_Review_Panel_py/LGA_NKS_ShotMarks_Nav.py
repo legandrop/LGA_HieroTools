@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Nav v1.17 | Lega
+  LGA_NKS_ShotMarks_Nav v1.18 | Lega
 
   Previous / Next Mark: Click en Previous / Next Mark del panel Review
   (con Shift esos botones navegan anotaciones). Salta el playhead a la
@@ -18,6 +18,9 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Nav.log.
 
+  v1.18: WA_DeleteOnClose en ShotMarkInfoWindow y limpieza de _sequence,
+         _tags, _base y _shown en closeEvent; info_window() ignora ventanas
+         en cierre pendiente.
   v1.17: Keyshot: un rombo violeta y "Keyshot" al principio de la linea de
          status, del mismo violeta que la marca.
   v1.16: La ventana se puede agrandar y achicar desde el borde. El tamano
@@ -108,7 +111,12 @@ from pathlib import Path
 import hiero.core
 import hiero.ui
 
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtGui, QtWidgets, Qt
+
+_is_widget_alive = getattr(
+    _qt_adapter, "is_widget_alive", lambda widget: widget is not None
+)
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Color,
@@ -515,6 +523,8 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
 
     def __init__(self, parent=None):
         super(ShotMarkInfoWindow, self).__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self._closing = False
         self.setObjectName(WINDOW_NAME)
         # Tool: flota sobre NKS y se esconde con el. Sin activarse al
         # mostrarse: el teclado y los atajos siguen en el visor/timeline.
@@ -1383,8 +1393,16 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
                                             info["shot"], index + 1, len(self._tags))
 
     def closeEvent(self, event):
+        self._closing = True
+        self.setObjectName("")
         self._commit_drafts()
         self.unfollow()
+        self._set_marks(None, [])
+        self._base = None
+        self._shown = None
+        self._editing = None
+        self._thumb_image = None
+        self._click_targets = {}
         super(ShotMarkInfoWindow, self).closeEvent(event)
 
 
@@ -1607,6 +1625,8 @@ def info_window(create=True):
     """La ventana existente, o una nueva en el mismo lugar si cambio la API."""
     old = None
     for widget in QtWidgets.QApplication.topLevelWidgets():
+        if not _is_widget_alive(widget) or getattr(widget, "_closing", False):
+            continue
         if widget.objectName() == WINDOW_NAME:
             if getattr(widget, "lga_api", None) == WINDOW_API:
                 return widget

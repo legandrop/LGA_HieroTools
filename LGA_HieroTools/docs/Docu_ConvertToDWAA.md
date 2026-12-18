@@ -116,7 +116,9 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
   | `rescan()` + `flushCache()` | clavado | a veces DWAA, a veces la vieja |
   | solo `flushCache()` | clavado | la vieja |
   | nada | anda, pero muestra cuadros cacheados del original | la vieja |
-  | solo `rescan()` | anda y relee los cuadros nuevos | DWAA |
+  | `solo rescan()` | anda y relee los cuadros nuevos | DWAA |
+
+  Confirmado de nuevo en NKS 17 (instancia aparte, sonda `explore_nks_slowdown_debug.py:run_test_e_clean()`): reemplazar un EXR `piz` por `dwaa` y correr solo `hiero.ui.flushAllViewersCache()` + `clip.mediaSource().refresh()` + `viewer.resumeCaching()` deja `exr/compressionName` en el valor viejo (`PIZ Wavelet (32 scanlines)`) y cuadros negros; `clip.rescan()` es necesario para actualizar la metadata del `MediaSource` y relanzar la lectura (`DWAA`, `exr/compression = 8`). Por eso se conserva `clip.rescan()`. En modo `--studio`, `nuke.memory("free")` no existe (`AttributeError`).
 
   Con dos jobs seguidos, solo `rescan()` deja los dos clips en DWAA. Un `rescan()` tardio
   tambien corrige un clip que quedo con la compresion vieja (por eso el paso 7 del flujo).

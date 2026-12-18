@@ -100,20 +100,20 @@ terminan. Si sólo crecen los handles, la fuga es de objetos que siguen vivos
   `FileHandler` sigue abierto (se ven dos handles abiertos sobre
   `debugPy_FlowPush.log`).
 
-## Listeners de log huérfanos (arreglado en Pull y Push)
+## Listeners de log huérfanos (arreglado en todos los módulos)
 
 Los módulos que el panel vuelve a ejecutar con `spec_from_file_location` en cada
 click arrancan su `QueueListener` a nivel de módulo. El global
 `debug_log_listener` del módulo nuevo empieza en `None`, así que el `.stop()`
 del anterior nunca corría: cada recarga dejaba un hilo y su `FileHandler`
 abiertos. Medido el 2026-12-17: Push 19 → 42 hilos en 9 corridas (dos recargas
-por Push), Pull +1 hilo por corrida. Arreglo (Pull v3.90, Push v4.27): el
+por Push), Pull +1 hilo por corrida. Arreglo inicial (Pull v3.90, Push v4.27) y
+migración completa de los **28 módulos** restantes el 2026-12-18: el
 listener se guarda en el logger (`logger._lga_queue_listener`), que es global
 del proceso, y `_stop_previous_listener()` lo detiene y cierra sus handlers
 antes de crear el nuevo.
 
-**Mismo patrón, sin tocar todavía** (cada uno deja un hilo por recarga si el
-panel lo vuelve a ejecutar; los que se importan una sola vez no pierden nada):
+Módulos migrados al patrón `_stop_previous_listener()`:
 `LGA_NKS_Assignee_Panel.py`, `LGA_NKS_Edit_Panel.py`,
 `LGA_NKS_Edit_Panel_py/LGA_NKS_CreateV000.py`,
 `LGA_NKS_Edit_Panel_py/LGA_NKS_Reconnect.py`,
@@ -140,27 +140,189 @@ panel lo vuelve a ejecutar; los que se importan una sola vez no pierden nada):
 `LGA_NKS_Shared/LGA_EXR_Convert.py` también tiene uno, pero corre en un proceso
 aparte y muere con él.
 
+## Fugas de ventanas, referencias Hiero, `doScan()`, BurnIn y `close_project()` (2026-12-18)
+
+Con la sonda `+Building_Blocks/explore_nks_slowdown_debug.py` en instancia aparte
+de NKS 17 y smoke en NKS 16 (proyecto de prueba tipo `PROJA`) se aislaron y
+corrigieron cinco causas adicionales de degradación progresiva:
+
+1. **Retención en `CustomTooltip` (`v1.01`)**: `_texts`, `_pending_ref` y
+   `_anchor_ref` guardaban referencias fuertes a widgets y diálogos cerrados.
+   Ahora usan `weakref.ref` y `_resolve_widget()` / `_on_widget_gc()` limpian
+   entradas muertas. La firma pública `set_custom_tooltip()` no cambia (sin
+   romper módulos ya cargados en `sys.modules`).
+2. **Ventanas y popups sin destrucción ni limpieza al cerrar**:
+   - `Flow Pull` (`v3.91`): `close_previous_flow_pull_windows()` cierra ventanas
+     previas al abrir; `GUI_Table` y `StatusFilterPopup` llevan `WA_DeleteOnClose`;
+     `StatusFilterPopup._apply()` preserva el callback antes de `close()`; cuando
+     `update_table()` no muestra ventana (`rowCount() == 0`), `_dismiss_hidden_window()`
+     cierra y destruye `GUI_Table`; las continuaciones diferidas (`run_next_action`
+     de `show_task_mismatch_warning()` y `_open_pending_shot_info()`) validan
+     `_is_widget_alive(self)` y `not self._closing`; se reemplazaron lambdas de
+     señales (`GlobalReceiver`) por métodos ligados; `setup_debug_logging()`
+     detiene el listener previo antes de truncar el log; y `_cleanup_on_close()`
+     en `closeEvent()` vacía tablas, `row_navigation_data`, `hiero_ops` y popups.
+   - Diálogos y popups transitorios con `WA_DeleteOnClose` y limpieza al cerrar:
+     `ShotMarkInfoWindow` (`v1.18`), `ShotMarkFindWindow` (`v1.08`),
+     `ShotMarksDialog` (`v1.16`, con guarda `_is_widget_alive(dialog)` en los
+     `finally:` de `exec_()`), `GUIWindow` de Shot Info (`v2.07`, con guarda
+     `_closing` en `_handle_refresh_note_attachments_result()`,
+     `_handle_refresh_note_attachments_error()` y `_rebuild_note_thumbnails()`),
+     `BurnInPanel` (`v3.07`, `reject()` redirige `ESC`/`Close` a `close()`,
+     `closeEvent()` vuelca `_flush_sliders()` antes de destruir),
+     `TranscodeQueueWindow` (`v0.08`, sin lambda en `held_state_changed`,
+     `reject()` redirige `ESC` a `close()`), `ProjectConversionDialog` (`v1.05`) y
+     `ReconnectPopup` en `LGA_NKS_Edit_Panel.py` (`v3.19`). Además
+     `LGA_NKS_Edit_Panel_py/LGA_NKS_Reconnect.py` (`v1.21`) corrige `QtGui.QColor`
+     en `fallback_color_from_track()`.
+3. **`VersionScanner().doScan()` innecesario en `Flow Pull` (`v3.91`)**:
+   `HieroOperations._disk_max_version_for_clip()` pre-chequea con caché por corrida
+   si existe en disco una versión mayor a `bin_max`. Distingue secuencias de
+   imágenes vs archivos sueltos (evitando confundir carpetas como
+   `seq_v02/shot_v001.mov` o subcarpetas intermedias `.../comp_v003/exr/...`),
+   acepta sufijos estilo `extract_version_number()` (`_v004-wip`, `_v004_DWAA`,
+   `_v004 (1)`) y usa **fallback seguro**: ante carpeta intermedia, `fileinfos()`
+   vacío u `OSError` devuelve `None` sin cachear el error y `change_to_highest_version()`
+   ejecuta `doScan()`. Solo salta `doScan()` cuando `disk_max is not None`,
+   `bin_max > 0` y `disk_max <= bin_max`.
+4. **Invalidaciones falsas en `LGA_NKS_BurnIn._mask_tick()` (`v1.13`)**:
+   Hiero devuelve wrappers Python efímeros con distinto `id(seq)` para la misma
+   secuencia, y `viewer_mask_aspect()` devuelve `0.0` transitorio durante
+   `SwitchSequence` o sobre secuencias zombi ya cerradas. Ahora `_seq_stable_key()`
+   usa `seq.guid()`, `_seq_project_open()` ignora proyectos fuera de
+   `hiero.core.projects()`, y `_viewer_matches_sequence()` aplica debounce selectivo
+   (`_MASK_ZERO_DEBOUNCE_TICKS = 2`): solo debouncea `0.0` tras cambio de
+   secuencia o transición de viewer (`mask_in_transition`), aplicando `0.0` en el
+   mismo tick si la secuencia ya estaba estable.
+5. **Secuencia zombi y editores retenidos al cerrar el último proyecto (`v2.56`)**:
+   `ProjectsPanel.close_project()` protege cierres concurrentes con
+   `_closing_project_keys` y `_has_other_open_project_target()` consulta todos
+   los `hiero.core.projects()` reales por `guid()` (sin limitarse a
+   `project_items` ni a `path == ""`). Solo usa `clean_all_if_last=True` en
+   `_cleanup_project_ui_before_close()` cuando realmente no queda otro proyecto
+   abierto con secuencias (llamando `deleteLater()` sobre `TimelineEditor`,
+   `Foundry::Storm::UI::Viewer` y `SpreadsheetView` + `DeferredDelete` antes de
+   `project.close()`). Sus últimos 3 tooltips pasaron a `set_custom_tooltip(..., TOOLTIPS[...])`.
+   Además, `LGA_NKS_Heartbeat` (`v1.01`) valida la secuencia activa con
+   `_sequence_in_open_projects()`.
+6. **`ConvertToDWAA` (`run_test_e_clean()`)**: Se verificó de nuevo si
+   `hiero.ui.flushAllViewersCache()` + `clip.mediaSource().refresh()` podía
+   reemplazar a `clip.rescan()` sin romper la lectura: no actualiza
+   `exr/compressionName` (quedó en `PIZ Wavelet (32 scanlines)` y mostró cuadros
+   negros `[0, 0, 0, 255]`), mientras `clip.rescan()` actualizó a `DWAA`
+   (`exr/compression = 8`). Se conserva `clip.rescan()` en `ConvertToDWAA`.
+
+### Verificación antes vs después (sonda `explore_nks_slowdown_debug.py`)
+
+| Caso medido | Antes (Sonda 1 / Doc) | Post-fix NKS 17 (`54331`) | Smoke NKS 16 (`54330`) |
+|---|---|---|---|
+| `GUI_Table` tras 3x Flow Pull + `close()` | Retenida en memoria | `0 / 0 / 0` vivas | `0` vivas |
+| `StatusFilterPopup` al cerrar | Retenido si no se destruía | `0` vivos al soltar ref local | `0` vivos |
+| `CustomTooltip._texts` (Pull / `ShotMarkInfoWindow`) | Crecía por referencias fuertes | `50 -> 50` / `50 -> 60 -> 50` | `50 -> 50` |
+| `doScan()` en `change_to_highest_version()` | `13/13` innecesarias en timeline real | `0` innecesarias (`doscan_probe`) | — |
+| Hilos `QueueListener` en recargas | Push `19 -> 42`, Pull `+1/corrida` | `+0` (`ShotInfo 23`, `PrevNextRev 23`) | `+0` (`21 -> 21 -> 21`) |
+| `LGA_NKS_BurnIn._mask_tick()` | `id(seq)` cambió `8/10`; `0.0` `16/26`; zombi `bi_rev 4->5` | `mask_tick_id_changes=0` (`9` wrappers), `DEBOUNCE_OK`, zombi `False` | Cargado sin errores |
+| `ProjectsPanel.close_project()` último proyecto | `2502` `TrackItem`s retenidos (o crash con cierre agresivo) | Sin crash; `TrackItem: 9`, `TimelineEditor: 0`, `Heartbeat sequence: None` | Sin errores |
+
 ## Referencias técnicas
 
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProcessStats.py`:
   `process_handle_count()`, `process_stats()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_stats`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_QtAdapter_HieroTools.py`:
+  `QtWidgets`, `QtGui`, `QtCore`, `Qt`, `is_widget_alive()`, `iter_live_widgets()`.
+  Import: `from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, is_widget_alive`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_UI_CustomTooltip_HieroTools.py`:
+  `CustomTooltip` (`_resolve_widget()`, `_on_widget_gc()`, `set_tooltip()`, `refresh_if_visible()`, `_forget()`),
+  `set_custom_tooltip()`, `refresh_custom_tooltip()`, `hide_custom_tooltip()`.
+  Import: `from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip`.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`:
-  `_handles_log_text()`, `FPT_Hiero()`, `GUI_Table.update_table()`,
-  `setup_debug_logging()`, `HieroOperations.change_to_highest_version()`.
+  `_handles_log_text()`, `FPT_Hiero()`, `close_previous_flow_pull_windows()`,
+  `StatusFilterPopup` (`_apply()`, `closeEvent()`),
+  `GUI_Table` (`update_table()`, `open_status_filter()`, `_open_pending_shot_info()`, `_dismiss_hidden_window()`, `_cleanup_on_close()`, `closeEvent()`),
+  `setup_debug_logging()`, `_stop_previous_listener()`,
+  `HieroOperations` (`_extract_disk_version()`, `_disk_max_version_for_clip()`, `change_to_highest_version()`).
+  Carga dinámica desde `LGA_NKS_Flow_Panel.py` vía `importlib.util.spec_from_file_location`.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py`:
   `_handles_log_text()`, `push_from_selected_clips()`, `Worker.run()`,
-  `setup_debug_logging()`.
+  `setup_debug_logging()`, `_stop_previous_listener()`.
+  Carga dinámica desde `LGA_NKS_Flow_Panel.py` vía `importlib.util.spec_from_file_location`.
+- `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py`:
+  `GUIWindow` (`closeEvent()`, `_rebuild_note_thumbnails()`, `_handle_refresh_note_attachments_result()`, `_handle_refresh_note_attachments_error()`),
+  `setup_debug_logging()`, `_stop_previous_listener()`.
+  Import: `import LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_Flow_Shot_info as shot_info`.
+- `LGA_HieroTools/LGA_NKS_Review_Panel_py/LGA_NKS_ShotMarks_Nav.py`:
+  `ShotMarkInfoWindow` (`follow()`, `unfollow()`, `_set_marks()`, `closeEvent()`), `info_window()`.
+  Import: `import LGA_NKS_Review_Panel_py.LGA_NKS_ShotMarks_Nav as nav`.
+- `LGA_HieroTools/LGA_NKS_Review_Panel_py/LGA_NKS_ShotMarks_Find.py`:
+  `ShotMarkFindWindow.closeEvent()`, `find_window()`.
+  Import: `import LGA_NKS_Review_Panel_py.LGA_NKS_ShotMarks_Find as find_win`.
+- `LGA_HieroTools/LGA_NKS_Review_Panel_py/LGA_NKS_ShotMarks.py`:
+  `ShotMarksDialog` (`_release_refs()`, `closeEvent()`), `main()`.
+  Import: `import LGA_NKS_Review_Panel_py.LGA_NKS_ShotMarks as shotmarks`.
+- `LGA_HieroTools/LGA_NKS_BurnIn.py`:
+  `_seq_project_open()`, `_seq_stable_key()`, `_viewer_matches_sequence()`,
+  `_mask_tick()`, `_burnins_of()`.
+  Import (startup): `from LGA_HieroTools import LGA_NKS_BurnIn`.
+- `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Panel.py`:
+  `BurnInPanel` (`reject()`, `closeEvent()`, `_flush_sliders()`), `show_panel()`.
+  Import: `import LGA_NKS_BurnIn_py.LGA_NKS_BurnIn_Panel as burnin_panel`.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel.py`:
+  `TOOLTIPS`, `ProjectsPanel` (`close_project()`, `_has_other_open_project_in_panel()`, `_has_other_open_project_target()`, `_cleanup_project_ui_before_close()`, `_go_to_other_open_project()`, `_refresh_context_toggle()`, `_add_settings_row()`).
+  Import: `from LGA_HieroTools import LGA_NKS_Projects_Panel`.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_ProjectDrop_Dialog.py`:
+  `ProjectConversionDialog.closeEvent()`.
+  Import: `from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectDrop_Dialog import ProjectConversionDialog`.
+- `LGA_HieroTools/LGA_NKS_Heartbeat.py`:
+  `_sequence_in_open_projects()`, `snapshot()`.
+  Import: `from LGA_HieroTools import LGA_NKS_Heartbeat`.
+- `LGA_HieroTools/LGA_NKS_Edit_Panel.py`:
+  `ReconnectPopup`, `ReconnectMediaWidget.show_reconnect_popup()`,
+  `setup_debug_logging()`, `_stop_previous_listener()`.
+  Import: `from LGA_HieroTools import LGA_NKS_Edit_Panel`.
+- `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_Reconnect.py`:
+  `fallback_color_from_track()`, `setup_debug_logging()`, `_stop_previous_listener()`.
+  Import: `from LGA_NKS_Edit_Panel_py import LGA_NKS_Reconnect`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py`:
   `_handles_log_text()`, `refresh_clips_for_folder()`, `_read_header()`.
+  Import: `from LGA_NKS_Edit_Panel_py import LGA_NKS_ConvertToDWAA`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py`:
   `TranscodeQueueManager.set_held_paused()`, `held_paused()`, `has_held_jobs()`,
-  `_start_next_if_idle()`, `snapshot()`.
+  `_start_next_if_idle()`, `snapshot()`, `_stop_previous_listener()`.
   Import: `from LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue import get_manager`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue_ui.py`:
-  `TranscodeQueueWindow._toggle_held_paused()`, `_update_play_button()`,
-  `_set_status_widget()`.
+  `TranscodeQueueWindow` (`_connect_manager()`, `_on_held_state_changed()`,
+  `_disconnect_manager()`, `reject()`, `closeEvent()`), `show_queue_window()`.
+  Import: `from LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue_ui import show_queue_window`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py`:
   `TranscodeWorker._move_exrs()`, `_attach_kill_group()`.
+  Import: `from LGA_NKS_Edit_Panel_py import LGA_import_shots_transcode`.
 - `LGA_HieroTools/LGA_NKS_Flow_Panel.py`: `run_FPT_pull()`,
-  `run_FPT_pull_with_deselect()` (recargan el módulo del Pull en cada click).
+  `run_FPT_pull_with_deselect()`, `_stop_previous_listener()`.
+  Import: `from LGA_HieroTools import LGA_NKS_Flow_Panel`.
+- Otros módulos migrados con `_stop_previous_listener()` y `logger._lga_queue_listener` (mismo patrón en `setup_debug_logging()`):
+  - `LGA_HieroTools/LGA_NKS_Assignee_Panel.py` (`from LGA_HieroTools import LGA_NKS_Assignee_Panel`)
+  - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_CreateV000.py` (`from LGA_NKS_Edit_Panel_py import LGA_NKS_CreateV000`)
+  - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots.py` (`from LGA_NKS_Edit_Panel_py import LGA_import_shots`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel.py` (`from LGA_HieroTools import LGA_NKS_Flow_S3_Panel`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_DownloadClip_Watcher.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_DownloadClip_Watcher`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_Download.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_FileManagerS3_Download`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_DownloadAmf.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_FileManagerS3_DownloadAmf`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_DownloadClip.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_FileManagerS3_DownloadClip`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_OpenPath.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_FileManagerS3_OpenPath`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_FileManagerS3_Upload.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_FileManagerS3_Upload`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_Flow_CreateShot`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_PipeSync_CreatePsync.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_PipeSync_CreatePsync`)
+  - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_PipeSync_OpenPath.py` (`from LGA_NKS_Flow_S3_Panel_py import LGA_NKS_PipeSync_OpenPath`)
+  - `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_CleanProject.py` (`from LGA_NKS_Projects_Panel_py import LGA_NKS_CleanProject`)
+  - `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_OrganizeProject.py` (`from LGA_NKS_Projects_Panel_py import LGA_NKS_OrganizeProject`)
+  - `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_ProjectsPanel_Logging.py` (`from LGA_NKS_Projects_Panel_py import LGA_NKS_ProjectsPanel_Logging`)
+  - `LGA_HieroTools/LGA_NKS_Review_Panel.py` (`from LGA_HieroTools import LGA_NKS_Review_Panel`)
+  - `LGA_HieroTools/LGA_NKS_Review_Panel_py/LGA_Contact_Sheet_OpenInNukeX.py` (`from LGA_NKS_Review_Panel_py import LGA_Contact_Sheet_OpenInNukeX`)
+  - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_SelfReplaceClip.py` (`from LGA_NKS_Shared import LGA_NKS_SelfReplaceClip`)
+  - `LGA_HieroTools/LGA_NKS_ViewerTL_Panel.py` (`from LGA_HieroTools import LGA_NKS_ViewerTL_Panel`)
+  - `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_PrevNext_Rev.py` (`from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_PrevNext_Rev`)
+  - `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Timeline_Refresh.py` (`from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_Timeline_Refresh`)
+  - `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Timeline_Refresh_Wrap.py` (`from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_Timeline_Refresh_Wrap`)
+- `LGA_HieroTools/+Building_Blocks/explore_nks_slowdown_debug.py`:
+  sonda de verificación antes/después en instancia aparte (`run_test_a`..`run_test_e_clean`).

@@ -1,13 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_transcode_queue_ui v0.07 | Lega
+  LGA_import_shots_transcode_queue_ui v0.08 | Lega
 
   Ventana no modal para visualizar la cola global de Transcode Plates.
   Muestra jobs activos, pendientes y completados en una tabla unica
   ordenada globalmente. Las acciones sobre la cola son saltear el plate
   en curso y el Play / Pause de los Convert to DWAA.
 
+  v0.08: WA_DeleteOnClose en TranscodeQueueWindow y desconexion de senales
+         del manager (reemplazando el lambda de held_state_changed por un slot
+         ligado) al cerrar la ventana.
   v0.07: Boton Play / Pause (el de accion, a la derecha): los Convert to
          DWAA entran en pausa y su fila dice "Paused #n" hasta el Play.
          Pause frena antes del siguiente; el que corre termina. Sin
@@ -202,7 +205,9 @@ def _job_key(job):
 class TranscodeQueueWindow(QtWidgets.QDialog):
     def __init__(self, manager, parent=None, focus_window_callback=None):
         super(TranscodeQueueWindow, self).__init__(parent)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         self.manager = manager
+        self._closing = False
         self.focus_window_callback = focus_window_callback
         self._completed = {}
         self._row_order = []
@@ -318,9 +323,29 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
         if hasattr(self.manager, "cpu_preset_changed"):
             self.manager.cpu_preset_changed.connect(self._on_cpu_preset_changed)
         if hasattr(self.manager, "held_state_changed"):
-            self.manager.held_state_changed.connect(
-                lambda _paused: self._render(self.manager.snapshot())
-            )
+            self.manager.held_state_changed.connect(self._on_held_state_changed)
+
+    def _on_held_state_changed(self, _paused=None):
+        self._render(self.manager.snapshot())
+
+    def _disconnect_manager(self):
+        if self.manager is None:
+            return
+        pairs = [
+            ("queue_changed", self._render),
+            ("sequence_started", self._on_sequence_started),
+            ("sequence_done", self._on_sequence_done),
+            ("job_cancelled", self._on_job_cancelled),
+            ("cpu_preset_changed", self._on_cpu_preset_changed),
+            ("held_state_changed", self._on_held_state_changed),
+        ]
+        for sig_name, slot in pairs:
+            sig = getattr(self.manager, sig_name, None)
+            if sig is not None:
+                try:
+                    sig.disconnect(slot)
+                except Exception:
+                    pass
 
     def _toggle_held_paused(self):
         if not hasattr(self.manager, "set_held_paused"):
@@ -681,15 +706,31 @@ class TranscodeQueueWindow(QtWidgets.QDialog):
         self._progress_bars.clear()
         self._progress_dirs.clear()
 
+    def reject(self):
+        if getattr(self, "_closing", False):
+            super(TranscodeQueueWindow, self).reject()
+            return
+        self.close()
+
     def closeEvent(self, event):
+        global _WINDOW
+        if getattr(self, "_closing", False):
+            super(TranscodeQueueWindow, self).closeEvent(event)
+            return
+        self._closing = True
         self._stop_progress_timers()
+        self._disconnect_manager()
+        if _WINDOW is self:
+            _WINDOW = None
         super(TranscodeQueueWindow, self).closeEvent(event)
+        event.accept()
+        self.deleteLater()
 
 
 def show_queue_window(manager, parent=None, focus_window_callback=None):
     global _WINDOW
     try:
-        if _WINDOW is not None and _WINDOW.isVisible():
+        if _WINDOW is not None and is_widget_alive(_WINDOW) and _WINDOW.isVisible():
             _WINDOW.show()
             if hasattr(_WINDOW, "showNormal") and _WINDOW.isMinimized():
                 _WINDOW.showNormal()
