@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectDrop_Dialog v1.03 | Lega
+  LGA_NKS_ProjectDrop_Dialog v1.04 | Lega
 
   Ofrece guardar una copia compatible con Nuke 16 de un proyecto arrastrado.
   El original se conserva y las operaciones de disco van fuera del hilo UI.
 
+  v1.04: Increment version es un version up puro, sin NKS16; tooltip al dia.
   v1.03: El dialogo abre en Increment version en vez de Rename.
   v1.02: NKS16 va antes de la version en los dos modos. Tooltips nativos
          pasan al propio (set_custom_tooltip).
@@ -29,15 +30,15 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
 
 DEBUG = False
 # Rename: misma version con NKS16 antes (PROJA_SUP_NKS16_v105).
-# Increment (default): la version siguiente con NKS16 antes
-# (PROJA_SUP_NKS16_v106), que en el Projects Panel pasa a ser la ultima del
-# proyecto. El CLI sigue usando el nombre de Rename.
+# Increment (default): version up puro, sin NKS16 (PROJA_SUP_v106), que en el
+# Projects Panel pasa a ser la ultima del proyecto. El CLI sigue usando el
+# nombre de Rename.
 NAMING_MODES = (('rename', 'Rename'), ('increment', 'Increment version'))
 DEFAULT_NAMING = 'increment'
 TOOLTIPS = {
     'filename': 'Nombre de la copia compatible. Sale del modo elegido arriba y se puede editar.',
     'naming_rename': 'Misma versión, con NKS16 antes del número de versión.',
-    'naming_increment': ('Sube un número de versión y pone NKS16 antes.\n'
+    'naming_increment': ('Sube un número de versión, sin agregar NKS16.\n'
                          'La copia queda como la última versión del proyecto.'),
     'folder': 'Carpeta donde se guardara la copia; por defecto, la del original.',
     'browse': 'Elegir otra carpeta para la copia compatible.',

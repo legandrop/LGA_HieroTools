@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Project_Downgrade v1.04 | Lega
+  LGA_NKS_Project_Downgrade v1.05 | Lega
 
   Crea una copia de proyectos Hiero/NKS 16.1 o 17 compatible con 16.0.
   Conserva el XML original salvo la version del formato; no reconstruye
   el timeline. Las annotations nuevas requieren descarte explicito.
 
+  v1.05: suggest_project_name() (Increment) es un version up puro: sube la
+         version y ya no agrega NKS16. NKS16 queda solo para Rename.
   v1.04: Docstrings y ayuda del CLI al dia: suggest_project_name() es el
          default del dialogo; renamed_project_name() queda solo para el CLI.
   v1.03: NKS16 va justo antes del numero de version (PROJA_SUP_NKS16_v105),
@@ -56,15 +58,20 @@ def _tagged_name(stem, match):
 
 
 def suggest_project_name(source):
-    """Incrementa el ultimo bloque de version y pone NKS16 antes: el default del dialogo."""
+    """Version up puro, el default del dialogo: sube la version y no agrega NKS16.
+
+    PROJA_SUP_v105 -> PROJA_SUP_v106. Lo que el nombre ya traiga se conserva tal
+    cual (PROJA_SUP_NKS16_v105 -> PROJA_SUP_NKS16_v106). Sin numero de version
+    no hay nada que subir: cae en el nombre de Rename para no proponer el mismo
+    nombre que el original.
+    """
     stem = Path(source).stem
     match = _version_match(stem)
-    if match is not None:
-        start, end = match.span(2)
-        number = match.group(2)
-        stem = stem[:start] + str(int(number) + 1).zfill(len(number)) + stem[end:]
-        match = _version_match(stem)
-    return _tagged_name(stem, match)
+    if match is None:
+        return _tagged_name(stem, None)
+    start, end = match.span(2)
+    number = match.group(2)
+    return stem[:start] + str(int(number) + 1).zfill(len(number)) + stem[end:] + '.hrox'
 
 
 def renamed_project_name(source):
