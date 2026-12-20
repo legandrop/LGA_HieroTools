@@ -2940,6 +2940,8 @@ class CreateShotWorker(QRunnable):
                             "name": t_name,
                             "step_code": step_by_name.get(t_name, t_name),
                             "status": t_cfg.get("task_status", "noread"),
+                            "estimated_days": t_cfg.get("estimated_days"),
+                            "reviewers": dict(t_cfg.get("reviewers") or {}),
                         }
                         if t_cfg.get("copy_description", False) and clip_config.get("description"):
                             t_entry["description"] = str(clip_config.get("description"))

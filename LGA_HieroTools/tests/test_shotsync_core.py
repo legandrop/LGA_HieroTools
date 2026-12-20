@@ -125,7 +125,7 @@ class ShotSyncCliExecutionTests(unittest.TestCase):
                 "db_path": r"C:\Portable\LGA\ShotSync\cache\pipesync.db",
                 "stats_db_path": r"C:\Portable\LGA\ShotSync\cache\pipesync_stats.db",
                 "cache_dir": r"C:\Portable\LGA\ShotSync\cache",
-                "backend_url": "https://shotreview.wanka.tv/",
+                "backend_url": "https://shotsync.wanka.tv/",
                 "context": "studio",
             }
             return subprocess.CompletedProcess(
@@ -245,14 +245,14 @@ class ShotSyncCliExecutionTests(unittest.TestCase):
             )
             self.assertEqual(dl["bytes"], 7)
 
-            fake_session = sp_cli.ShotSyncSessionInfo(backend_url="https://shotreview.wanka.tv/")
+            fake_session = sp_cli.ShotSyncSessionInfo(backend_url="https://shotsync.wanka.tv/")
             self.assertEqual(
                 sp_cli.build_shotreview_url("task", 42, session_info=fake_session),
-                "https://shotreview.wanka.tv/tasks/42",
+                "https://shotsync.wanka.tv/tasks/42",
             )
             self.assertEqual(
                 sp_cli.build_shotreview_url("shot", 9, session_info=fake_session),
-                "https://shotreview.wanka.tv/shots/9",
+                "https://shotsync.wanka.tv/shots/9",
             )
 
 
@@ -457,6 +457,69 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
         self.assertTrue(res.get("blocked_by_legacy_overlap"))
         self.assertEqual(res.get("overlapping_projects"), ["PROJA", "PROJB"])
         self.assertIn("PROJA", res["error"])
+
+    def test_wasabi_grant_in_shotsync_passes_explicit_db_paths_and_cache_env(self):
+        observed = {}
+
+        def fake_runner(cmd, **kwargs):
+            observed["cmd"] = list(cmd)
+            observed["env"] = dict(kwargs.get("env") or {})
+            return subprocess.CompletedProcess(
+                cmd,
+                0,
+                stdout='WASABI_POLICY_SYNC_JSON:{"ok": true, "failed_users": [], "total_add": 1, "applied_users": 1}\n',
+                stderr="",
+            )
+
+        fake_stats = str(Path(self.tmp.name) / "sp_cache" / "pipesync_stats.db")
+        fake_main = str(Path(self.tmp.name) / "sp_cache" / "pipesync.db")
+
+        def fake_db_path(filename="pipesync.db", **kwargs):
+            return fake_stats if filename == "pipesync_stats.db" else fake_main
+
+        with mock.patch.object(saga, "get_pipesync_db_path", side_effect=fake_db_path):
+            res = saga.run_canonical_wasabi_grant(
+                "Ana",
+                is_client=False,
+                profile={"wasabi_user": "ana", "skip_wasabi_policy": False},
+                runner=fake_runner,
+                path_resolver=lambda script: ("ShotSync_py.exe", "wasabi_policy_sync.py"),
+            )
+
+        self.assertEqual(res["status"], "complete")
+        cmd = observed["cmd"]
+        self.assertIn("--allow-legacy-overlap", cmd)
+        self.assertIn("--stats-db", cmd)
+        self.assertEqual(cmd[cmd.index("--stats-db") + 1], fake_stats)
+        self.assertIn("--main-db", cmd)
+        self.assertEqual(cmd[cmd.index("--main-db") + 1], fake_main)
+        self.assertEqual(observed["env"].get("SHOTSYNC_CONTEXT"), "studio")
+        self.assertEqual(observed["env"].get("SHOTSYNC_CACHE_DIR"), os.path.dirname(fake_stats))
+
+    def test_normalize_task_record_exposes_sg_estdias_from_est_mins(self):
+        t1 = sp_cli.normalize_task_record({"id": 1, "content": "Comp", "status": "wip", "est_mins": 336})
+        self.assertAlmostEqual(t1["sg_estdias"], 0.7, places=3)
+        t2 = sp_cli.normalize_task_record({"id": 2, "content": "Comp", "status": "wip", "est_mins": 672})
+        self.assertAlmostEqual(t2["sg_estdias"], 1.4, places=3)
+        t3 = sp_cli.normalize_task_record({"id": 3, "content": "Comp", "status": "wip", "est_mins": None})
+        self.assertIsNone(t3["sg_estdias"])
+
+    def test_backend_switch_keyed_subscription_replaces_previous_without_duplicates(self):
+        import LGA_NKS_Shared.LGA_NKS_ContextSwitch as ctx_sw
+
+        calls_a = []
+        calls_b = []
+
+        cb_a = lambda b: calls_a.append(b)
+        cb_b = lambda b: calls_b.append(b)
+        self.assertTrue(ctx_sw.subscribe_backend_change(cb_a, key="test_reload_key"))
+        self.assertTrue(ctx_sw.subscribe_backend_change(cb_b, key="test_reload_key"))
+        ctx_sw.notify_backend_change("shotsync")
+        self.assertEqual(calls_a, [])
+        self.assertEqual(calls_b, ["shotsync"])
+        self.assertTrue(ctx_sw.unsubscribe_backend_change(cb_b, key="test_reload_key"))
+        ctx_sw.notify_backend_change("pipesync")
+        self.assertEqual(calls_b, ["shotsync"])
 
 
 if __name__ == "__main__":

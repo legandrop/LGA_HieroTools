@@ -504,6 +504,112 @@ class ShotSyncPushFlowTests(unittest.TestCase):
         self.assertEqual(sub["fields"]["sg_media_color"], "ACEScg")
         self.assertEqual(sub["fields"]["sg_submission_note"], "Listo para rev")
 
+    def test_push_reverse_meta_note_applied_flags_and_task_only_candidate(self):
+        # 1) task_only y submission_only y estado no note_capable -> note_applied=False;
+        #    note.create exitoso -> note_applied=True; fallo en note.create -> note_applied=False
+        inspect_data = self._sample_project_inspect()
+
+        def make_runner(*, versions, fail_note=False):
+            def _run(action, payload=None, context="studio", **kwargs):
+                if action == "project.list":
+                    return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA"}]})
+                if action == "project.inspect":
+                    return ShotSyncCommandResult(ok=True, action=action, data=inspect_data)
+                if action == "version.list_for_task":
+                    return ShotSyncCommandResult(ok=True, action=action, data={"versions": list(versions)})
+                if action == "note.create" and fail_note:
+                    raise sp_push.ShotSyncCliError("boom", http_status=500)
+                return ShotSyncCommandResult(ok=True, action=action, data={"id": 1})
+
+            return _run
+
+        v5 = [{"id": 901, "code": "PROJA_101_010_WAN_comp_v005", "created_by_person_id": 2}]
+        base_kwargs = dict(
+            base_name="PROJA_101_010_WAN_comp_v005",
+            file_path=r"T:\VFX-PROJA\101\PROJA_101_010_WAN\PROJA_101_010_WAN_comp_v005.exr",
+        )
+
+        # Sin versiones + allow_task_only=False -> mensaje detectable por _is_task_only_candidate
+        run_no_ver = make_runner(versions=[])
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=run_no_ver), \
+             mock.patch.object(sp_push, "sp_run_command", side_effect=run_no_ver):
+            res_err = sp_push.execute_shotsync_push_operation(
+                "execute_full_push", button_name="Corrections", message="hola", **base_kwargs
+            )
+            self.assertFalse(res_err["success"])
+            self.assertIn("ShotSync", res_err["error"])
+
+            res_task_only = sp_push.execute_shotsync_push_operation(
+                "execute_full_push",
+                button_name="Corrections",
+                message="hola",
+                allow_task_only=True,
+                **base_kwargs,
+            )
+            self.assertTrue(res_task_only["success"])
+            self.assertFalse(res_task_only["reverse_meta"]["note_applied"])
+
+        # Verificar _is_task_only_candidate en LGA_NKS_Flow_Push.py (sin depender de Hiero)
+        import ast
+        push_src = (REPO_ROOT / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Push.py").read_text(encoding="utf-8-sig")
+        tree = ast.parse(push_src)
+        worker_cls = next(
+            n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "Worker"
+        )
+        fn_node = next(
+            n for n in worker_cls.body
+            if isinstance(n, ast.FunctionDef) and n.name == "_is_task_only_candidate"
+        )
+        ns = {}
+        exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "Flow_Push.py", "exec"), ns)
+        checker = ns["_is_task_only_candidate"]
+        self.assertTrue(checker(None, res_err["error"]))
+        self.assertTrue(checker(None, "No se encontró ninguna versión en Flow para shot X"))
+        self.assertFalse(checker(None, "Error de conexion generico"))
+
+        # note.create falla -> note_applied=False
+        run_fail_note = make_runner(versions=v5, fail_note=True)
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=run_fail_note), \
+             mock.patch.object(sp_push, "sp_run_command", side_effect=run_fail_note):
+            res_fail = sp_push.execute_shotsync_push_operation(
+                "execute_full_push", button_name="Corrections", message="nota que falla", **base_kwargs
+            )
+            self.assertTrue(res_fail["success"])
+            self.assertFalse(res_fail["applied"]["note"])
+            self.assertFalse(res_fail["reverse_meta"]["note_applied"])
+
+        # submission_only -> note_applied=False; estado no note_capable (Review Sup -> rev_su) -> note_applied=False
+        run_ok = make_runner(versions=v5)
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=run_ok), \
+             mock.patch.object(sp_push, "sp_run_command", side_effect=run_ok):
+            res_sub = sp_push.execute_shotsync_push_operation(
+                "execute_full_push",
+                button_name="Corrections",
+                submission={"sg_submitting_for": "Dir", "sg_media_color": "ACES", "sg_submission_note": "ok"},
+                submission_only=True,
+                **base_kwargs,
+            )
+            self.assertTrue(res_sub["success"])
+            self.assertFalse(res_sub["reverse_meta"]["note_applied"])
+
+            res_non_note = sp_push.execute_shotsync_push_operation(
+                "execute_full_push",
+                button_name="Rev Sebas",
+                message="no deberia crear nota",
+                **base_kwargs,
+            )
+            self.assertTrue(res_non_note["success"])
+            self.assertFalse(res_non_note["reverse_meta"]["note_applied"])
+
+            res_with_note = sp_push.execute_shotsync_push_operation(
+                "execute_full_push",
+                button_name="Corrections",
+                message="si crea nota",
+                **base_kwargs,
+            )
+            self.assertTrue(res_with_note["success"])
+            self.assertTrue(res_with_note["reverse_meta"]["note_applied"])
+
 
 class ShotSyncCreateModifyShotsTests(unittest.TestCase):
     def test_create_shot_and_update_fields_via_shotsync_cli(self):
@@ -571,6 +677,12 @@ class ShotSyncCreateModifyShotsTests(unittest.TestCase):
                 mgr.update_shot_priority(301, "normal")
                 mgr.update_shot_status(301, "pubsh")
                 mgr.update_task_status(401, "corr")
+                inspect_payload["tasks"].append({"id": 401, "shot_id": 301, "content": "Comp"})
+                mgr._inspect_cache[10] = inspect_payload
+                self.assertTrue(mgr.update_task_reviewers(401, {"lega_pugliese": True}))
+                self.assertEqual(mgr.last_resolved_reviewer_ids, [7])
+                self.assertTrue(mgr.update_task_reviewers(401, {"lega_pugliese": False}))
+                self.assertEqual(mgr.last_resolved_reviewer_ids, [])
 
         self.assertEqual(created["id"], 301)
         self.assertEqual(uploads, [("thumb", {"shot_id": 301})])
@@ -610,10 +722,10 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
         mgr = mod.ShotSyncManager(context_mode="studio")
         with mock.patch(
             "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.get_session_info",
-            return_value=ShotSyncSessionInfo(backend_url="https://shotreview.wanka.tv"),
+            return_value=ShotSyncSessionInfo(backend_url="https://shotsync.wanka.tv"),
         ):
-            self.assertEqual(mgr.get_task_url(42), "https://shotreview.wanka.tv/tasks/42")
-            self.assertEqual(mgr.get_shot_url(9), "https://shotreview.wanka.tv/shots/9")
+            self.assertEqual(mgr.get_task_url(42), "https://shotsync.wanka.tv/tasks/42")
+            self.assertEqual(mgr.get_shot_url(9), "https://shotsync.wanka.tv/shots/9")
 
     def test_shot_priority_manager_toggles_high_and_normal(self):
         mod = _load_module("shot_prio_sp", S3_DIR / "LGA_NKS_Flow_ShotPriority.py")

@@ -1355,7 +1355,7 @@ class ProjectsPanel(QtWidgets.QWidget):
             pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
             pipesync_btn.setEnabled(True)
             pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
-            pipesync_btn.setToolTip("PipeSync activo (obligatorio en contexto Client / ersovfx)")
+            pipesync_btn.setToolTip("PipeSync activo (obligatorio en contexto Client)")
 
             shotsync_btn.setStyleSheet(
                 Style.PILL_INACTIVE + "\nQPushButton:disabled { color: #555555; }"
@@ -1363,7 +1363,7 @@ class ProjectsPanel(QtWidgets.QWidget):
             shotsync_btn.setEnabled(False)
             shotsync_btn.setCursor(QtCore.Qt.ArrowCursor)
             shotsync_btn.setToolTip(
-                "ShotSync no está disponible en contexto Client (ersovfx): "
+                "ShotSync no está disponible en contexto Client: "
                 "el cliente permanece conectado a PipeSync / Flow."
             )
             return

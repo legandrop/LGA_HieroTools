@@ -533,7 +533,11 @@ def is_safe_python_executable(exe_path: Optional[str], exists_fn: Callable[[str]
     base = os.path.basename(raw).lower()
     if "nuke" in base or "hiero" in base:
         return False
-    if not (base.startswith("python") or base.startswith("pipesync_py")):
+    if not (
+        base.startswith("python")
+        or base.startswith("pipesync_py")
+        or base.startswith("shotsync_py")
+    ):
         return False
     try:
         return bool(exists_fn(raw))
@@ -556,12 +560,44 @@ def resolve_background_python(
 
     candidates: List[str] = []
     if sys.platform == "win32":
+        local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
         candidates.extend(
             [
                 r"C:\Portable\LGA\PipeSync\python_runtime\windows\python.exe",
                 r"C:\Portable\LGA\PipeSync\python_runtime\windows\PipeSync_py.exe",
                 r"C:\Portable\LGA_PipeSync\python_runtime\windows\python.exe",
                 r"C:\Portable\LGA_PipeSync\python_runtime\windows\PipeSync_py.exe",
+                r"C:\Portable\LGA\ShotSync\python_runtime\windows\ShotSync_py.exe",
+                r"C:\Portable\LGA\ShotSync\python_runtime\windows\python.exe",
+            ]
+        )
+        if local_app:
+            candidates.extend(
+                [
+                    os.path.join(
+                        local_app,
+                        "Programs",
+                        "LGA",
+                        "ShotSync",
+                        "python_runtime",
+                        "windows",
+                        "ShotSync_py.exe",
+                    ),
+                    os.path.join(
+                        local_app,
+                        "Programs",
+                        "LGA",
+                        "ShotSync",
+                        "python_runtime",
+                        "windows",
+                        "python.exe",
+                    ),
+                ]
+            )
+        candidates.extend(
+            [
+                r"C:\Portable\LGA_ShotSync\python_runtime\windows\ShotSync_py.exe",
+                r"C:\Portable\LGA_ShotSync\python_runtime\windows\python.exe",
             ]
         )
     elif sys.platform == "darwin":
@@ -571,6 +607,8 @@ def resolve_background_python(
                 "/Applications/LGA PipeSync.app/Contents/Resources/python_runtime/macos/python3/PipeSync_py",
                 "/Applications/PipeSync.app/Contents/Resources/python_runtime/macos/python3/bin/python3",
                 "/Applications/PipeSync.app/Contents/Resources/python_runtime/macos/python3/PipeSync_py",
+                "/Applications/LGA ShotSync.app/Contents/Resources/python_runtime/macos/python3/ShotSync_py",
+                "/Applications/LGA ShotSync.app/Contents/Resources/python_runtime/macos/python3/bin/python3",
                 "/usr/bin/python3",
             ]
         )

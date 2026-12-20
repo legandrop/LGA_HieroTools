@@ -2435,7 +2435,11 @@ class Worker(QRunnable):
 
     def _is_task_only_candidate(self, error_message):
         text = str(error_message or "").lower()
-        return "no se encontr" in text and "ninguna versi" in text and "flow" in text
+        return (
+            "no se encontr" in text
+            and "ninguna versi" in text
+            and ("flow" in text or "shotsync" in text)
+        )
 
     @Slot()
     def run(self):

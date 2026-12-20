@@ -125,6 +125,7 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color as UIColor
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import apply_ui_font
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context
+from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe_backend_change
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
 from LGA_NKS_Shared.LGA_NKS_Flow_Users_Config import load_flow_users
 from LGA_NKS_Shared.LGA_NKS_TaskAssignmentHistory import (
@@ -683,8 +684,17 @@ def _load_user_colors():
     return colors
 
 
-# Cargar una sola vez al importar el modulo
+# Cargar una sola vez al importar el modulo y refrescar al cambiar de backend
 _USER_COLORS = _load_user_colors()
+
+
+def _refresh_user_colors(_backend=None):
+    """Recarga los colores de usuario cuando cambia el backend (PipeSync <-> ShotSync)."""
+    global _USER_COLORS
+    _USER_COLORS = _load_user_colors()
+
+
+subscribe_backend_change(_refresh_user_colors, key="shot_info_user_colors")
 
 
 def _get_user_readable_color(user_name):

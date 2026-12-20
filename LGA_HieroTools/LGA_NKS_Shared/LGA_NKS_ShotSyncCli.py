@@ -777,6 +777,18 @@ def normalize_task_record(
         for pid in task_row.get("watcher_ids") or []:
             watchers.append(_person_dict(pmap.get(int(pid)), int(pid)))
 
+    raw_est_mins = task_row.get("est_mins")
+    sg_estdias = None
+    if raw_est_mins is not None:
+        try:
+            est_mins_val = float(raw_est_mins)
+            if est_mins_val > 0:
+                sg_estdias = round(est_mins_val / 480.0, 3)
+        except (TypeError, ValueError):
+            sg_estdias = None
+    if sg_estdias is None and task_row.get("sg_estdias") is not None:
+        sg_estdias = task_row.get("sg_estdias")
+
     return {
         "type": "Task",
         "id": tid,
@@ -786,8 +798,9 @@ def normalize_task_record(
         "step_code": str(task_row.get("step_code") or ""),
         "sg_status_list": str(task_row.get("status") or ""),
         "status": str(task_row.get("status") or ""),
-        "est_in_mins": task_row.get("est_mins"),
-        "est_mins": task_row.get("est_mins"),
+        "est_in_mins": raw_est_mins,
+        "est_mins": raw_est_mins,
+        "sg_estdias": sg_estdias,
         "start_date": task_row.get("start_date"),
         "due_date": task_row.get("due_date"),
         "description": str(task_row.get("description") or ""),

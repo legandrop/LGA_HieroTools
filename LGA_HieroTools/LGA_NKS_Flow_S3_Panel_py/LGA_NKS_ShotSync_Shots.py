@@ -67,6 +67,7 @@ class ShotSyncShotManager:
         self.logger = logger
         self.sg = self  # truthiness check usado por callers de Create/ModifyShot
         self.last_create_result: Optional[Dict[str, Any]] = None
+        self.last_resolved_reviewer_ids: List[int] = []
         self._project_cache: Dict[str, Dict[str, Any]] = {}
         self._inspect_cache: Dict[int, Dict[str, Any]] = {}
         self._shot_project_map: Dict[int, int] = {}
@@ -326,6 +327,7 @@ class ShotSyncShotManager:
 
     def update_task_reviewers(self, task_id: int, reviewers_config: Dict[str, Any]) -> bool:
         tid = int(task_id)
+        self.last_resolved_reviewer_ids = []
         pid = None
         for cached_pid, inspect_data in self._inspect_cache.items():
             if any(int(t.get("id") or 0) == tid for t in (inspect_data.get("tasks") or [])):
@@ -334,6 +336,7 @@ class ShotSyncShotManager:
         if pid is None:
             return False
         reviewer_ids = self._resolve_reviewer_ids(pid, reviewers_config)
+        self.last_resolved_reviewer_ids = list(reviewer_ids)
         try:
             sp_run_command(
                 "task.set_people",

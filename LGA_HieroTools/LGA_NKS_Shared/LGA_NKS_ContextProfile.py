@@ -236,7 +236,7 @@ def write_backend_mode(backend_mode, ini_path=None):
     normalized = normalize_backend_mode(backend_mode)
     if is_client_context() and normalized == BACKEND_SHOTSYNC:
         raise ValueError(
-            "El contexto Client (ersovfx) debe permanecer en PipeSync."
+            "El contexto Client debe permanecer en PipeSync."
         )
 
     target_path = Path(ini_path) if ini_path else get_override_ini_path()

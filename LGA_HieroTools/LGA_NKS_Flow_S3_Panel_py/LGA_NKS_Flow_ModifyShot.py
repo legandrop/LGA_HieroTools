@@ -368,12 +368,14 @@ class ModifyShotWorker(QRunnable):
                                     and self.shot_config["description"]
                                     else ""
                                 ),
+                                "estimated_days": est_days,
                                 "est_mins": (
                                     int(round(est_days * 0.7 * 480))
                                     if est_days > 0
                                     else None
                                 ),
                                 "reviewer_ids": [],
+                                "reviewers": dict(task_cfg.get("reviewers") or {}),
                             }
                         )
                 else:
@@ -488,6 +490,7 @@ class ModifyShotWorker(QRunnable):
                         dual_task_diff["reviewer_ids"] = list(
                             getattr(sg_manager, "last_resolved_reviewer_ids", []) or []
                         )
+                        dual_task_diff["reviewers"] = dict(desired_rev or {})
                 if changed_here:
                     tasks_updated += 1
                     dual_updated_tasks.append(dual_task_diff)

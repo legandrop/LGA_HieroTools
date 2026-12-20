@@ -286,6 +286,7 @@ def _build_reverse_meta(
     submission: Optional[Dict[str, Any]],
     submission_only: bool,
     message: Any,
+    note_applied: bool = False,
 ) -> Dict[str, Any]:
     return {
         "project_name": str(project_name or ""),
@@ -297,6 +298,7 @@ def _build_reverse_meta(
         "submission": dict(submission) if isinstance(submission, dict) else None,
         "submission_only": bool(submission_only),
         "message": message,
+        "note_applied": bool(note_applied),
         "recipients": _build_reverse_recipients(specific_version, task_obj, inspect_data),
     }
 
@@ -580,6 +582,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                     submission=submission,
                     submission_only=False,
                     message=None,
+                    note_applied=False,
                 ),
             }
         return {
@@ -633,6 +636,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                     submission=submission,
                     submission_only=True,
                     message=None,
+                    note_applied=False,
                 ),
             }
 
@@ -743,6 +747,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                     submission=submission,
                     submission_only=False,
                     message=message,
+                    note_applied=bool(applied.get("note")),
                 ),
             }
 
@@ -776,6 +781,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             submission=submission,
             submission_only=False,
             message=message,
+            note_applied=bool(applied.get("note")),
         ),
     }
 

@@ -17,7 +17,10 @@ import subprocess
 import sqlite3
 
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
-from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_runtime_paths
+from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import (
+    get_pipesync_db_path,
+    get_pipesync_runtime_paths,
+)
 
 RESULT_PREFIX = "WASABI_POLICY_SYNC_JSON:"
 
@@ -57,11 +60,37 @@ def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, ru
     if profile.get("skip_wasabi_policy") or not str(profile.get("wasabi_user") or "").strip():
         return {"status": "complete", "skipped": True, "reason": "profile"}
     try:
+        shotsync_active = bool(is_shotsync_backend())
         python_path, script_path = path_resolver("wasabi_policy_sync.py")
         env = os.environ.copy()
         env["PIPESYNC_CONTEXT"] = "studio"
-        if is_shotsync_backend():
+        stats_db = ""
+        main_db = ""
+        if shotsync_active:
             env["SHOTSYNC_CONTEXT"] = "studio"
+            try:
+                stats_db = str(
+                    get_pipesync_db_path(
+                        "pipesync_stats.db", mode="studio", backend="shotsync"
+                    )
+                    or ""
+                ).strip()
+                main_db = str(
+                    get_pipesync_db_path(
+                        "pipesync.db", mode="studio", backend="shotsync"
+                    )
+                    or ""
+                ).strip()
+            except Exception:
+                stats_db = ""
+                main_db = ""
+            cache_dir = (
+                os.path.dirname(stats_db)
+                if stats_db
+                else (os.path.dirname(main_db) if main_db else "")
+            )
+            if cache_dir:
+                env["SHOTSYNC_CACHE_DIR"] = cache_dir
         run_kwargs = {
             "capture_output": True,
             "text": True,
@@ -76,8 +105,12 @@ def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, ru
             if creationflags:
                 run_kwargs["creationflags"] = creationflags
         cmd = [python_path, script_path, "--apply", "--grant-only"]
-        if is_shotsync_backend():
+        if shotsync_active:
             cmd.append("--allow-legacy-overlap")
+            if stats_db:
+                cmd.extend(["--stats-db", stats_db])
+            if main_db:
+                cmd.extend(["--main-db", main_db])
         cmd.extend(["--user", str(flow_user_name)])
         completed = runner(cmd, **run_kwargs)
     except Exception as exc:

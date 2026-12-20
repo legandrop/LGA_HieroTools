@@ -288,7 +288,7 @@ class ReverseFlowBackupWorkerTests(unittest.TestCase):
             }
         )
         self.assertEqual(res_ok["status"], "ok")
-        self.assertIn(("Project", 10, {"users": [{"type": "HumanUser", "id": 60}]}), sg.updates)
+        self.assertIn(("HumanUser", 60, {"projects": [{"type": "Project", "id": 10}]}), sg.updates)
         self.assertIn(("Task", 40, {"task_assignees": [{"type": "HumanUser", "id": 60}]}), sg.updates)
 
         res_skip = worker.execute_job(
@@ -481,12 +481,315 @@ class ReverseFlowBackupWorkerTests(unittest.TestCase):
             encoding="utf-8",
         )
         with mock.patch.dict(os.environ, {"APPDATA": str(appdata)}, clear=False), \
+             mock.patch.object(rb._ctx_profile, "is_client_context", return_value=False), \
              mock.patch.object(rb._ctx_profile, "is_shotsync_backend", return_value=True):
             url, login, password = rb._load_studio_flow_credentials()
         self.assertEqual(
             (url, login, password),
             ("https://wanka.shotgrid.autodesk.com", "sup@wanka.tv", "secret123"),
         )
+
+    def test_defense_in_depth_worker_disabled_client_creds_atomic_and_corrupt_job(self):
+        # 1) execute_job() con sg=None re-valida habilitacion y limpia staging_dir si esta deshabilitado
+        staging = self.state_dir / "staging" / "job_disabled"
+        staging.mkdir(parents=True, exist_ok=True)
+        (staging / "tmp.jpg").write_bytes(b"img")
+        worker = rb.ReverseFlowBackupWorker(sg=None, state_dir=self.state_dir, log_dir=self.log_dir)
+        with mock.patch.object(rb, "is_reverse_backup_enabled", return_value=False), \
+             mock.patch.object(worker, "_ensure_sg") as ensure_mock:
+            res = worker.execute_job(
+                {
+                    "op": "push",
+                    "staging_dir": str(staging),
+                    "payload": {"project_name": "PROJA"},
+                }
+            )
+        self.assertEqual(res["status"], "skipped")
+        self.assertEqual(res["reason"], "disabled")
+        ensure_mock.assert_not_called()
+        self.assertFalse(staging.exists())
+
+        # 2) _load_studio_flow_credentials() en Client devuelve (None, None, None) sin fallback
+        with mock.patch.object(rb._ctx_profile, "is_client_context", return_value=True), \
+             mock.patch.object(rb._secure_cfg, "get_flow_credentials") as fallback_mock:
+            self.assertEqual(rb._load_studio_flow_credentials(), (None, None, None))
+            fallback_mock.assert_not_called()
+
+        # 3) enqueue_reverse_flow_backup() limpia staging_dir y job_path si retorna False
+        src_img = Path(self.tmp.name) / "orphan_test.jpg"
+        src_img.write_bytes(b"orphan")
+        with mock.patch.object(rb._ctx_profile, "is_client_context", return_value=False), \
+             mock.patch.object(rb._ctx_profile, "is_shotsync_backend", return_value=True), \
+             mock.patch.object(rb, "_resolve_reverse_python", return_value=r"C:\Fake\python.exe"):
+            ok = rb.enqueue_reverse_flow_backup(
+                "shot_media",
+                {"project_name": "PROJA", "shot_code": "PROJA_101_010", "kind": "thumb", "image_path": str(src_img)},
+                temp_files=[str(src_img)],
+                state_dir=self.state_dir,
+                spawn_fn=lambda _py, _jp: False,
+                thread_fallback=False,
+            )
+        self.assertFalse(ok)
+        staging_root = self.state_dir / "staging"
+        jobs_dir = self.state_dir / "jobs"
+        self.assertEqual(list(staging_root.iterdir()) if staging_root.exists() else [], [])
+        self.assertEqual(list(jobs_dir.iterdir()) if jobs_dir.exists() else [], [])
+
+        # 4) run_job_file() ante JSON invalido no levanta excepcion y limpia staging huérfano
+        corrupt_id = "badjob123"
+        jobs_dir.mkdir(parents=True, exist_ok=True)
+        bad_job = jobs_dir / f"{corrupt_id}.json"
+        bad_job.write_text("{corrupt json", encoding="utf-8")
+        orphan_staging = self.state_dir / "staging" / corrupt_id
+        orphan_staging.mkdir(parents=True, exist_ok=True)
+        (orphan_staging / "a.jpg").write_bytes(b"x")
+        with mock.patch.object(rb, "get_reverse_log_dir", return_value=self.log_dir):
+            rc = rb.run_job_file(str(bad_job))
+        self.assertEqual(rc, 0)
+        self.assertFalse(bad_job.exists())
+        self.assertFalse(orphan_staging.exists())
+
+    def test_find_step_prefers_code_and_falls_back_to_short_name(self):
+        sg = _seed_base_sg()
+        sg.steps.append({"type": "Step", "id": 71, "code": "Comp", "short_name": "cmp_code"})
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir)
+
+        step_by_code = worker._find_step(sg, "Comp")
+        self.assertEqual(step_by_code["id"], 71)
+        step_by_short = worker._find_step(sg, "cmp")
+        self.assertEqual(step_by_short["id"], 70)
+
+    def test_create_and_modify_shot_reviewers_estdias_and_description(self):
+        sg = _seed_base_sg()
+        sg.steps.append({"type": "Step", "id": 72, "code": "Comp"})
+        sg.steps.append({"type": "Step", "id": 73, "code": "Roto"})
+        sg.users.extend(
+            [
+                {"type": "HumanUser", "id": 61, "name": "Lega Pugliese", "email": "lega@wanka.tv", "login": "lega", "sg_status_list": "act", "projects": []},
+                {"type": "HumanUser", "id": 62, "name": "Sebas Romano", "email": "sebas@wanka.tv", "login": "sebas", "sg_status_list": "act", "projects": []},
+            ]
+        )
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir)
+
+        res_create = worker.execute_job(
+            {
+                "op": "create_shot",
+                "payload": {
+                    "project_name": "PROJA",
+                    "sequence_name": "101",
+                    "shot_code": "PROJA_101_030",
+                    "description": "shot con estimacion y reviewers",
+                    "shot_status": "ready",
+                    "priority": 1,
+                    "tasks": [
+                        {
+                            "name": "Comp",
+                            "step_code": "Comp",
+                            "status": "noread",
+                            "description": "shot con estimacion y reviewers",
+                            "estimated_days": 2.0,
+                            "reviewers": {"lega_pugliese": True, "sebas_romano": False},
+                        }
+                    ],
+                },
+            }
+        )
+        self.assertEqual(res_create["status"], "ok")
+        comp_create = [c[1] for c in sg.creates if c[0] == "Task" and c[1].get("content") == "Comp"][-1]
+        self.assertEqual(comp_create["step"], {"type": "Step", "id": 72})
+        self.assertAlmostEqual(comp_create["sg_estdias"], 1.4, places=4)
+        self.assertEqual(comp_create["task_reviewers"], [{"type": "HumanUser", "id": 61}])
+
+        # ModifyShot: created_tasks con est_mins + description + reviewers; updated_tasks cambia y luego vacia reviewers
+        res_mod = worker.execute_job(
+            {
+                "op": "modify_shot",
+                "payload": {
+                    "project_name": "PROJA",
+                    "shot_code": "PROJA_101_010",
+                    "created_tasks": [
+                        {
+                            "content": "Roto",
+                            "step_code": "Roto",
+                            "status": "noread",
+                            "description": "desc roto",
+                            "est_mins": 336,
+                            "reviewers": ["Sebas Romano", {"email": "lega@wanka.tv"}],
+                        }
+                    ],
+                    "updated_tasks": [
+                        {
+                            "name": "Comp",
+                            "status": "revleg",
+                            "reviewers": {"lega_pugliese": True, "sebas_romano": True},
+                        }
+                    ],
+                },
+            }
+        )
+        self.assertEqual(res_mod["status"], "ok")
+        roto_create = [c[1] for c in sg.creates if c[0] == "Task" and c[1].get("content") == "Roto"][-1]
+        self.assertEqual(roto_create["step"], {"type": "Step", "id": 73})
+        self.assertEqual(roto_create["sg_description"], "desc roto")
+        self.assertAlmostEqual(roto_create["sg_estdias"], 0.7, places=4)
+        self.assertEqual(
+            roto_create["task_reviewers"],
+            [{"type": "HumanUser", "id": 62}, {"type": "HumanUser", "id": 61}],
+        )
+        self.assertIn(
+            (
+                "Task",
+                40,
+                {
+                    "sg_status_list": "revleg",
+                    "task_reviewers": [{"type": "HumanUser", "id": 61}, {"type": "HumanUser", "id": 62}],
+                },
+            ),
+            sg.updates,
+        )
+
+        # Vaciar todos los reviewers debe escribir task_reviewers=[] explicitamente
+        res_clear_rev = worker.execute_job(
+            {
+                "op": "modify_shot",
+                "payload": {
+                    "project_name": "PROJA",
+                    "shot_code": "PROJA_101_010",
+                    "updated_tasks": [
+                        {"name": "Comp", "reviewers": {"lega_pugliese": False, "sebas_romano": False}}
+                    ],
+                },
+            }
+        )
+        self.assertEqual(res_clear_rev["status"], "ok")
+        self.assertIn(("Task", 40, {"task_reviewers": []}), sg.updates)
+
+    def test_push_note_parity_subject_display_name_retries_and_no_phantom_note(self):
+        sg = _seed_base_sg()
+        sg.users.append(
+            {
+                "type": "HumanUser",
+                "id": 61,
+                "firstname": "Lega",
+                "name": "Lega Pugliese",
+                "login": "lega@wanka.tv",
+                "email": "lega@wanka.tv",
+                "sg_status_list": "act",
+                "projects": [],
+            }
+        )
+        rev_img_frame = Path(self.tmp.name) / "shot_0042.jpg"
+        rev_img_frame.write_bytes(b"frame42")
+        rev_img_plain = Path(self.tmp.name) / "overview.png"
+        rev_img_plain.write_bytes(b"plain")
+        extra_img = Path(self.tmp.name) / "ref_color.png"
+        extra_img.write_bytes(b"extra")
+
+        # Simular 2 fallos transitorios antes del exito en el primer upload
+        attempts = {"n": 0}
+        orig_upload = sg.upload
+
+        def flaky_upload(entity, entity_id, path, field_name=None, display_name=None):
+            attempts["n"] += 1
+            if attempts["n"] <= 2:
+                raise OSError("transient socket error")
+            return orig_upload(entity, entity_id, path, field_name=field_name, display_name=display_name)
+
+        sg.upload = flaky_upload
+
+        worker = rb.ReverseFlowBackupWorker(
+            sg=sg, state_dir=self.state_dir, log_dir=self.log_dir, notifier=lambda *_: None
+        )
+        worker._login = "lega@wanka.tv"
+
+        with mock.patch.object(rb.time, "sleep") as sleep_mock:
+            res = worker.execute_job(
+                {
+                    "op": "push",
+                    "payload": {
+                        "project_name": "PROJA",
+                        "shot_code": "PROJA_101_010",
+                        "task_name": "Comp",
+                        "version_code": "PROJA_101_010_comp_v003",
+                        "sg_status": "corr",
+                        "version_status": "vwd",
+                        "message": "Ajustar borde",
+                        "note_applied": True,
+                        "review_images": [str(rev_img_frame), str(rev_img_plain)],
+                        "extra_images": [str(extra_img)],
+                    },
+                    "staged_files": {
+                        str(rev_img_frame): str(rev_img_frame),
+                        str(rev_img_plain): str(rev_img_plain),
+                        str(extra_img): str(extra_img),
+                    },
+                }
+            )
+        self.assertEqual(res["status"], "ok")
+        self.assertEqual(sleep_mock.call_count, 2)
+        self.assertEqual(len(sg.notes), 1)
+        self.assertEqual(
+            sg.notes[0]["subject"],
+            "Lega's Note on PROJA_101_010_comp_v003 and PROJA_101_010",
+        )
+        display_names = [u[4] for u in sg.uploads]
+        self.assertEqual(
+            display_names,
+            ["annot_version_50.0042.jpg", "overview.png", "ref_color.png"],
+        )
+
+        # No crear nota fantasma si note_applied=False o estado no note_capable (rev_su)
+        sg.notes.clear()
+        res_no_note_flag = worker.execute_job(
+            {
+                "op": "push",
+                "payload": {
+                    "project_name": "PROJA",
+                    "shot_code": "PROJA_101_010",
+                    "task_name": "Comp",
+                    "version_code": "PROJA_101_010_comp_v003",
+                    "sg_status": "corr",
+                    "message": "No debe crearse",
+                    "note_applied": False,
+                },
+            }
+        )
+        self.assertEqual(res_no_note_flag["status"], "ok")
+        self.assertEqual(len(sg.notes), 0)
+
+        res_non_note_status = worker.execute_job(
+            {
+                "op": "push",
+                "payload": {
+                    "project_name": "PROJA",
+                    "shot_code": "PROJA_101_010",
+                    "task_name": "Comp",
+                    "version_code": "PROJA_101_010_comp_v003",
+                    "sg_status": "rev_su",
+                    "message": "Estado sin nota",
+                },
+            }
+        )
+        self.assertEqual(res_non_note_status["status"], "ok")
+        self.assertEqual(len(sg.notes), 0)
+
+    def test_assign_assignee_fallback_to_project_users_when_user_lacks_projects(self):
+        sg = _seed_base_sg()
+        sg.users[0].pop("projects", None)
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir)
+        res = worker.execute_job(
+            {
+                "op": "assign_assignee",
+                "payload": {
+                    "project_name": "PROJA",
+                    "shot_code": "PROJA_101_010",
+                    "user_email": "legacy@wanka.tv",
+                    "task_names": ["Comp"],
+                },
+            }
+        )
+        self.assertEqual(res["status"], "ok")
+        self.assertIn(("Project", 10, {"users": [{"type": "HumanUser", "id": 60}]}), sg.updates)
 
 
 if __name__ == "__main__":

@@ -49,8 +49,14 @@ import json
 import logging
 import queue
 import time
+import weakref
 from logging.handlers import QueueHandler, QueueListener
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore
+
+_is_widget_alive = getattr(
+    _qt_adapter, "is_widget_alive", lambda widget: widget is not None
+)
 
 # Importar función de limpieza de nombres desde NamingUtils
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "LGA_NKS_Shared"))
@@ -65,13 +71,21 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Users_Config import (
     get_flow_users_db_path,
     load_flow_users,
 )
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import MODE_CLIENT, get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+    MODE_CLIENT,
+    get_backend_mode,
+    get_context_mode,
+)
 from LGA_NKS_Shared.LGA_NKS_AssignmentSaga import (
     ContextChangedError,
     load_in_stable_context,
     run_canonical_wasabi_grant,
 )
-from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
+from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
+    subscribe as subscribe_context_change,
+    subscribe_backend_change,
+    unsubscribe_backend_change,
+)
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
 
 # Importar funciones de utilidad de estilos
@@ -322,6 +336,7 @@ class AssigneePanel(QtWidgets.QWidget):
         # En Client el panel entero queda deshabilitado, asi que ni siquiera se
         # abre la DB de PipeSync para buscar usuarios que no van a existir.
         self.context_mode = get_context_mode()
+        self.backend_mode = get_backend_mode()
         self.users = (
             [] if self.is_client_context() else self.load_users_from_config()
         )
@@ -364,6 +379,32 @@ class AssigneePanel(QtWidgets.QWidget):
         # el resto es un no-op y no queda ningun callback vivo.
         subscribe_context_change(self.on_context_changed)
 
+        # Recarga en caliente al cambiar backend PipeSync <-> ShotSync, con
+        # referencia debil y limpieza en destroyed para evitar fugas Qt.
+        panel_ref = weakref.ref(self)
+
+        def _on_backend_changed_cb(backend):
+            panel = panel_ref()
+            if panel is None or not _is_widget_alive(panel):
+                unsubscribe_backend_change(
+                    _on_backend_changed_cb, key="assignee_panel_backend"
+                )
+                return
+            try:
+                panel.on_backend_changed(backend)
+            except RuntimeError:
+                unsubscribe_backend_change(
+                    _on_backend_changed_cb, key="assignee_panel_backend"
+                )
+
+        self._backend_changed_cb = _on_backend_changed_cb
+        subscribe_backend_change(_on_backend_changed_cb, key="assignee_panel_backend")
+        self.destroyed.connect(
+            lambda _obj=None, cb=_on_backend_changed_cb: unsubscribe_backend_change(
+                cb, key="assignee_panel_backend"
+            )
+        )
+
     def is_client_context(self):
         return self.context_mode == MODE_CLIENT
 
@@ -379,11 +420,26 @@ class AssigneePanel(QtWidgets.QWidget):
             return
         debug_print(f"Contexto cambiado: {self.context_mode} -> {mode}")
         self.context_mode = mode
+        self.backend_mode = get_backend_mode()
         self.users = (
             [] if self.is_client_context() else self.load_users_from_config()
         )
         self.buttons = self.build_buttons()
         # El ancho medido corresponde al set anterior de botones.
+        self.button_width_hint = 0
+        self.create_buttons()
+        self.adjust_columns_on_resize()
+
+    def on_backend_changed(self, backend):
+        """Rearma los botones de usuarios al cambiar entre PipeSync y ShotSync."""
+        if self.is_client_context():
+            return
+        if backend == self.backend_mode:
+            return
+        debug_print(f"Backend cambiado: {self.backend_mode} -> {backend}")
+        self.backend_mode = backend
+        self.users = self.load_users_from_config()
+        self.buttons = self.build_buttons()
         self.button_width_hint = 0
         self.create_buttons()
         self.adjust_columns_on_resize()
@@ -421,6 +477,7 @@ class AssigneePanel(QtWidgets.QWidget):
     def reload_config(self):
         """Recarga la configuracion de usuarios y actualiza los botones"""
         self.context_mode = get_context_mode()
+        self.backend_mode = get_backend_mode()
         self.users = (
             [] if self.is_client_context() else self.load_users_from_config()
         )
