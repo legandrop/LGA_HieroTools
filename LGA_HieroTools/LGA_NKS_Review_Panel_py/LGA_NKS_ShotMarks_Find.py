@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Find v1.07 | Lega
+  LGA_NKS_ShotMarks_Find v1.08 | Lega
 
   Find Shot Mark: Shift+Click en Shot Marks del panel Review. Una
   ventanita con un campo de texto que busca entre las marcas de Shot
@@ -23,6 +23,8 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Find.log.
 
+  v1.08: WA_DeleteOnClose en ShotMarkFindWindow y cleanup en closeEvent;
+         find_window() ignora ventanas en cierre pendiente.
   v1.07: Busca tambien en Keyshot ("found in Keyshot").
   v1.06: Busca tambien en la prioridad ("found in Priority").
   v1.05: Busca tambien en Group ("found in Group"). El clip se informa como
@@ -45,7 +47,12 @@ from pathlib import Path
 
 import hiero.ui
 
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtGui, QtWidgets, Qt
+
+_is_widget_alive = getattr(
+    _qt_adapter, "is_widget_alive", lambda widget: widget is not None
+)
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Color,
@@ -208,6 +215,8 @@ class ShotMarkFindWindow(QtWidgets.QWidget):
 
     def __init__(self, parent=None):
         super(ShotMarkFindWindow, self).__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self._closing = False
         self.setObjectName(WINDOW_NAME)
         self.setWindowTitle("Find Shot Mark")
         self.setStyleSheet(Style.FORM)
@@ -413,6 +422,13 @@ class ShotMarkFindWindow(QtWidgets.QWidget):
         self.show()
 
 
+    def closeEvent(self, event):
+        self._closing = True
+        self.setObjectName("")
+        self._current = None
+        self._last_query = None
+        super(ShotMarkFindWindow, self).closeEvent(event)
+
 def _dim(text):
     return '<span style="color:%s">%s</span>' % (Color.TEXT_DIM, text)
 
@@ -445,6 +461,8 @@ def find_window(create=True):
     """La ventana existente, o una nueva en el mismo lugar si cambio la API."""
     old = None
     for widget in QtWidgets.QApplication.topLevelWidgets():
+        if not _is_widget_alive(widget) or getattr(widget, "_closing", False):
+            continue
         if widget.objectName() == WINDOW_NAME:
             if getattr(widget, "lga_api", None) == WINDOW_API:
                 return widget

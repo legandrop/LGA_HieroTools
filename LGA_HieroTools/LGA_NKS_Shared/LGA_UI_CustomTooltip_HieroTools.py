@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_UI_CustomTooltip_HieroTools v1.00 | Lega
+  LGA_UI_CustomTooltip_HieroTools v1.01 | Lega
 
   Tooltip propio de los packs LGA: el mismo globo que usan las apps de
   escritorio LGA (PipeSync, FileManagerS3, Mighty Tools, ...). Fondo
@@ -41,11 +41,15 @@ ____________________________________________________________________
   - No consume Enter/Leave: el :hover de las hojas del pack sigue andando
     en el control que tiene el tooltip.
 
+  v1.01: _texts, _pending y _anchor guardan weakref.ref al widget (en lugar
+         de referencias fuertes) y limpian entradas muertas al recolectarse
+         el objeto o en destroyed/eventFilter, evitando retener dialogos.
   v1.00: Primera version.
 ____________________________________________________________________
 """
 
 import re
+import weakref
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtCore,
@@ -260,9 +264,9 @@ class CustomTooltip(QtCore.QObject):
         super().__init__()
         self._tip = _TooltipWidget()
         self._tip.hide()
-        self._texts = {}  # id(widget) -> (widget, texto)
-        self._pending = None
-        self._anchor = None
+        self._texts = {}  # id(widget) -> (weakref.ref(widget), texto)
+        self._pending_ref = None
+        self._anchor_ref = None
         self._show_timer = QtCore.QTimer(self)
         self._show_timer.setSingleShot(True)
         self._show_timer.timeout.connect(self._show_pending)
@@ -270,65 +274,106 @@ class CustomTooltip(QtCore.QObject):
         self._watchdog.setInterval(HIDE_WATCHDOG_MS)
         self._watchdog.timeout.connect(self._watchdog_tick)
 
+    @staticmethod
+    def _resolve_widget(ref):
+        if ref is None:
+            return None
+        widget = ref()
+        if widget is None or not is_widget_alive(widget):
+            return None
+        return widget
+
+    def _on_widget_gc(self, key, dead_ref):
+        entry = self._texts.get(key)
+        if entry is not None and entry[0] is dead_ref:
+            self._texts.pop(key, None)
+
     # --- registro ----------------------------------------------------------
     def set_tooltip(self, widget, text):
-        if widget is None:
+        if widget is None or not is_widget_alive(widget):
             return
         # Nada de tooltip nativo en paralelo.
         widget.setToolTip("")
         key = id(widget)
+        existing = self._texts.get(key)
+        existing_widget = self._resolve_widget(existing[0]) if existing else None
         if text:
-            if key not in self._texts:
+            if existing_widget is widget:
+                ref = existing[0]
+            else:
+                if existing is not None:
+                    self._texts.pop(key, None)
+                ref = weakref.ref(
+                    widget, lambda dead_ref, k=key: self._on_widget_gc(k, dead_ref)
+                )
                 widget.installEventFilter(self)
-                widget.destroyed.connect(lambda _obj=None, k=key: self._forget(k))
-            self._texts[key] = (widget, text)
+                widget.destroyed.connect(
+                    lambda _obj=None, k=key, r=ref: self._forget(k, r)
+                )
+            self._texts[key] = (ref, text)
         else:
-            if key in self._texts:
-                widget.removeEventFilter(self)
-                self._forget(key)
+            if existing is not None:
+                if existing_widget is widget:
+                    try:
+                        widget.removeEventFilter(self)
+                    except Exception:
+                        pass
+                self._forget(key, existing[0])
 
     def refresh_if_visible(self, widget, text):
         """Cambia el texto y, si el globo de ese widget esta a la vista, lo repinta."""
         self.set_tooltip(widget, text)
-        if text and self._anchor is widget and self._tip.isVisible():
+        if text and self._resolve_widget(self._anchor_ref) is widget and self._tip.isVisible():
             self._show(widget, text)
 
-    def _forget(self, key):
-        entry = self._texts.pop(key, None)
+    def _forget(self, key, expected_ref=None):
+        entry = self._texts.get(key)
         if entry is None:
             return
-        widget = entry[0]
-        if self._pending is widget:
+        if expected_ref is not None and entry[0] is not expected_ref:
+            return
+        self._texts.pop(key, None)
+        widget = entry[0]()
+        pending = self._pending_ref() if self._pending_ref is not None else None
+        if pending is None or pending is widget or not is_widget_alive(pending):
             self._cancel_pending()
-        if self._anchor is widget:
+        anchor = self._anchor_ref() if self._anchor_ref is not None else None
+        if anchor is None or anchor is widget or not is_widget_alive(anchor):
             self.hide_tooltip()
 
     # --- eventos de los widgets registrados ----------------------------------
     def eventFilter(self, watched, event):
-        entry = self._texts.get(id(watched))
-        if entry is None or entry[0] is not watched:
+        key = id(watched)
+        entry = self._texts.get(key)
+        if entry is None:
+            return False
+        registered = self._resolve_widget(entry[0])
+        if registered is None:
+            self._forget(key, entry[0])
+            return False
+        if registered is not watched:
             return False
         etype = event.type()
         if etype == QtCore.QEvent.Enter:
             # Un Enter repetido (hijos que entran y salen) NO reinicia el
             # timer: si no, el tooltip nunca llega a aparecer.
-            if not (self._pending is watched and self._show_timer.isActive()):
-                self._pending = watched
+            if not (self._resolve_widget(self._pending_ref) is watched and self._show_timer.isActive()):
+                self._pending_ref = entry[0]
                 self._show_timer.start(SHOW_DELAY_MS)
         elif etype == QtCore.QEvent.Leave:
             # Qt manda Leave al padre cuando el cursor entra a un hijo: solo
             # se cancela si el cursor salio de verdad de la geometria.
             if not self._cursor_over(watched):
-                if self._pending is watched:
+                if self._resolve_widget(self._pending_ref) is watched:
                     self._cancel_pending()
-                if self._anchor is watched:
+                if self._resolve_widget(self._anchor_ref) is watched:
                     self.hide_tooltip()
         elif etype in (QtCore.QEvent.Hide, QtCore.QEvent.Close,
                        QtCore.QEvent.MouseButtonPress):
             # Al hacer click el globo se va: el control ya hizo lo suyo.
-            if self._pending is watched:
+            if self._resolve_widget(self._pending_ref) is watched:
                 self._cancel_pending()
-            if self._anchor is watched:
+            if self._resolve_widget(self._anchor_ref) is watched:
                 self.hide_tooltip()
         elif etype == QtCore.QEvent.ToolTip:
             return True  # el nativo, nunca
@@ -344,14 +389,17 @@ class CustomTooltip(QtCore.QObject):
 
     def _cancel_pending(self):
         self._show_timer.stop()
-        self._pending = None
+        self._pending_ref = None
 
     def _show_pending(self):
-        widget, self._pending = self._pending, None
-        if widget is None or not is_widget_alive(widget):
+        ref, self._pending_ref = self._pending_ref, None
+        widget = self._resolve_widget(ref)
+        if widget is None:
             return
         entry = self._texts.get(id(widget))
-        if entry is None or not self._cursor_over(widget):
+        if entry is None or self._resolve_widget(entry[0]) is not widget:
+            return
+        if not self._cursor_over(widget):
             return
         self._show(widget, entry[1])
 
@@ -371,6 +419,8 @@ class CustomTooltip(QtCore.QObject):
         return width, height, h_margins
 
     def _show(self, widget, text):
+        if not is_widget_alive(widget):
+            return
         html = _display_html(text)
         self._tip.setText(html)
         content_w, content_h, h_margins = self._measure(html)
@@ -409,21 +459,22 @@ class CustomTooltip(QtCore.QObject):
         self._tip.set_direction(_TooltipWidget.DOWN if place_above else _TooltipWidget.UP)
         self._tip.move(x, above_y if place_above else below_y)
         self._tip.show()
-        self._anchor = widget
+        self._anchor_ref = weakref.ref(widget)
         self._watchdog.start()
 
     def hide_tooltip(self):
         self._cancel_pending()
         self._watchdog.stop()
-        self._anchor = None
+        self._anchor_ref = None
         if is_widget_alive(self._tip) and self._tip.isVisible():
             self._tip.hide()
 
     def _watchdog_tick(self):
         # Respaldo del Leave, que Qt no entrega siempre al mover rapido.
-        anchor = self._anchor
-        if not self._tip.isVisible():
+        anchor = self._resolve_widget(self._anchor_ref)
+        if not is_widget_alive(self._tip) or not self._tip.isVisible():
             self._watchdog.stop()
+            self._anchor_ref = None
             return
         if anchor is None or not self._cursor_over(anchor, tolerance=2):
             self.hide_tooltip()

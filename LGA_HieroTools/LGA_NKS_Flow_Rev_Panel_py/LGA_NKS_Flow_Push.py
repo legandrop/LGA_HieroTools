@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.25 | Lega
+  LGA_NKS_Flow_Push v4.27 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,14 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.27: El QueueListener del log de la corrida anterior se detiene y se
+         cierra su FileHandler: se guarda en el logger (global del
+         proceso), porque el Flow Panel recarga este archivo como modulo
+         nuevo dos veces por Push. Antes cada Push dejaba dos hilos y sus
+         archivos abiertos (medido 2026-12-17: 19 a 42 hilos en 9 Push).
+  v4.26: El log anota los handles del proceso y los hilos de Python al
+         empezar el Push y al terminar cada Worker ([Handles]), para
+         rastrear la fuga de handles de NKS (docs/Docu_Fuga_Handles.md).
   v4.25: Dispara Dual-Write silencioso en segundo plano hacia shotsync-gateway
          en contexto Studio con los flow_ids exactos y staging síncrono de
          ReviewPic_Cache/extra_images antes de la limpieza en finally.
@@ -354,19 +362,41 @@ def setup_debug_logging(script_name="FlowPush"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    # Detener el listener anterior. El Flow Panel vuelve a ejecutar este
+    # archivo como un modulo NUEVO dos veces por Push, asi que el global
+    # debug_log_listener arranca en None y los de corridas anteriores quedaban
+    # vivos (dos hilos y sus FileHandler por Push, medido 2026-12-17). El
+    # logger si es global del proceso: ahi se guarda el listener.
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="FlowPush")
@@ -397,6 +427,16 @@ def debug_print(*message, level="info"):
             script_start_time = time.time()
         relative_time = time.time() - script_start_time
         print(f"[{relative_time:.3f}s] {msg}")
+
+
+def _handles_log_text():
+    """Handles e hilos del proceso para el log (rastreo de la fuga). Nunca falla."""
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_stats
+
+        return process_stats()
+    except Exception:
+        return "handles=?"
 
 
 def debug_resumen_print(message):
@@ -2529,6 +2569,7 @@ class Worker(QRunnable):
             # Cerrar la conexión a la base de datos
             if db_manager:
                 db_manager.close()
+            debug_print(f"[Handles] fin Push (Worker {self.base_name}): {_handles_log_text()}")
 
             # Borrar imagenes SOLO si se completó exitosamente, todas llegaron
             # a la nota y el usuario lo solicitó. Si alguna no subió, la
@@ -3657,6 +3698,7 @@ def push_from_selected_clips(
         bool: True si se inició la operación exitosamente, False si se canceló o hubo error
     """
     debug_print(f"push_from_selected_clips iniciado: estado='{button_name}'")
+    debug_print(f"[Handles] inicio Push: {_handles_log_text()}")
 
     is_valid, error_text, _state = validate_push_preflight()
     if not is_valid:

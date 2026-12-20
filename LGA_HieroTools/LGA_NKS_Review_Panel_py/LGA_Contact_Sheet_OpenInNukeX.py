@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_Contact_Sheet_OpenInNukeX v0.06 | Lega
+  LGA_Contact_Sheet_OpenInNukeX v0.07 | Lega
 
   Copia los clips seleccionados en Hiero/Nuke Studio y le pide a NukeX,
   por el puerto de LGA_OpenInNukeX, que cree un LGA Contact Sheet con ellos.
 
+  v0.07 - _stop_previous_listener() en setup_debug_logging() guardando el
+          QueueListener en logger._lga_queue_listener.
   v0.06 - Fix: los inputs del Contact Sheet salian en orden inverso al del
           timeline (el input 0 era el ultimo clip). Dos causas: el Ctrl+C de
           Hiero ordena por track y despues por tiempo, y NukeX conecta los
@@ -109,19 +111,36 @@ def setup_debug_logging(script_name="ContactSheet"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, _debug_file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="ContactSheet")

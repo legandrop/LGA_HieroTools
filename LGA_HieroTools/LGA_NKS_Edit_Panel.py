@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_EditToolsPanel v3.18 | Lega
+  LGA_EditToolsPanel v3.19 | Lega
 
   Tools panel for Hiero / Nuke Studio
 
+  v3.19: WA_DeleteOnClose en ReconnectPopup (recreado al reabrir) y
+         _stop_previous_listener() en setup_debug_logging().
   v3.18: Convert to DWAA lleva color propio, el verde de Delivery Apr del
          Flow Panel, para distinguirlo del resto del panel.
   v3.17: Nuevo boton Convert to DWAA, debajo de Check Frames, que llama a
@@ -159,19 +161,36 @@ def setup_debug_logging(script_name="EditToolsPanel"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="EditToolsPanel")
@@ -251,6 +270,7 @@ class CustomButton(QtWidgets.QPushButton):
 class ReconnectPopup(QtWidgets.QFrame):
     def __init__(self, parent=None):
         super(ReconnectPopup, self).__init__(parent, QtCore.Qt.Popup)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         self.setFrameShape(QtWidgets.QFrame.StyledPanel)
         self.setStyleSheet("""
             QFrame {
@@ -1033,6 +1053,8 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
     def show_reconnect_popup(self):
         if self.reconnect_btn_ref is None:
             return
+        if not is_widget_alive(getattr(self, "reconnect_popup", None)):
+            self._build_reconnect_popup()
         btn = self.reconnect_btn_ref
         global_pos = btn.mapToGlobal(QtCore.QPoint(btn.width() + 2, 0))
         self.reconnect_popup.move(global_pos)

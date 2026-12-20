@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_SelfReplaceClip v1.21 | Lega
+  LGA_NKS_SelfReplaceClip v1.22 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel.py
@@ -9,6 +9,8 @@ ____________________________________________________________________
   Reconnect automático con el mismo clip, corrige desplazamiento de frames,
   mueve versión original al bin 'Conform' y restaura color original.
 
+  v1.22: _stop_previous_listener() en setup_debug_logging() guardando el
+         QueueListener en logger._lga_queue_listener.
   v1.21: Agregado parámetro force_all_clips para procesar todos los clips del timeline
          o solo los seleccionados. Compatible con el botón Reconnect Win > Mac del Edit Panel.
 ____________________________________________________________________
@@ -95,19 +97,36 @@ def setup_debug_logging(script_name="SelfReplaceClip"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="SelfReplaceClip")

@@ -1,8 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_DownloadClip_Watcher v1.03 | Lega
+  LGA_NKS_DownloadClip_Watcher v1.04 | Lega
 
+  v1.04: _stop_previous_listener() en setup_debug_logging() guardando el
+         QueueListener en logger._lga_queue_listener.
   v1.03: Soporta markers "latest" para subir version del clip en timeline
          (flujo equivalente a Flow Pull: VersionScanner + setActiveVersion).
   v1.02: Tras reconectar, hace un toggle del estado enabled del track item
@@ -122,19 +124,36 @@ def setup_debug_logging(script_name="DownloadClipWatcher"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 try:

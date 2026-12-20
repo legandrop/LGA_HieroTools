@@ -22,8 +22,22 @@ No cambia el espacio de color: solo cambia la compresion. Los atributos del head
    de una seleccion mixta queda solo en el log. Si no hay NADA para convertir, un cartel
    lista cada carpeta con su motivo.
 5. Cada secuencia entra como un job a la **cola global de transcode** del pack (la misma de
-   Import Shot) y se abre la ventana `Transcode Queue`. Se puede seguir seleccionando y
-   sumando: la cola convierte de a una.
+   Import Shot) y se abre la ventana `Transcode Queue`. **Entra en pausa** (flag
+   `start_paused`, fila `Paused #n`): no se mueve ningun original a `Originals/`, no se
+   convierte ni se hace rescan. Se puede seguir seleccionando y sumando; el boton `Play` de la
+   ventana los arranca y la cola convierte de a uno. `Pause` frena antes del siguiente (el que
+   corre termina: cortarlo dejaria los originales en `Originals/`). Cuando no queda ningun
+   Convert to DWAA, la pausa se rearma sola para el proximo lote. Los jobs de Import Shot no
+   llevan el flag y corren como siempre, aunque haya Convert to DWAA en pausa delante.
+   **Por que (Lega, 2026-12-17):** «Podemos hacer que la conversión a DWAA arranque pausada
+   [...] así yo voy tirando a la cola [...] y en un momento le doy play». Tras un Convert, NKS
+   queda lento hasta reiniciarlo (ver `Docu_Fuga_Handles.md`): conviene juntar todo y
+   convertir de una, con Studio recien abierto.
+   **Cerrar NKS con la cola pausada la pierde** (vive en memoria). Cerrarlo con un job
+   corriendo: el convert (proceso aparte) no muere con NKS, pero el borrado verificado de
+   originales y el rescan los hace NKS, asi que los originales quedan en `Originals/` y la
+   carpeta queda rechazada por el chequeo ("Originals/... already holds EXR") hasta
+   revisarla a mano. Ver «Cola que sobreviva al cierre» en `Docu_Fuga_Handles.md`.
 6. Al terminar cada job (bien o mal) se le pide a NKS que vuelva a leer esos clips con
    `clip.rescan()`, y nada mas (ver "Nunca `viewer.flushCache()`").
 7. Un clip seleccionado que en disco ya es DWAA no se convierte, pero se le corrige el texto
@@ -102,7 +116,9 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
   | `rescan()` + `flushCache()` | clavado | a veces DWAA, a veces la vieja |
   | solo `flushCache()` | clavado | la vieja |
   | nada | anda, pero muestra cuadros cacheados del original | la vieja |
-  | solo `rescan()` | anda y relee los cuadros nuevos | DWAA |
+  | `solo rescan()` | anda y relee los cuadros nuevos | DWAA |
+
+  Confirmado de nuevo en NKS 17 (instancia aparte, sonda `explore_nks_slowdown_debug.py:run_test_e_clean()`): reemplazar un EXR `piz` por `dwaa` y correr solo `hiero.ui.flushAllViewersCache()` + `clip.mediaSource().refresh()` + `viewer.resumeCaching()` deja `exr/compressionName` en el valor viejo (`PIZ Wavelet (32 scanlines)`) y cuadros negros; `clip.rescan()` es necesario para actualizar la metadata del `MediaSource` y relanzar la lectura (`DWAA`, `exr/compression = 8`). Por eso se conserva `clip.rescan()`. En modo `--studio`, `nuke.memory("free")` no existe (`AttributeError`).
 
   Con dos jobs seguidos, solo `rescan()` deja los dos clips en DWAA. Un `rescan()` tardio
   tambien corrige un clip que quedo con la compresion vieja (por eso el paso 7 del flujo).

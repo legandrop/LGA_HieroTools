@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh v1.22 | Lega
+  LGA_NKS_Timeline_Refresh v1.23 | Lega
 
   Refresca el timeline cerrándolo y volviéndolo a abrir,
   manteniendo los ajustes del viewer:
@@ -10,6 +10,8 @@ ____________________________________________________________________
   3. Reabre la misma secuencia en un nuevo timeline viewer.
   4. Restaura los ajustes del viewer.
 
+  v1.23: _stop_previous_listener() en setup_debug_logging() guardando el
+         QueueListener en logger._lga_queue_listener.
   v1.22: El aspecto que se restaura despues del refresh pasa de 2.35:1 a 3:2,
          acompanando al boton del panel.
   v1.21: Sistema A de logging — solo archivo, sin consola.
@@ -71,17 +73,34 @@ def setup_debug_logging(script_name="TimelineRefresh"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(log_queue, file_handler, respect_handler_level=True)
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="TimelineRefresh")

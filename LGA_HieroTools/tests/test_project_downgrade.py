@@ -73,13 +73,13 @@ class DowngradeTests(unittest.TestCase):
             b'<items/>', b'<annotations/><items/>'))
         self.assertTrue(converter.convert_project(self.source).is_file())
 
-    def test_nks16_goes_before_version_in_both_modes(self):
+    def test_rename_tags_nks16_and_increment_only_versions_up(self):
         cases = (
-            ('PROJA_SUP_v105.hrox', 'PROJA_SUP_NKS16_v105.hrox', 'PROJA_SUP_NKS16_v106.hrox'),
+            ('PROJA_SUP_v105.hrox', 'PROJA_SUP_NKS16_v105.hrox', 'PROJA_SUP_v106.hrox'),
             ('PROJA_SUP_v009_comp.hrox', 'PROJA_SUP_NKS16_v009_comp.hrox',
-             'PROJA_SUP_NKS16_v010_comp.hrox'),
-            ('PROJA_0105.hrox', 'PROJA_NKS16_0105.hrox', 'PROJA_NKS16_0106.hrox'),
-            ('v003.hrox', 'NKS16_v003.hrox', 'NKS16_v004.hrox'),
+             'PROJA_SUP_v010_comp.hrox'),
+            ('PROJA_0105.hrox', 'PROJA_NKS16_0105.hrox', 'PROJA_0106.hrox'),
+            ('v003.hrox', 'NKS16_v003.hrox', 'v004.hrox'),
             ('PROJA.hrox', 'PROJA_NKS16.hrox', 'PROJA_NKS16.hrox'),
             ('PROJA_SUP_NKS16_v105.hrox', 'PROJA_SUP_NKS16_v105.hrox',
              'PROJA_SUP_NKS16_v106.hrox'),
@@ -103,10 +103,10 @@ class DowngradeTests(unittest.TestCase):
 
     def test_next_filename_preserves_padding_prefix_and_suffix(self):
         for before, after in (
-            ('PROJA_SUP_105.hrox', 'PROJA_SUP_NKS16_106.hrox'),
-            ('PROJA_SUP_v009.hrox', 'PROJA_SUP_NKS16_v010.hrox'),
-            ('PROJA_SUP_V099_Mac.HROX', 'PROJA_SUP_NKS16_V100_Mac.hrox'),
-            ('PROJA_SUP_999.hrox', 'PROJA_SUP_NKS16_1000.hrox'),
+            ('PROJA_SUP_105.hrox', 'PROJA_SUP_106.hrox'),
+            ('PROJA_SUP_v009.hrox', 'PROJA_SUP_v010.hrox'),
+            ('PROJA_SUP_V099_Mac.HROX', 'PROJA_SUP_V100_Mac.hrox'),
+            ('PROJA_SUP_999.hrox', 'PROJA_SUP_1000.hrox'),
             ('PROJA_SUP.hrox', 'PROJA_SUP_NKS16.hrox'),
         ):
             self.assertEqual(converter.suggest_project_name(before), after)

@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectDrop_Dialog v1.02 | Lega
+  LGA_NKS_ProjectDrop_Dialog v1.05 | Lega
 
   Ofrece guardar una copia compatible con Nuke 16 de un proyecto arrastrado.
   El original se conserva y las operaciones de disco van fuera del hilo UI.
 
+  v1.05: WA_DeleteOnClose en ProjectConversionDialog.
+  v1.04: Increment version es un version up puro, sin NKS16; tooltip al dia.
+  v1.03: El dialogo abre en Increment version en vez de Rename.
   v1.02: NKS16 va antes de la version en los dos modos. Tooltips nativos
          pasan al propio (set_custom_tooltip).
   v1.01: Switch Naming: Rename (mismo nombre con _NKS16) o Increment version
@@ -27,15 +30,16 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
 )
 
 DEBUG = False
-# Rename (default): misma version con NKS16 antes (PROJA_SUP_NKS16_v105).
-# Increment: la version siguiente con NKS16 antes (PROJA_SUP_NKS16_v106), que
-# en el Projects Panel pasa a ser la ultima del proyecto.
+# Rename: misma version con NKS16 antes (PROJA_SUP_NKS16_v105).
+# Increment (default): version up puro, sin NKS16 (PROJA_SUP_v106), que en el
+# Projects Panel pasa a ser la ultima del proyecto. El CLI sigue usando el
+# nombre de Rename.
 NAMING_MODES = (('rename', 'Rename'), ('increment', 'Increment version'))
-DEFAULT_NAMING = 'rename'
+DEFAULT_NAMING = 'increment'
 TOOLTIPS = {
     'filename': 'Nombre de la copia compatible. Sale del modo elegido arriba y se puede editar.',
     'naming_rename': 'Misma versión, con NKS16 antes del número de versión.',
-    'naming_increment': ('Sube un número de versión y pone NKS16 antes.\n'
+    'naming_increment': ('Sube un número de versión, sin agregar NKS16.\n'
                          'La copia queda como la última versión del proyecto.'),
     'folder': 'Carpeta donde se guardara la copia; por defecto, la del original.',
     'browse': 'Elegir otra carpeta para la copia compatible.',
@@ -137,6 +141,7 @@ class ProjectConversionDialog(QtWidgets.QDialog):
 
     def __init__(self, source, parent=None):
         super().__init__(parent)
+        self.setAttribute(QtCore.Qt.WA_DeleteOnClose, True)
         self.source = os.path.abspath(os.fspath(source))
         self._info = None
         self._busy = False

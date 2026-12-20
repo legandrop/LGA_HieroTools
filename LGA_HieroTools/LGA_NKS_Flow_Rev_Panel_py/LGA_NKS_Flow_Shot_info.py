@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Shot_info v2.06 | Lega
+  LGA_NKS_Flow_Shot_info v2.07 | Lega
 
   Imprime informacion del shot y las versiones de la task seleccionada
   (comp, roto o cleanup) en el playhead.
 
+  v2.07: WA_DeleteOnClose en GUIWindow y limpieza de referencias en
+         closeEvent; _stop_previous_listener() en setup_debug_logging()
+         guardando el QueueListener en logger._lga_queue_listener.
   v2.06: Ventana unica para todas las entradas (boton, Shift+T, Prev/Next
          Rev, fila del Flow Pull), manejada por LGA_NKS_ShotInfoOnReview:
          GUIWindow.reload() reemplaza el contenido de la ventana abierta
@@ -111,7 +114,12 @@ from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 # Importar compatibilidad Qt para Hiero Panels
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, QShortcut, QApplication
+
+_is_widget_alive = getattr(
+    _qt_adapter, "is_widget_alive", lambda widget: widget is not None
+)
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import primary_screen_geometry
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color as UIColor
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import apply_ui_font
@@ -266,19 +274,36 @@ def setup_debug_logging(script_name="FlowShotInfo"):
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
 
-    if debug_log_listener:
-        try:
-            debug_log_listener.stop()
-        except Exception:
-            pass
+    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
     )
     debug_log_listener.daemon = True
     debug_log_listener.start()
+    logger._lga_queue_listener = debug_log_listener
 
     return logger
+
+
+def _stop_previous_listener(logger, local_listener=None):
+    """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
+    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
+        if listener is None:
+            continue
+        try:
+            listener.stop()
+        except Exception:
+            pass
+        for handler in getattr(listener, "handlers", ()) or ():
+            try:
+                handler.close()
+            except Exception:
+                pass
+    try:
+        logger._lga_queue_listener = None
+    except Exception:
+        pass
 
 
 debug_logger = setup_debug_logging(script_name="FlowShotInfo")
@@ -1765,6 +1790,8 @@ def _host_screen_geometry():
 class GUIWindow(QWidget):
     def __init__(self, hiero_ops, parent=None):
         super(GUIWindow, self).__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
+        self._closing = False
         self.hiero_ops = hiero_ops
         self._wrapping_labels = []
         self._assignment_spans = []
@@ -2076,10 +2103,17 @@ class GUIWindow(QWidget):
         debug_print(f"Keep on top={on} (nativo={applied})")
 
     def closeEvent(self, event):
+        self._closing = True
         # Cerrar la conexión de sg_manager si existe
         if hasattr(self.hiero_ops, "sg_manager") and self.hiero_ops.sg_manager:
             self.hiero_ops.sg_manager.close()
             self.hiero_ops.sg_manager = None
+        self._wrapping_labels = []
+        self._assignment_spans = []
+        self._thumbnail_widgets_by_note = {}
+        self.hiero_ops = None
+        if globals().get("window") is self:
+            globals()["window"] = None
         super(GUIWindow, self).closeEvent(event)
 
     def _set_window_title(self, shot_code, task_type):
@@ -2557,6 +2591,8 @@ class GUIWindow(QWidget):
         repuebla, o loguea si ya no existe (ventana cerrada/refrescada entre
         el Shift+Click y la respuesta del script).
         """
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
         thumbs_w = self._thumbnail_widgets_by_note.get(note_id)
         if thumbs_w is None:
             debug_print(
@@ -2579,6 +2615,8 @@ class GUIWindow(QWidget):
 
     def _handle_refresh_note_attachments_result(self, result):
         """Slot (hilo principal): reconstruye los thumbnails de la nota con el JSON del script."""
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
         if not isinstance(result, dict):
             debug_print(
                 f"Refresh de attachments devolvio un JSON valido pero no es un objeto: {result!r}",
@@ -2647,6 +2685,8 @@ class GUIWindow(QWidget):
             f"Error refrescando attachments de note_id={note_db_id}: {error_msg}",
             level="error",
         )
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
         show_warning(
             self,
             "Refresh Failed",

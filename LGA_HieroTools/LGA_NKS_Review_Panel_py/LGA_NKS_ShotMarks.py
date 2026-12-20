@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks v1.15 | Lega
+  LGA_NKS_ShotMarks v1.16 | Lega
 
   Shot Marks: lee una planilla de breakdown (xlsx, csv o un link de
   Google Sheets) y pone un tag
@@ -26,6 +26,8 @@ ____________________________________________________________________
   Filas y filtro de la vista previa: LGA_NKS_ShotMarks_Preview.py.
   Log de cada corrida: logs/DebugPy_LGA_NKS_ShotMarks.log.
 
+  v1.16: WA_DeleteOnClose y limpieza en closeEvent/fin de exec_() para no
+         retener secuencia, clips ni tabla al cerrar el dialogo.
   v1.15: Columna Keyshot entre las de datos (se sugiere Key Shot). La marca de
          un keyshot va en violeta (icons:TagPurple.png) en vez de verde o del
          icono comun; amarillo, naranja y rojo le ganan, porque piden mirar
@@ -121,7 +123,12 @@ from pathlib import Path
 import hiero.core
 import hiero.ui
 
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtGui, QtWidgets, Qt
+
+_is_widget_alive = getattr(
+    _qt_adapter, "is_widget_alive", lambda widget: widget is not None
+)
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Color,
     Metric,
@@ -879,6 +886,7 @@ class ShotMarksDialog(QtWidgets.QDialog):
 
     def __init__(self, sequence, parent=None, preset=None):
         super(ShotMarksDialog, self).__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.sequence = sequence
         self.timeline = TimelineInfo(sequence)
         self.settings = _read_settings()
@@ -2071,7 +2079,12 @@ class ShotMarksDialog(QtWidgets.QDialog):
             dialog = ShotMarksDialog(sequence, hiero.ui.mainWindow(),
                                      preset={"path": path, "local": local, "google": google,
                                              "sheet": sheet, "table": located_table})
-            dialog.exec_() if hasattr(dialog, "exec_") else dialog.exec()
+            try:
+                dialog.exec_() if hasattr(dialog, "exec_") else dialog.exec()
+            finally:
+                if _is_widget_alive(dialog):
+                    dialog._release_refs()
+                    dialog.deleteLater()
 
         self.accept()
         _locate_module().open_window(sequence, timeline, table, self._columns(),
@@ -2236,6 +2249,20 @@ class ShotMarksDialog(QtWidgets.QDialog):
         return ask_question(self, "Update Shot Marks", text, yes_text="Update Marks",
                             no_text="Cancel")
 
+    def _release_refs(self):
+        self._stop_busy()
+        self.sequence = None
+        self.timeline = None
+        self.table = None
+        self.plan = None
+        self.previous = []
+        self.removed = []
+        self.entries = []
+
+    def closeEvent(self, event):
+        self._release_refs()
+        super(ShotMarksDialog, self).closeEvent(event)
+
     def _save_settings(self):
         values = {
             "last_file": self.source,
@@ -2314,7 +2341,12 @@ def main():
     if abs(info.fps_float - info.fps) > 0.01:
         _log.info("Frame rate NTSC: se cuentan cuadros a %d nominal, sin drop-frame", info.fps)
     dialog = ShotMarksDialog(sequence, hiero.ui.mainWindow())
-    dialog.exec_() if hasattr(dialog, "exec_") else dialog.exec()
+    try:
+        dialog.exec_() if hasattr(dialog, "exec_") else dialog.exec()
+    finally:
+        if _is_widget_alive(dialog):
+            dialog._release_refs()
+            dialog.deleteLater()
 
 
 if __name__ == "__main__":

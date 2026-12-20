@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ConvertToDWAA v1.03 | Lega
+  LGA_NKS_ConvertToDWAA v1.05 | Lega
 
   Convierte a DWAA las secuencias EXR de los clips seleccionados en el
   timeline, en su misma carpeta, y borra los originales al terminar bien.
@@ -16,6 +16,16 @@ ____________________________________________________________________
 
   Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
 
+  v1.05: Los jobs entran a la Transcode Queue en pausa (flag start_paused):
+         encolar no mueve originales, no convierte ni hace rescan hasta que
+         Lega aprieta Play en la ventana de la cola. Pedido de Lega: juntar
+         todos los clips sin olvidarse de ninguno y convertir despues, con
+         Studio recien abierto (tras un Convert, NKS queda lento hasta
+         reiniciar; ver docs/Docu_Fuga_Handles.md).
+  v1.04: El log anota los handles del proceso y los hilos de Python al
+         empezar y al terminar el refresh de clips de cada carpeta
+         ([Handles]), para rastrear la fuga de handles de NKS
+         (docs/Docu_Fuga_Handles.md).
   v1.03: Sin cartel de confirmacion: apretar el boton encola directo. Lo
          descartado de una seleccion mixta va solo al log; el cartel queda
          para cuando no hay nada que convertir.
@@ -101,6 +111,16 @@ def debug_print(*message):
     _logger.info(msg)
     if DEBUG:
         print(msg)
+
+
+def _handles_log_text():
+    """Handles e hilos del proceso para el log (rastreo de la fuga). Nunca falla."""
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_stats
+
+        return process_stats()
+    except Exception:
+        return "handles=?"
 
 
 # ── Seleccion del timeline (hilo principal) ──────────────────────────────────
@@ -363,7 +383,14 @@ class ConvertCoordinator(QtCore.QObject):
             "channels": "all",
             "pixel_aspect_ratio": None,
         }
-        flags = {"test_mode": False, "move_originals": True, "delete_originals": True}
+        # start_paused: el job espera el Play de la Transcode Queue. Encolar no
+        # mueve originales ni convierte; Lega junta los clips y arranca despues.
+        flags = {
+            "test_mode": False,
+            "move_originals": True,
+            "delete_originals": True,
+            "start_paused": True,
+        }
         # Un enqueue por shot: la columna Shot de la cola sale del shot_name del lote.
         for item in items:
             row_i = int(self.state.get("row_seq", 0)) + 1
@@ -400,6 +427,7 @@ def refresh_clips_for_folder(folder):
     """Hace que NKS vuelva a leer del disco los clips de esa carpeta. Hilo principal."""
     key = os.path.normcase(os.path.normpath(folder))
     refreshed = 0
+    debug_print("[Handles] inicio refresh carpeta=%s: %s" % (folder, _handles_log_text()))
     for project in hiero.core.projects():
         try:
             clips = hiero.core.findItemsInProject(project, hiero.core.Clip)
@@ -420,6 +448,7 @@ def refresh_clips_for_folder(folder):
     # rescan actualice la metadata. El rescan solo alcanza: el visor relee los
     # cuadros nuevos. Medido en NKS 17.0v4, ver docs/Docu_ConvertToDWAA.md.
     debug_print("refresh carpeta=%s clips=%d" % (folder, refreshed))
+    debug_print("[Handles] fin refresh carpeta=%s: %s" % (folder, _handles_log_text()))
     return refreshed
 
 

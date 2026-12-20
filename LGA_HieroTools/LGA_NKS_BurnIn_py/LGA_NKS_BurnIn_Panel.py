@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn_Panel v3.06 | Lega
+  LGA_NKS_BurnIn_Panel v3.07 | Lega
 
   Panel "Burn-ins" del soft effect LGA_BurnIn, con el diseno del menu
   Burn-ins de Shot Player (LGA Media Tools): seis distribuciones
@@ -18,6 +18,7 @@ ____________________________________________________________________
   (LGA_NKS_BurnIn_Logic.field_geo). La ventana solo escribe knobs y
   config; los cambios se ven en el visor al instante.
 
+  v3.07: WA_DeleteOnClose en BurnInPanel y cleanup en closeEvent.
   v3.06: Plate res acepta varias resoluciones separadas por comas: se
          normaliza al guardar (timeline, 3840x2160) y avisa los valores
          que no entiende. El punto rojo de los chips mira el frame del
@@ -833,7 +834,9 @@ class BurnInPanel(QtWidgets.QDialog):
 
     def __init__(self, controller, parent=None):
         super(BurnInPanel, self).__init__(parent)
+        self.setAttribute(Qt.WA_DeleteOnClose, True)
         self.ctl = controller
+        self._closing = False
         self._loading = True
         self.state = bi_layout.default_state()
         self.setWindowTitle("Burn-ins")
@@ -1443,6 +1446,35 @@ class BurnInPanel(QtWidgets.QDialog):
             self.ctl.nudge()
             self._sync_mapa()
         self._avisar(error, "Targets saved as user defaults.")
+
+    def reject(self):
+        if getattr(self, "_closing", False):
+            super(BurnInPanel, self).reject()
+            return
+        self.close()
+
+    def closeEvent(self, event):
+        global _panel
+        if getattr(self, "_closing", False):
+            super(BurnInPanel, self).closeEvent(event)
+            return
+        self._closing = True
+        try:
+            self._slider_timer.stop()
+        except Exception:
+            pass
+        try:
+            if self._slider_pend and self.ctl is not None:
+                self._flush_sliders()
+        except Exception:
+            pass
+        self._slider_pend.clear()
+        self.ctl = None
+        if _panel is self:
+            _panel = None
+        super(BurnInPanel, self).closeEvent(event)
+        event.accept()
+        self.deleteLater()
 
     def _avisar(self, error, ok_texto):
         from LGA_NKS_Shared.LGA_NKS_MessageBox import show_error, show_info

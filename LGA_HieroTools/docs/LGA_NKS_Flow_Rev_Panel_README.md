@@ -27,6 +27,9 @@ nueva.
    Click en una fila de resultados navega al shot; con el checkbox **Shot Info** prendido abre
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).
+   Si el timeline de la fila ya es el activo, la navegación no llama al switch del Projects
+   Panel ni a `processEvents()` (`_ensure_pull_result_sequence_active()`, v3.89): ese
+   `processEvents()` vaciaba trabajo pendiente de NKS y un click llegaba a trabar 2 s.
 
    **Lo que congela a NKS (medido el 2026-12-11, v3.85).** El Pull corre entero
    en el hilo principal porque casi todo es API de Hiero. En un timeline de 180

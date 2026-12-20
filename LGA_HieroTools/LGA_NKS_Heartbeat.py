@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Heartbeat v1.00 | Lega
+  LGA_NKS_Heartbeat v1.01 | Lega
 
   Deja anotado en un archivo chico (el latido) que proyecto y que timeline
   tiene al frente esta sesion de Hiero/NKS, para que otra app de la maquina
@@ -20,6 +20,8 @@ ____________________________________________________________________
 
   Formato, vencimiento y por que es asi: docs/Docu_Heartbeat.md.
 
+  v1.01: snapshot() descarta activeSequence() si su project() no pertenece
+         a hiero.core.projects() (secuencia zombi tras cerrar proyecto).
   v1.00: Primera version.
 ____________________________________________________________________
 """
@@ -124,6 +126,33 @@ def _project_ref(project, with_path=False):
     return ref
 
 
+def _sequence_in_open_projects(sequence, projects):
+    """True si sequence pertenece a un proyecto abierto en hiero.core.projects()."""
+    if sequence is None:
+        return False
+    try:
+        seq_proj = sequence.project()
+    except Exception:
+        return False
+    if seq_proj is None:
+        return False
+    if hasattr(seq_proj, "guid"):
+        try:
+            s_guid = seq_proj.guid()
+            return any(hasattr(p, "guid") and p.guid() == s_guid for p in projects)
+        except Exception:
+            pass
+    try:
+        s_path = seq_proj.path()
+        s_name = seq_proj.name()
+    except Exception:
+        return False
+    return any(
+        p is seq_proj or (p.path() == s_path and p.name() == s_name)
+        for p in projects
+    )
+
+
 def snapshot():
     """Estado actual SIN updatedAt: es lo que se compara para saber si cambio.
 
@@ -135,6 +164,8 @@ def snapshot():
 
     projects = hiero.core.projects()
     sequence = hiero.ui.activeSequence()
+    if not _sequence_in_open_projects(sequence, projects):
+        sequence = None
     # shortcut: el proyecto es el del timeline activo aunque se mire el bin de otro;
     # afinarlo con kSelectionChanged si molesta.
     if sequence is not None:

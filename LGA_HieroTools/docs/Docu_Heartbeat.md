@@ -40,7 +40,7 @@ ningun puerto ni expone ningun comando: solo escribe.
   | `open` | Todos los proyectos abiertos (`hiero.core.projects()`), cada uno `{name, key}`. |
 
 - **`basis`**, la misma cadena que ya usa el BurnIn para el nombre del proyecto:
-  - `timeline`: `project` es el del timeline activo (`hiero.ui.activeSequence().project()`).
+  - `timeline`: `project` es el del timeline activo (`hiero.ui.activeSequence().project()`), validado con `_sequence_in_open_projects()` para ignorar secuencias zombi cuyo proyecto ya no este en `hiero.core.projects()`.
   - `only-open`: no hay timeline activo y hay un solo proyecto abierto: ese.
   - `none`: no hay timeline activo y hay cero o varios proyectos: no se sabe, y no se inventa.
 - **`key`** es la carpeta `VFX-<X>` de la ruta del proyecto, sin el prefijo (`extract_project_name_from_path()`). Un
@@ -134,7 +134,7 @@ codigo que protege.
 
 ## Referencias tecnicas
 
-- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Heartbeat.py`: `Heartbeat` (`start()`, `publish()`, `_publish()`, `_on_event()`, `_on_shutdown()`, `stop()`, `shutdown()`, `unregister()`), `snapshot()`, `write_atomic()`, `heartbeat_dir()`, `start_heartbeat()`, `_start_deferred()`, `_has_gui()`.
+- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Heartbeat.py`: `Heartbeat` (`start()`, `publish()`, `_publish()`, `_on_event()`, `_on_shutdown()`, `stop()`, `shutdown()`, `unregister()`), `_sequence_in_open_projects()`, `snapshot()`, `write_atomic()`, `heartbeat_dir()`, `start_heartbeat()`, `_start_deferred()`, `_has_gui()`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Shared\LGA_NKS_Flow_NamingUtils.py`: `extract_project_name_from_path()` (la `key` del proyecto).
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_BurnIn_py\LGA_NKS_BurnIn_Logic.py`: `_project_name()` (la cadena timeline / unico proyecto abierto).
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_BurnIn_py\LGA_NKS_BurnIn_Config.py`: `_user_config_root()`.
