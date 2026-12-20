@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 QMessageBox = QtWidgets.QMessageBox
 QApplication = QtWidgets.QApplication
@@ -305,6 +306,7 @@ def toggle_shot_priority_from_selected_clip():
     # Procesar cada clip
     results = []
     dual_items = []
+    reverse_items = []
     for clip_info in clips_info:
         project_name = clip_info["project_name"]
         shot_code = clip_info["shot_code"]
@@ -334,6 +336,14 @@ def toggle_shot_priority_from_selected_clip():
                         "shot_code": shot_code,
                     }
                 )
+            else:
+                reverse_items.append(
+                    {
+                        "project_name": project_name,
+                        "shot_code": shot_code,
+                        "priority": 1 if new_priority == "high" else 0,
+                    }
+                )
             results.append(
                 {
                     "shot_code": shot_code,
@@ -354,6 +364,8 @@ def toggle_shot_priority_from_selected_clip():
 
     if dual_items and not is_shotsync_backend():
         enqueue_dual_write("shot_priority", {"items": dual_items})
+    elif reverse_items and is_shotsync_backend():
+        enqueue_reverse_flow_backup("shot_priority", {"items": reverse_items})
 
     # Mostrar resultados
     if len(results) == 1:

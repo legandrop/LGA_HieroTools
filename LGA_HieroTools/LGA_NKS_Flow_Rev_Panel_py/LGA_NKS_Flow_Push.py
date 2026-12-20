@@ -224,6 +224,8 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_push_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     get_status_translation,
@@ -2517,6 +2519,20 @@ class Worker(QRunnable):
                         },
                         temp_files=all_push_imgs if all_push_imgs else None,
                     )
+                elif is_shotsync_backend():
+                    reverse_meta = result.get("reverse_meta")
+                    if isinstance(reverse_meta, dict):
+                        all_push_imgs = list(self.review_images or []) + list(
+                            self.extra_images or []
+                        )
+                        rev_payload = dict(reverse_meta)
+                        rev_payload["review_images"] = list(self.review_images or [])
+                        rev_payload["extra_images"] = list(self.extra_images or [])
+                        enqueue_reverse_flow_backup(
+                            "push",
+                            rev_payload,
+                            temp_files=all_push_imgs if all_push_imgs else None,
+                        )
                 # Verificar si hay información sobre imágenes adjuntadas en el resultado
                 if "images_attached" in result:
                     images_attached = result["images_attached"]

@@ -225,6 +225,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     get_available_reviewers,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
     VendorAccessError,
@@ -2915,6 +2916,51 @@ class CreateShotWorker(QRunnable):
                 )
 
                 create_result = sg_manager.last_create_result or {}
+                if use_shotsync and shot and was_created:
+                    seq_name = (
+                        extract_sequence_name_from_path(clip_info.get("file_path"))
+                        if clip_info.get("file_path")
+                        else None
+                    ) or clip_config.get("sequence_name") or ""
+                    created_names = {
+                        str(t.get("content") or "").strip().lower()
+                        for t in (tasks or [])
+                        if isinstance(t, dict) and t.get("content")
+                    }
+                    step_by_name = {
+                        cfg["name"]: cfg["pipeline_step"] for cfg in AVAILABLE_TASKS
+                    }
+                    rev_tasks = []
+                    for t_name, t_cfg in (clip_config.get("tasks") or {}).items():
+                        if not isinstance(t_cfg, dict) or not t_cfg.get("enabled", False):
+                            continue
+                        if created_names and str(t_name).strip().lower() not in created_names:
+                            continue
+                        t_entry = {
+                            "name": t_name,
+                            "step_code": step_by_name.get(t_name, t_name),
+                            "status": t_cfg.get("task_status", "noread"),
+                        }
+                        if t_cfg.get("copy_description", False) and clip_config.get("description"):
+                            t_entry["description"] = str(clip_config.get("description"))
+                        rev_tasks.append(t_entry)
+                    has_thumb = bool(
+                        self.thumbnail_path and os.path.exists(self.thumbnail_path)
+                    )
+                    enqueue_reverse_flow_backup(
+                        "create_shot",
+                        {
+                            "project_name": clip_info["project_name"],
+                            "sequence_name": str(seq_name),
+                            "shot_code": clip_info["shot_code"],
+                            "description": str(clip_config.get("description") or ""),
+                            "shot_status": clip_config.get("shot_status"),
+                            "priority": 1 if clip_config.get("high_priority") else 0,
+                            "tasks": rev_tasks,
+                            "thumbnail_path": self.thumbnail_path if has_thumb else None,
+                        },
+                        temp_files=[self.thumbnail_path] if has_thumb else None,
+                    )
                 if shot and was_created and create_result.get("status") == "complete":
                     # Shot creado exitosamente
                     success_count += 1

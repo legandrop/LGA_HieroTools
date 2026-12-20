@@ -269,19 +269,45 @@ class ContextAndBackendProfileTests(unittest.TestCase):
             clear=False,
         )
         self.env_patch.start()
+        self.startup_patch = mock.patch.object(
+            ctx_profile, "_startup_root", return_value=Path(self.tmp.name)
+        )
+        self.pack_patch = mock.patch.object(
+            ctx_profile, "_pack_root", return_value=Path(self.tmp.name)
+        )
+        self.startup_patch.start()
+        self.pack_patch.start()
 
     def tearDown(self):
+        self.pack_patch.stop()
+        self.startup_patch.stop()
         self.env_patch.stop()
         self.tmp.cleanup()
 
     def test_default_backend_is_pipesync_and_persists_shotsync_in_studio(self):
         self.assertEqual(ctx_profile.get_context_mode(), "studio")
-        self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
+        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=False):
+            self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
+        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
+            self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
+
+        if sys.platform == "win32":
+            portable_db = os.path.normcase(os.path.normpath(r"C:\Portable\LGA\ShotSync\cache\pipesync.db"))
+            self.assertTrue(
+                ctx_profile._has_local_shotsync_db(
+                    exists=lambda p: os.path.normcase(os.path.normpath(p)) == portable_db
+                )
+            )
+            self.assertFalse(ctx_profile._has_local_shotsync_db(exists=lambda _p: False))
 
         ctx_profile.write_backend_mode("shotsync", ini_path=self.ini_path)
         self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
         self.assertTrue(ctx_profile.is_shotsync_backend())
         self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "ShotSync")
+
+        ctx_profile.write_backend_mode("pipesync", ini_path=self.ini_path)
+        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
+            self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
 
     def test_client_context_forces_pipesync_and_blocks_shotsync_write(self):
         self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")

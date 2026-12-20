@@ -708,7 +708,24 @@ def _get_studio_pipesync_key() -> bytes:
 
 
 def _get_studio_flow_credentials() -> Tuple[str, str, str]:
-    """Lee (url, login, password) desde SecureConfig_Reader.get_flow_credentials()."""
+    """Lee (url, login, password) desde el perfil PipeSync Studio (o SecureConfig_Reader)."""
+    try:
+        cfg_path = _ctx_profile.get_secure_config_path(mode="studio", backend="pipesync")
+        key_path = _ctx_profile.get_key_path(mode="studio", backend="pipesync")
+        if cfg_path.is_file() and key_path.is_file():
+            enc = cfg_path.read_text(encoding="utf-8").strip()
+            key = key_path.read_bytes()
+            raw = _secure_cfg.decrypt(enc, key)
+            data = json.loads(raw) if raw else {}
+            flow_cfg = data.get("Flow") if isinstance(data, dict) else {}
+            if isinstance(flow_cfg, dict):
+                url = str(flow_cfg.get("Url") or flow_cfg.get("URL") or "").strip()
+                login = str(flow_cfg.get("Login") or "").strip()
+                password = str(flow_cfg.get("Password") or "")
+                if url and login and password:
+                    return url, login, password
+    except Exception:
+        pass
     url, login, password = _secure_cfg.get_flow_credentials()
     return (
         str(url or "").strip(),

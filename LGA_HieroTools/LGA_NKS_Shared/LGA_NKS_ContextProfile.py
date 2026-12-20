@@ -147,6 +147,46 @@ def is_client_context():
     return get_context_mode() == MODE_CLIENT
 
 
+def _has_local_shotsync_db(exists=os.path.isfile):
+    """True si existe una cache local de ShotSync Studio instalada en esta estacion."""
+    candidates = []
+    try:
+        candidates.append(get_shotsync_default_cache_dir() / "pipesync.db")
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        candidates.append(Path("C:/Portable/LGA/ShotSync/cache/pipesync.db"))
+        candidates.append(Path("C:/Portable/LGA_ShotSync/cache/pipesync.db"))
+        local_app = (os.getenv("LOCALAPPDATA") or "").strip()
+        if local_app:
+            candidates.append(
+                Path(local_app) / "Programs" / "LGA" / "ShotSync" / "cache" / "pipesync.db"
+            )
+            candidates.append(
+                Path(local_app) / "LGA" / "ShotSync" / "cache" / "pipesync.db"
+            )
+        try:
+            reg_path = get_lga_appdata_root() / "ShotSync.json"
+            if exists(str(reg_path)):
+                import json
+
+                data = json.loads(reg_path.read_text(encoding="utf-8-sig"))
+                exe_raw = str((data or {}).get("executable") or "").strip()
+                if exe_raw:
+                    exe_parent = Path(exe_raw).parent
+                    candidates.append(exe_parent / "cache" / "pipesync.db")
+                    candidates.append(exe_parent.parent / "cache" / "pipesync.db")
+        except Exception:
+            pass
+    for cand in candidates:
+        try:
+            if exists(str(cand)):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def get_configured_backend_mode():
     """Lee el backend configurado en env/INI sin aplicar el bloqueo de `client`."""
     env_backend = (os.getenv(ENV_BACKEND) or "").strip()
@@ -175,6 +215,8 @@ def get_configured_backend_mode():
         for value in candidates:
             if value:
                 return normalize_backend_mode(value)
+    if _has_local_shotsync_db():
+        return BACKEND_SHOTSYNC
     return BACKEND_PIPESYNC
 
 

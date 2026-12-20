@@ -595,8 +595,13 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
             clear=False,
         )
         self.env_patch.start()
+        self.db_patch = mock.patch.object(
+            ctx_profile, "_has_local_shotsync_db", return_value=False
+        )
+        self.db_patch.start()
 
     def tearDown(self):
+        self.db_patch.stop()
         self.env_patch.stop()
         self.tmp.cleanup()
 
@@ -746,8 +751,13 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             clear=False,
         )
         self.env_patch.start()
+        self.db_patch = mock.patch.object(
+            ctx_profile, "_has_local_shotsync_db", return_value=False
+        )
+        self.db_patch.start()
 
     def tearDown(self):
+        self.db_patch.stop()
         self.env_patch.stop()
         self.tmp.cleanup()
 
@@ -779,6 +789,8 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             "notify_backend_change": lambda b: None,
             "show_warning": lambda *a, **k: None,
             "debug_print": lambda *a, **k: None,
+            "set_custom_tooltip": lambda widget, text, *a, **k: widget.setToolTip(text),
+            "TOOLTIPS": {"ctx_client": "Client", "ctx_studio": "Studio"},
         }
         for method_name in (
             "_refresh_context_toggle",

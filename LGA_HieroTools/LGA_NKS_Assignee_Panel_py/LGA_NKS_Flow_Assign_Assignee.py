@@ -77,6 +77,7 @@ except ImportError:
 
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
@@ -1011,6 +1012,7 @@ class AssignSelectedTasksWorker(QRunnable):
                         )
                         return
 
+                assigned_task_names = []
                 for task in self.tasks:
                     task_name = task["name"]
                     self.signals.task_started.emit(task_name)
@@ -1019,8 +1021,21 @@ class AssignSelectedTasksWorker(QRunnable):
                         task["id"], current_assignees, user
                     )
                     if not success:
+                        if assigned_task_names:
+                            enqueue_reverse_flow_backup(
+                                "assign_assignee",
+                                {
+                                    "project_name": self.project_name,
+                                    "shot_code": self.shot_name,
+                                    "user_email": user.get("email") or "",
+                                    "user_login": user.get("login") or "",
+                                    "user_name": user.get("name") or self.user_name,
+                                    "task_names": list(assigned_task_names),
+                                },
+                            )
                         self.signals.error.emit(f"{task_name}: {message}")
                         return
+                    assigned_task_names.append(task_name)
                     saga = run_post_flow_saga(
                         lambda: self.update_local_database(
                             self.project_name, self.shot_name, task_name, self.user_name,
@@ -1036,6 +1051,17 @@ class AssignSelectedTasksWorker(QRunnable):
                         ),
                     )
                     if saga["status"] != "complete":
+                        enqueue_reverse_flow_backup(
+                            "assign_assignee",
+                            {
+                                "project_name": self.project_name,
+                                "shot_code": self.shot_name,
+                                "user_email": user.get("email") or "",
+                                "user_login": user.get("login") or "",
+                                "user_name": user.get("name") or self.user_name,
+                                "task_names": list(assigned_task_names),
+                            },
+                        )
                         self.signals.finished.emit(
                             False,
                             "The ShotSync assignment completed with a partial result: {0}".format(
@@ -1043,6 +1069,19 @@ class AssignSelectedTasksWorker(QRunnable):
                             ),
                         )
                         return
+
+                if assigned_task_names:
+                    enqueue_reverse_flow_backup(
+                        "assign_assignee",
+                        {
+                            "project_name": self.project_name,
+                            "shot_code": self.shot_name,
+                            "user_email": user.get("email") or "",
+                            "user_login": user.get("login") or "",
+                            "user_name": user.get("name") or self.user_name,
+                            "task_names": list(assigned_task_names),
+                        },
+                    )
 
                 tasks_list = ", ".join(task["name"] for task in self.tasks)
                 success_message = (

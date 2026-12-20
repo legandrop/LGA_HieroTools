@@ -75,10 +75,11 @@ def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, ru
             creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
             if creationflags:
                 run_kwargs["creationflags"] = creationflags
-        completed = runner(
-            [python_path, script_path, "--apply", "--grant-only", "--user", str(flow_user_name)],
-            **run_kwargs,
-        )
+        cmd = [python_path, script_path, "--apply", "--grant-only"]
+        if is_shotsync_backend():
+            cmd.append("--allow-legacy-overlap")
+        cmd.extend(["--user", str(flow_user_name)])
+        completed = runner(cmd, **run_kwargs)
     except Exception as exc:
         return {"status": "partial", "skipped": False, "error": str(exc)}
 

@@ -63,6 +63,7 @@ import hiero.ui
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
 
@@ -589,6 +590,16 @@ class UploadThumbWorker(QRunnable):
                 )
                 debug_print(
                     f"[ShotSync] Upload {self.target} shot_id={self.shot_id}: ok=True"
+                )
+                enqueue_reverse_flow_backup(
+                    "shot_media",
+                    {
+                        "project_name": self.project_name,
+                        "shot_code": self.shot_code,
+                        "kind": upload_kind,
+                        "image_path": self.thumbnail_path,
+                    },
+                    temp_files=[self.thumbnail_path] if self.thumbnail_path else None,
                 )
                 self.signals.finished.emit(True, config["done"])
             except Exception as exc:

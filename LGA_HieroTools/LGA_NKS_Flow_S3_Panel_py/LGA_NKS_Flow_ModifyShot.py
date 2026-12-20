@@ -82,6 +82,7 @@ from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     run_command as sp_run_command,
 )
 from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 
 
@@ -317,6 +318,7 @@ class ModifyShotWorker(QRunnable):
             created_count = 0
             deleted_count = 0
             dual_deleted_task_ids = []
+            deleted_task_names = []
             dual_created_tasks = []
 
             for task in tasks_to_delete:
@@ -325,6 +327,7 @@ class ModifyShotWorker(QRunnable):
                 if sg_manager.delete_task(task["id"]):
                     deleted_count += 1
                     dual_deleted_task_ids.append(int(task["id"]))
+                    deleted_task_names.append(task_name)
                 else:
                     self.signals.step_update.emit(
                         f"ERROR eliminando task '{task_name}'."
@@ -464,7 +467,7 @@ class ModifyShotWorker(QRunnable):
                 if not existing:
                     continue  # task nueva: ya se creo con su estado/reviewers
                 changed_here = False
-                dual_task_diff = {"task_id": int(existing["id"])}
+                dual_task_diff = {"task_id": int(existing["id"]), "name": task_name}
                 new_status = task_cfg.get("task_status")
                 if new_status and new_status != existing.get("sg_status_list"):
                     self.signals.step_update.emit(
@@ -528,42 +531,74 @@ class ModifyShotWorker(QRunnable):
                     and self.thumbnail_path
                     and os.path.exists(self.thumbnail_path)
                 )
-                enqueue_dual_write(
-                    "modify_shot",
-                    {
-                        "project_id": int(self.project_id) if self.project_id else None,
-                        "shot_id": int(shot_id),
-                        "shot_code": str(
-                            (self.shot_data.get("code") if isinstance(self.shot_data, dict) else None)
-                            or self.clip_info.get("shot_code")
-                            or ""
-                        ),
-                        "sequence_id": int(seq_id) if seq_id else None,
-                        "sequence_name": str(seq_name or ""),
-                        "deleted_task_ids": dual_deleted_task_ids,
-                        "created_tasks": dual_created_tasks,
-                        "description_changed": bool(description_changed),
-                        "description": new_description if description_changed else None,
-                        "description_task_ids": (
-                            [
-                                int(t["id"])
-                                for t in (updated_tasks or [])
-                                if isinstance(t, dict) and t.get("id")
-                            ]
-                            if description_changed
-                            else []
-                        ),
-                        "new_shot_status": new_shot_status if shot_status_changed else None,
-                        "new_priority": (
-                            (1 if new_priority == "high" else 0)
-                            if priority_changed
-                            else None
-                        ),
-                        "updated_tasks": dual_updated_tasks,
-                        "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
-                    },
-                    temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                shot_code_str = str(
+                    (self.shot_data.get("code") if isinstance(self.shot_data, dict) else None)
+                    or self.clip_info.get("shot_code")
+                    or ""
                 )
+                if is_shotsync_backend():
+                    enqueue_reverse_flow_backup(
+                        "modify_shot",
+                        {
+                            "project_name": str(self.clip_info.get("project_name") or ""),
+                            "shot_code": shot_code_str,
+                            "deleted_task_names": deleted_task_names,
+                            "created_tasks": dual_created_tasks,
+                            "description_changed": bool(description_changed),
+                            "description": new_description if description_changed else None,
+                            "description_task_names": (
+                                [
+                                    str(t["content"])
+                                    for t in (updated_tasks or [])
+                                    if isinstance(t, dict) and t.get("content")
+                                ]
+                                if description_changed
+                                else []
+                            ),
+                            "new_shot_status": new_shot_status if shot_status_changed else None,
+                            "new_priority": (
+                                (1 if new_priority == "high" else 0)
+                                if priority_changed
+                                else None
+                            ),
+                            "updated_tasks": dual_updated_tasks,
+                            "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
+                        },
+                        temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                    )
+                else:
+                    enqueue_dual_write(
+                        "modify_shot",
+                        {
+                            "project_id": int(self.project_id) if self.project_id else None,
+                            "shot_id": int(shot_id),
+                            "shot_code": shot_code_str,
+                            "sequence_id": int(seq_id) if seq_id else None,
+                            "sequence_name": str(seq_name or ""),
+                            "deleted_task_ids": dual_deleted_task_ids,
+                            "created_tasks": dual_created_tasks,
+                            "description_changed": bool(description_changed),
+                            "description": new_description if description_changed else None,
+                            "description_task_ids": (
+                                [
+                                    int(t["id"])
+                                    for t in (updated_tasks or [])
+                                    if isinstance(t, dict) and t.get("id")
+                                ]
+                                if description_changed
+                                else []
+                            ),
+                            "new_shot_status": new_shot_status if shot_status_changed else None,
+                            "new_priority": (
+                                (1 if new_priority == "high" else 0)
+                                if priority_changed
+                                else None
+                            ),
+                            "updated_tasks": dual_updated_tasks,
+                            "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
+                        },
+                        temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                    )
 
             self.signals.debug_output.emit()
 

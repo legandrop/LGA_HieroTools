@@ -30,7 +30,7 @@ import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 
-DEFAULT_SHOTREVIEW_URL = "https://shotreview.wanka.tv"
+DEFAULT_SHOTREVIEW_URL = "https://shotsync.wanka.tv"
 ENV_SHOTSYNC_EXE = "SHOTSYNC_EXE"
 VALID_UPLOAD_KINDS = ("thumb", "slate_frame", "attachment")
 _CMDLINE_PAYLOAD_LIMIT = 6000

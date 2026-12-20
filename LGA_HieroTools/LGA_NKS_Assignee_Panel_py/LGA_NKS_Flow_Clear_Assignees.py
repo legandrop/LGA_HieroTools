@@ -73,6 +73,7 @@ except ImportError:
 
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
@@ -774,6 +775,7 @@ class ClearSelectedTasksWorker(QRunnable):
         try:
             if is_shotsync_backend():
                 ctx = get_context_mode()
+                cleared_task_names = []
                 for task in self.tasks:
                     task_name = task["name"]
                     self.signals.task_started.emit(task_name)
@@ -784,9 +786,29 @@ class ClearSelectedTasksWorker(QRunnable):
                             context=ctx,
                         )
                     except ShotSyncCliError as exc:
+                        if cleared_task_names:
+                            enqueue_reverse_flow_backup(
+                                "clear_assignees",
+                                {
+                                    "project_name": self.project_name,
+                                    "shot_code": self.shot_name,
+                                    "task_names": list(cleared_task_names),
+                                },
+                            )
                         self.signals.error.emit(f"{task_name}: {exc}")
                         return
+                    cleared_task_names.append(task_name)
                     self.update_local_database(self.project_name, self.shot_name, task_name)
+
+                if cleared_task_names:
+                    enqueue_reverse_flow_backup(
+                        "clear_assignees",
+                        {
+                            "project_name": self.project_name,
+                            "shot_code": self.shot_name,
+                            "task_names": list(cleared_task_names),
+                        },
+                    )
 
                 tasks_list = ", ".join(task["name"] for task in self.tasks)
                 self.signals.finished.emit(

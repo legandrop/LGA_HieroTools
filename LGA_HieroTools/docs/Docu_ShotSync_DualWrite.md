@@ -57,3 +57,4 @@ El cliente `LGA_NKS_ShotSync_DualWrite.py` resuelve esto de forma autónoma usan
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShotPriority.py` — `ShotGridManager.find_shot`, `ShotGridManager.toggle_shot_priority`, `toggle_shot_priority_from_selected_clip`
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_UpdateThumb.py` — `UploadThumbWorker.run`, `update_thumbnail_in_flow`, `_on_replace_confirmed`
 - `LGA_HieroTools/tests/test_dual_write.py` — suite automatizada de pruebas unitarias y servidor HTTP mock del gateway
+- Para el flujo inverso (cuando el backend activo es ShotSync y replica hacia Flow para quienes siguen en PipeSync), ver `docs/Docu_ShotSync_ReverseBackup.md`.
