@@ -91,6 +91,26 @@ class ContextProfileResolutionTest(unittest.TestCase):
         write_ini(self.build_marker, "cualquiera")
         self.assertEqual(self.module.get_context_mode(), "studio")
 
+    def test_ini_suelto_solo_con_backend_no_pisa_marca_client(self):
+        write_ini(self.build_marker, "client")
+        self.loose_ini.write_text("[Backend]\nprovider = ShotSync\n", encoding="utf-8")
+        self.assertEqual(self.module.get_context_mode(), "client")
+        self.assertEqual(self.module.get_backend_mode(), "pipesync")
+
+    def test_write_backend_mode_usa_lf_y_bloquea_ini_suelto_sin_context_en_client(self):
+        # En studio escribe con LF y reemplazo atomico
+        written = self.module.write_backend_mode("shotsync", ini_path=self.loose_ini)
+        raw_bytes = written.read_bytes()
+        self.assertNotIn(b"\r\n", raw_bytes)
+        self.assertIn(b"provider = ShotSync", raw_bytes)
+
+        # En client (solo marca del build) bloquea escribir INI suelto sin [Context]
+        self.loose_ini.unlink()
+        write_ini(self.build_marker, "client")
+        with self.assertRaises(ValueError):
+            self.module.write_backend_mode("pipesync", ini_path=self.loose_ini)
+        self.assertFalse(self.loose_ini.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

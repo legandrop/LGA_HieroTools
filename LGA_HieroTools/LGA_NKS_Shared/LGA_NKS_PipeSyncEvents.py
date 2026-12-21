@@ -37,6 +37,8 @@ import time
 PROTOCOL_VERSION = 1
 _SERVER_STUDIO = "PipeSync_Events"
 _SERVER_CLIENT = "PipeSync_Events_Client"
+_SHOTSYNC_SERVER_STUDIO = "ShotSync_Events"
+_SHOTSYNC_SERVER_CLIENT = "ShotSync_Events_Client"
 _TIMEOUT_S = 1.0
 # Windows: ERROR_PIPE_BUSY. Qt deja una sola instancia del pipe escuchando y crea la
 # siguiente apenas acepta una conexion: un segundo intento casi siempre entra.
@@ -63,8 +65,29 @@ def _context_mode():
             return "studio"
 
 
-def server_name(context_mode):
-    return _SERVER_CLIENT if context_mode == "client" else _SERVER_STUDIO
+def _backend_mode():
+    """'pipesync' o 'shotsync', segun el backend activo."""
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_mode
+
+        return get_backend_mode()
+    except Exception:
+        try:
+            from LGA_NKS_ContextProfile import get_backend_mode
+
+            return get_backend_mode()
+        except Exception:
+            return "pipesync"
+
+
+def server_name(context_mode, backend=None):
+    is_client = str(context_mode or "").strip().lower() == "client"
+    if is_client:
+        return _SERVER_CLIENT
+    resolved_backend = str(backend if backend is not None else _backend_mode()).strip().lower()
+    if resolved_backend == "shotsync":
+        return _SHOTSYNC_SERVER_STUDIO
+    return _SERVER_STUDIO
 
 
 def _send_windows(name, data):
@@ -120,12 +143,12 @@ def build_task_status_line(context_mode, task_sg_id, status, task_local_id=None,
     return (json.dumps(payload) + "\n").encode("utf-8")
 
 
-def notify_task_status_changed(task_sg_id, status, task_local_id=None, source="hiero_push", log=None):
-    """Avisa a PipeSync que la task (id de Flow) ya quedo en `status` (codigo de Flow).
+def notify_task_status_changed(task_sg_id, status, task_local_id=None, source="hiero_push", log=None, backend=None):
+    """Avisa a PipeSync/ShotSync que la task ya quedo en `status`.
 
-    Llamar SOLO despues de que Flow confirmo el cambio, y fuera del hilo principal
+    Llamar SOLO despues de que el backend confirmo el cambio, y fuera del hilo principal
     (puede tardar hasta ~1 s si el canal esta ocupado). Devuelve True si el aviso se
-    entrego; False si PipeSync no esta abierto o fallo, sin lanzar nunca.
+    entrego; False si la app no esta abierta o fallo, sin lanzar nunca.
     """
     log = log or _noop
     try:
@@ -133,17 +156,18 @@ def notify_task_status_changed(task_sg_id, status, task_local_id=None, source="h
             log("PipeSyncEvents: aviso omitido, falta task_sg_id o status")
             return False
         context_mode = _context_mode()
-        name = server_name(context_mode)
+        resolved_backend = backend if backend is not None else _backend_mode()
+        name = server_name(context_mode, backend=resolved_backend)
         data = build_task_status_line(context_mode, task_sg_id, status, task_local_id, source)
         if sys.platform == "win32":
             ok, reason = _send_windows(name, data)
         else:
             ok, reason = _send_unix(name, data)
         if ok:
-            log("PipeSyncEvents: aviso entregado a %s (task Flow %s -> %s)" % (name, task_sg_id, status))
+            log("PipeSyncEvents: aviso entregado a %s (task %s -> %s)" % (name, task_sg_id, status))
         else:
             log("PipeSyncEvents: aviso no entregado: %s" % reason)
         return ok
     except Exception as e:
-        log("PipeSyncEvents: error inesperado avisando a PipeSync: %s" % e)
+        log("PipeSyncEvents: error inesperado avisando a %s: %s" % (resolved_backend if 'resolved_backend' in locals() else "PipeSync", e))
         return False

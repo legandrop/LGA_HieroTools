@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.27 | Lega
+  LGA_NKS_Flow_Push v4.28 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.28: push_from_selected_clips() reutiliza el resultado de preflight al
+         llamar Push_Task_Status() en push simple y multiple, evitando
+         invocaciones repetidas de ShotSync.exe --session-info en hilo UI.
   v4.27: El QueueListener del log de la corrida anterior se detiene y se
          cierra su FileHandler: se guarda en el logger (global del
          proceso), porque el Flow Panel recarga este archivo como modulo
@@ -224,6 +227,8 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_push_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     get_status_translation,
@@ -447,9 +452,30 @@ def debug_resumen_print(message):
 
 def call_flow_connector(operation, **kwargs):
     """
-    Llama al conector de Flow usando el Python personalizado
-    Esta es la función más simple posible para delegar operaciones de red
+    Llama al conector de Flow usando el Python personalizado, o al ejecutor de
+    ShotSync cuando el backend activo es ShotSync.
     """
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+            get_context_mode,
+            is_shotsync_backend,
+        )
+
+        if is_shotsync_backend():
+            try:
+                from LGA_NKS_Flow_Rev_Panel_py.LGA_NKS_ShotSync_Push import (
+                    execute_shotsync_push_operation,
+                )
+            except ImportError:
+                from LGA_NKS_ShotSync_Push import execute_shotsync_push_operation
+
+            return execute_shotsync_push_operation(
+                operation, context=get_context_mode(), **kwargs
+            )
+    except Exception as exc:
+        debug_print(f"Error en dispatch ShotSync ({operation}): {exc}")
+        return {"success": False, "error": str(exc)}
+
     import shutil
     
     try:
@@ -2412,7 +2438,11 @@ class Worker(QRunnable):
 
     def _is_task_only_candidate(self, error_message):
         text = str(error_message or "").lower()
-        return "no se encontr" in text and "ninguna versi" in text and "flow" in text
+        return (
+            "no se encontr" in text
+            and "ninguna versi" in text
+            and ("flow" in text or "shotsync" in text)
+        )
 
     @Slot()
     def run(self):
@@ -2496,6 +2526,20 @@ class Worker(QRunnable):
                         },
                         temp_files=all_push_imgs if all_push_imgs else None,
                     )
+                elif is_shotsync_backend():
+                    reverse_meta = result.get("reverse_meta")
+                    if isinstance(reverse_meta, dict):
+                        all_push_imgs = list(self.review_images or []) + list(
+                            self.extra_images or []
+                        )
+                        rev_payload = dict(reverse_meta)
+                        rev_payload["review_images"] = list(self.review_images or [])
+                        rev_payload["extra_images"] = list(self.extra_images or [])
+                        enqueue_reverse_flow_backup(
+                            "push",
+                            rev_payload,
+                            temp_files=all_push_imgs if all_push_imgs else None,
+                        )
                 # Verificar si hay información sobre imágenes adjuntadas en el resultado
                 if "images_attached" in result:
                     images_attached = result["images_attached"]
@@ -3350,6 +3394,7 @@ def Push_Task_Status(
     submission_prefill=None,
     submission_only=False,
     submission_expected=None,
+    preflight_state=None,
 ):
     """
     submission_expected: {"fields", "task_status", "version_id"} con lo que
@@ -3361,26 +3406,37 @@ def Push_Task_Status(
     push la escribe en la Version en vez de crear una Note.
     submission_only: con submission_prefill, guarda solo la nota y no toca el
     estado de la Task ni de la Version (shot ya en la cola de entrega).
+    preflight_state: estado ya validado por push_from_selected_clips() para no
+    repetir validate_push_preflight() por cada clip en push multiple.
     """
     global msg_manager
     debug_print(
         f"Push solicitado: estado='{button_name}', shot='{base_name}'"
     )
 
-    is_valid, error_text, _state = validate_push_preflight()
-    if not is_valid:
-        debug_print(f"Preflight Push falló:\n{error_text}")
-        show_warning(None, "PipeSync no configurado", error_text)
-        return False
+    if preflight_state is not None:
+        state = preflight_state
+    else:
+        is_valid, error_text, state = validate_push_preflight()
+        if not is_valid:
+            debug_print(f"Preflight Push falló:\n{error_text}")
+            title = (
+                "ShotSync no configurado"
+                if isinstance(state, dict) and state.get("backend") == "shotsync"
+                else "PipeSync no configurado"
+            )
+            show_warning(None, title, error_text)
+            return False
 
-    # Verificar que tengamos las credenciales disponibles
-    sg_url, sg_login, sg_password = get_flow_credentials()
+    if not (isinstance(state, dict) and state.get("backend") == "shotsync"):
+        # Verificar que tengamos las credenciales disponibles
+        sg_url, sg_login, sg_password = get_flow_credentials()
 
-    if not sg_url or not sg_login or not sg_password:
-        debug_print(
-            "No se pudieron obtener las credenciales de Flow desde la configuración encriptada."
-        )
-        return False  # Retornar False si faltan credenciales
+        if not sg_url or not sg_login or not sg_password:
+            debug_print(
+                "No se pudieron obtener las credenciales de Flow desde la configuración encriptada."
+            )
+            return False  # Retornar False si faltan credenciales
 
     # PRIMERO: Verificar versiones del timeline ANTES de abrir el diálogo de notas
     sg_status = status_translation.get(button_name, None)
@@ -3673,10 +3729,16 @@ def push_from_selected_clips(
     debug_print(f"push_from_selected_clips iniciado: estado='{button_name}'")
     debug_print(f"[Handles] inicio Push: {_handles_log_text()}")
 
-    is_valid, error_text, _state = validate_push_preflight()
+    is_valid, error_text, preflight_state = validate_push_preflight()
     if not is_valid:
         debug_print(f"Preflight Push (entrypoint) falló:\n{error_text}")
-        show_warning(None, "PipeSync no configurado", error_text)
+        title = (
+            "ShotSync no configurado"
+            if isinstance(preflight_state, dict)
+            and preflight_state.get("backend") == "shotsync"
+            else "PipeSync no configurado"
+        )
+        show_warning(None, title, error_text)
         return False
 
     # Imports locales (lazy) para evitar problemas de inicialización Qt al cargar el módulo.
@@ -4123,7 +4185,12 @@ def push_from_selected_clips(
                 # Un solo clip: usar Push_Task_Status con callback
                 clip_callback = create_clip_callback(clip, base_name, exr_name)
                 result = Push_Task_Status(
-                    button_name, base_name, clip_callback, exr_name, file_path=file_path
+                    button_name,
+                    base_name,
+                    clip_callback,
+                    exr_name,
+                    file_path=file_path,
+                    preflight_state=preflight_state,
                 )
             else:
                 # Múltiples clips: pasar el mensaje compartido directamente
@@ -4158,7 +4225,12 @@ def push_from_selected_clips(
                     # Estados que NO necesitan mensaje: usar Push_Task_Status con callback
                     clip_callback = create_clip_callback(clip, base_name, exr_name)
                     result = Push_Task_Status(
-                        button_name, base_name, clip_callback, exr_name, file_path=file_path
+                        button_name,
+                        base_name,
+                        clip_callback,
+                        exr_name,
+                        file_path=file_path,
+                        preflight_state=preflight_state,
                     )
 
             if result:

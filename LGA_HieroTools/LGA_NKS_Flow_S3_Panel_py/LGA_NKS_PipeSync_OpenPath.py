@@ -232,6 +232,21 @@ def get_shot_path(file_path):
 
 
 def build_pipesync_cmd(shot_path):
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+
+        if is_shotsync_backend():
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import find_shotsync_binary
+
+            shotsync_exe = find_shotsync_binary()
+            if shotsync_exe:
+                debug_print(f"Usando ejecutable ShotSync: {shotsync_exe}")
+                return [shotsync_exe, "--path", shot_path]
+            debug_print("No se encontro ejecutable ShotSync para --path.", level="warning")
+            return None
+    except Exception as e:
+        debug_print(f"Error verificando backend ShotSync en OpenPath: {e}", level="warning")
+
     if sys.platform == "darwin":
         debug_print("PipeSync CLI no está disponible en macOS todavía.")
         return None

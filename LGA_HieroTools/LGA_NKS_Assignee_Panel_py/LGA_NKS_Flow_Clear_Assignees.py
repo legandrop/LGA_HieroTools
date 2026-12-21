@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Clear_Assignees v1.30 | Lega
+  LGA_NKS_Flow_Clear_Assignees v1.31 | Lega
 
   Elimina los asignados de una tarea en ShotGrid (Flow) a partir del base_name
 
+  v1.31: En modo ShotSync, ante un error a mitad de varias tasks detalla
+         que tasks ya quedaron limpiadas y cuales quedaron sin procesar.
   v1.30: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio luego de limpiar task_assignees en Flow.
   v1.29: El proyecto se busca en pipesync.db sin distinguir mayusculas:
@@ -66,9 +68,19 @@ QFont = QtGui.QFont
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, current_dir)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared"))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 from SecureConfig_Reader import get_flow_credentials
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
+    find_shot_and_tasks as sp_find_shot_and_tasks,
+    run_command as sp_run_command,
+)
 from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
     extract_project_name,
@@ -657,13 +669,6 @@ class ShotTaskDiscoveryWorker(QRunnable):
     @Slot()
     def run(self):
         try:
-            sg_url, sg_login, sg_password = get_flow_credentials_secure()
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
-                )
-                return
-
             project_name = extract_project_name_from_path(self.file_path)
             if project_name:
                 debug_print(f"Project name (from path): {project_name}")
@@ -672,6 +677,46 @@ class ShotTaskDiscoveryWorker(QRunnable):
                 debug_print(f"Project name (from filename fallback): {project_name}")
             shot_code = extract_shot_code(self.base_name)
             default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
+
+            if is_shotsync_backend():
+                project, shot, tasks, _inspect = sp_find_shot_and_tasks(
+                    project_name, shot_code, context=get_context_mode()
+                )
+                if not project:
+                    self.signals.error.emit(
+                        f"No se encontró el proyecto '{project_name}' en ShotSync."
+                    )
+                    return
+                if not shot:
+                    self.signals.ready.emit(
+                        {
+                            "project_name": project_name,
+                            "shot_code": shot_code,
+                            "shot_name": shot_code,
+                            "shot_exists": False,
+                            "tasks": [],
+                            "default_task": default_task,
+                        }
+                    )
+                    return
+                self.signals.ready.emit(
+                    {
+                        "project_name": project_name,
+                        "shot_code": shot_code,
+                        "shot_name": shot.get("code", shot_code),
+                        "shot_exists": True,
+                        "tasks": prepare_tasks_for_selection(tasks),
+                        "default_task": default_task,
+                    }
+                )
+                return
+
+            sg_url, sg_login, sg_password = get_flow_credentials_secure()
+            if not all([sg_url, sg_login, sg_password]):
+                self.signals.error.emit(
+                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                )
+                return
 
             sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
             if not sg_manager.sg:
@@ -730,6 +775,61 @@ class ClearSelectedTasksWorker(QRunnable):
     @Slot()
     def run(self):
         try:
+            if is_shotsync_backend():
+                ctx = get_context_mode()
+                cleared_task_names = []
+                for idx, task in enumerate(self.tasks):
+                    task_name = task["name"]
+                    self.signals.task_started.emit(task_name)
+                    try:
+                        sp_run_command(
+                            "task.set_people",
+                            {"task_id": int(task["id"]), "responsible_ids": []},
+                            context=ctx,
+                        )
+                    except ShotSyncCliError as exc:
+                        if cleared_task_names:
+                            enqueue_reverse_flow_backup(
+                                "clear_assignees",
+                                {
+                                    "project_name": self.project_name,
+                                    "shot_code": self.shot_name,
+                                    "task_names": list(cleared_task_names),
+                                },
+                            )
+                        remaining_names = [
+                            t["name"] for t in self.tasks[idx + 1:]
+                        ]
+                        detail_parts = [f"{task_name}: {exc}"]
+                        if cleared_task_names:
+                            detail_parts.append(
+                                f"Limpiadas previamente: {', '.join(cleared_task_names)}"
+                            )
+                        if remaining_names:
+                            detail_parts.append(
+                                f"Sin procesar: {', '.join(remaining_names)}"
+                            )
+                        self.signals.error.emit(" | ".join(detail_parts))
+                        return
+                    cleared_task_names.append(task_name)
+                    self.update_local_database(self.project_name, self.shot_name, task_name)
+
+                if cleared_task_names:
+                    enqueue_reverse_flow_backup(
+                        "clear_assignees",
+                        {
+                            "project_name": self.project_name,
+                            "shot_code": self.shot_name,
+                            "task_names": list(cleared_task_names),
+                        },
+                    )
+
+                tasks_list = ", ".join(task["name"] for task in self.tasks)
+                self.signals.finished.emit(
+                    True, f"Asignados eliminados de {self.shot_name}/{tasks_list}"
+                )
+                return
+
             sg_url, sg_login, sg_password = get_flow_credentials_secure()
             if not all([sg_url, sg_login, sg_password]):
                 self.signals.error.emit(

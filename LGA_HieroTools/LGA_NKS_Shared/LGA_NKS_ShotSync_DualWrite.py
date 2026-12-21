@@ -533,7 +533,11 @@ def is_safe_python_executable(exe_path: Optional[str], exists_fn: Callable[[str]
     base = os.path.basename(raw).lower()
     if "nuke" in base or "hiero" in base:
         return False
-    if not (base.startswith("python") or base.startswith("pipesync_py")):
+    if not (
+        base.startswith("python")
+        or base.startswith("pipesync_py")
+        or base.startswith("shotsync_py")
+    ):
         return False
     try:
         return bool(exists_fn(raw))
@@ -556,12 +560,44 @@ def resolve_background_python(
 
     candidates: List[str] = []
     if sys.platform == "win32":
+        local_app = (os.environ.get("LOCALAPPDATA") or "").strip()
         candidates.extend(
             [
                 r"C:\Portable\LGA\PipeSync\python_runtime\windows\python.exe",
                 r"C:\Portable\LGA\PipeSync\python_runtime\windows\PipeSync_py.exe",
                 r"C:\Portable\LGA_PipeSync\python_runtime\windows\python.exe",
                 r"C:\Portable\LGA_PipeSync\python_runtime\windows\PipeSync_py.exe",
+                r"C:\Portable\LGA\ShotSync\python_runtime\windows\ShotSync_py.exe",
+                r"C:\Portable\LGA\ShotSync\python_runtime\windows\python.exe",
+            ]
+        )
+        if local_app:
+            candidates.extend(
+                [
+                    os.path.join(
+                        local_app,
+                        "Programs",
+                        "LGA",
+                        "ShotSync",
+                        "python_runtime",
+                        "windows",
+                        "ShotSync_py.exe",
+                    ),
+                    os.path.join(
+                        local_app,
+                        "Programs",
+                        "LGA",
+                        "ShotSync",
+                        "python_runtime",
+                        "windows",
+                        "python.exe",
+                    ),
+                ]
+            )
+        candidates.extend(
+            [
+                r"C:\Portable\LGA_ShotSync\python_runtime\windows\ShotSync_py.exe",
+                r"C:\Portable\LGA_ShotSync\python_runtime\windows\python.exe",
             ]
         )
     elif sys.platform == "darwin":
@@ -571,6 +607,8 @@ def resolve_background_python(
                 "/Applications/LGA PipeSync.app/Contents/Resources/python_runtime/macos/python3/PipeSync_py",
                 "/Applications/PipeSync.app/Contents/Resources/python_runtime/macos/python3/bin/python3",
                 "/Applications/PipeSync.app/Contents/Resources/python_runtime/macos/python3/PipeSync_py",
+                "/Applications/LGA ShotSync.app/Contents/Resources/python_runtime/macos/python3/ShotSync_py",
+                "/Applications/LGA ShotSync.app/Contents/Resources/python_runtime/macos/python3/bin/python3",
                 "/usr/bin/python3",
             ]
         )
@@ -708,7 +746,24 @@ def _get_studio_pipesync_key() -> bytes:
 
 
 def _get_studio_flow_credentials() -> Tuple[str, str, str]:
-    """Lee (url, login, password) desde SecureConfig_Reader.get_flow_credentials()."""
+    """Lee (url, login, password) desde el perfil PipeSync Studio (o SecureConfig_Reader)."""
+    try:
+        cfg_path = _ctx_profile.get_secure_config_path(mode="studio", backend="pipesync")
+        key_path = _ctx_profile.get_key_path(mode="studio", backend="pipesync")
+        if cfg_path.is_file() and key_path.is_file():
+            enc = cfg_path.read_text(encoding="utf-8").strip()
+            key = key_path.read_bytes()
+            raw = _secure_cfg.decrypt(enc, key)
+            data = json.loads(raw) if raw else {}
+            flow_cfg = data.get("Flow") if isinstance(data, dict) else {}
+            if isinstance(flow_cfg, dict):
+                url = str(flow_cfg.get("Url") or flow_cfg.get("URL") or "").strip()
+                login = str(flow_cfg.get("Login") or "").strip()
+                password = str(flow_cfg.get("Password") or "")
+                if url and login and password:
+                    return url, login, password
+    except Exception:
+        pass
     url, login, password = _secure_cfg.get_flow_credentials()
     return (
         str(url or "").strip(),
@@ -1255,6 +1310,7 @@ class DualWriteWorker:
         allow_reauth: bool = True,
         log_409_duplicate_as_ok: bool = False,
         suppress_report_statuses: Tuple[int, ...] = (),
+        report_error: bool = True,
     ) -> _GatewayResponse:
         tok = str((self._session or {}).get("access_token") or "")
         extra_hdrs = {"Idempotency-Key": idem_key[:120]} if idem_key else None
@@ -1278,6 +1334,7 @@ class DualWriteWorker:
                     allow_reauth=False,
                     log_409_duplicate_as_ok=log_409_duplicate_as_ok,
                     suppress_report_statuses=suppress_report_statuses,
+                    report_error=report_error,
                 )
 
         if log_409_duplicate_as_ok and resp.http_status == 409:
@@ -1305,7 +1362,7 @@ class DualWriteWorker:
             error=resp.error,
             dual_dir=self.dual_dir,
         )
-        if not resp.ok and resp.http_status not in suppress_report_statuses:
+        if report_error and not resp.ok and resp.http_status not in suppress_report_statuses:
             self.report_error(op=op, action=action, resp=resp, entity=entity)
         return resp
 
@@ -1544,7 +1601,10 @@ class DualWriteWorker:
         retry_on_404: bool = False,
         log_409_duplicate_as_ok: bool = False,
         from_outbox: bool = False,
+        suppress_report_statuses: Tuple[int, ...] = (),
+        report_error: bool = True,
     ) -> _GatewayResponse:
+        suppressed = tuple(suppress_report_statuses) + ((404,) if retry_on_404 else ())
         resp = self.call_cmd(
             op,
             action,
@@ -1552,7 +1612,8 @@ class DualWriteWorker:
             entity=entity,
             idem_key=idem_key,
             log_409_duplicate_as_ok=log_409_duplicate_as_ok,
-            suppress_report_statuses=(404,) if retry_on_404 else (),
+            suppress_report_statuses=suppressed,
+            report_error=report_error,
         )
         if not resp.ok and not from_outbox:
             if resp.is_transient or (retry_on_404 and resp.http_status == 404):
@@ -1763,6 +1824,7 @@ class DualWriteWorker:
                 "recipient_ids": [int(rid) for rid in recipient_ids if rid is not None],
                 "attachments": attachments,
             }
+            has_image_only_fallback = bool(attachments) and not str(note_content or "").strip()
             note_resp = self._call_or_queue(
                 "push",
                 "note.create",
@@ -1770,12 +1832,12 @@ class DualWriteWorker:
                 entity=entity_meta,
                 idem_key=f"dual_note_{note_id}",
                 from_outbox=from_outbox,
+                suppress_report_statuses=(400,) if has_image_only_fallback else (),
             )
             if (
                 not note_resp.ok
                 and note_resp.http_status == 400
-                and not str(note_content or "").strip()
-                and attachments
+                and has_image_only_fallback
             ):
                 # Fallback si el gateway exige texto no vacío en notas de solo imagen
                 fallback_payload = dict(note_payload, content="[Attachment]")

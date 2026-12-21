@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ColorManagement_Config v1.01 | Lega
+  LGA_NKS_ColorManagement_Config v1.02 | Lega
 
   Config de color management por proyecto para HieroTools.
 
@@ -40,6 +40,9 @@ ____________________________________________________________________
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel_py/LGA_NKS_FixColorspaces.py
 
+  v1.02: Aplica el debounce de 2s por (contexto, backend) en memoria antes de
+         llamar get_pipesync_db_path() y evita devolver cache del backend
+         anterior si falla la lectura de la DB nueva.
   v1.01: Suma es_archivo_de_video() y resolve_video_ocio_name(): los mp4 y mov
          van a Rec.709 de display aunque esten en un track de plates.
   v1.00: Version inicial.
@@ -54,9 +57,16 @@ import sqlite3
 import time
 
 try:
+    from LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
+except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
+    from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
+
+try:
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+
+_DEFAULT_GET_PIPESYNC_DB_PATH = get_pipesync_db_path
 
 STATS_DB_FILENAME = "pipesync_stats.db"
 
@@ -65,6 +75,8 @@ STATS_DB_FILENAME = "pipesync_stats.db"
 # sync de PipeSync se note sin tener que reiniciar Hiero.
 _cache_color_management = None
 _cache_stamp = None
+_cache_db_path = None
+_cache_backend_key = None
 _cache_checked_at = None
 
 # Cada cuanto, como maximo, se vuelve a mirar el estado de la DB. Mismo motivo
@@ -76,6 +88,9 @@ _STAMP_TTL_SEGUNDOS = 2.0
 def get_color_management_db_path():
     """Ruta a la pipesync_stats.db del contexto activo (studio o client)."""
     return get_pipesync_db_path(STATS_DB_FILENAME)
+
+
+_DEFAULT_GET_CM_DB_PATH = get_color_management_db_path
 
 
 def _db_stamp(db_path):
@@ -146,7 +161,7 @@ def _extraer_color_management(settings_json):
     }
 
 
-def _load_color_management_uncached():
+def _load_color_management_uncached(db_path=None):
     """
     Lee la DB y devuelve (color_management_por_proyecto, leyo_ok).
 
@@ -156,7 +171,8 @@ def _load_color_management_uncached():
     congelado como "este proyecto no tiene color management" hasta el proximo
     cambio de la DB.
     """
-    db_path = get_color_management_db_path()
+    if db_path is None:
+        db_path = get_color_management_db_path()
     if not os.path.exists(db_path):
         # No es un error: PipeSync todavia no sincronizo en esta maquina. Se
         # cachea, porque el stamp cambia solo con que aparezca el archivo.
@@ -201,40 +217,69 @@ def load_project_color_management():
     `color_management` configurado (o vino invalido). Un proyecto ausente de
     la DB directamente no aparece en el dict.
     """
-    global _cache_color_management, _cache_stamp, _cache_checked_at
+    global _cache_color_management, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
 
+    backend_key = (get_context_mode(), get_backend_mode())
     ahora = time.monotonic()
+    uses_default_resolver = (
+        get_pipesync_db_path is _DEFAULT_GET_PIPESYNC_DB_PATH
+        and get_color_management_db_path is _DEFAULT_GET_CM_DB_PATH
+    )
+    if (
+        uses_default_resolver
+        and _cache_color_management is not None
+        and _cache_checked_at is not None
+        and backend_key == _cache_backend_key
+        and (ahora - _cache_checked_at) < _STAMP_TTL_SEGUNDOS
+    ):
+        return _cache_color_management
+
+    db_path = get_color_management_db_path()
     if (
         _cache_color_management is not None
         and _cache_checked_at is not None
+        and backend_key == _cache_backend_key
+        and db_path == _cache_db_path
         and (ahora - _cache_checked_at) < _STAMP_TTL_SEGUNDOS
     ):
         return _cache_color_management
 
     _cache_checked_at = ahora
-    stamp = _db_stamp(get_color_management_db_path())
-    if _cache_color_management is not None and stamp == _cache_stamp:
+    stamp = _db_stamp(db_path)
+    if (
+        _cache_color_management is not None
+        and backend_key == _cache_backend_key
+        and db_path == _cache_db_path
+        and stamp == _cache_stamp
+    ):
         return _cache_color_management
 
-    color_management, leyo_ok = _load_color_management_uncached()
+    color_management, leyo_ok = _load_color_management_uncached(db_path=db_path)
     if not leyo_ok:
         # Lectura fallida: se devuelve lo que haya (o vacio) SIN cachear, asi
-        # el proximo llamado reintenta en vez de quedarse pegado al error.
+        # el proximo llamado reintenta en vez de quedarse pegado al error. Si cambio
+        # el backend o la DB, nunca se devuelven datos cacheados del backend anterior.
         _cache_checked_at = None
+        if db_path != _cache_db_path or backend_key != _cache_backend_key:
+            return {}
         return (
             _cache_color_management if _cache_color_management is not None else {}
         )
 
     _cache_color_management = color_management
     _cache_stamp = stamp
+    _cache_db_path = db_path
+    _cache_backend_key = backend_key
     return _cache_color_management
 
 
 def refresh_cache():
     """Fuerza la relectura de la DB en la proxima consulta."""
-    global _cache_color_management, _cache_stamp, _cache_checked_at
+    global _cache_color_management, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
     _cache_color_management = None
     _cache_stamp = None
+    _cache_db_path = None
+    _cache_backend_key = None
     _cache_checked_at = None
 
 

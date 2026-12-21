@@ -61,6 +61,7 @@ class _MockGatewayState:
         self.kill_switch_disabled = False
         self.force_status_by_action = {}
         self.force_global_500 = False
+        self.reject_empty_note_with_attachments = False
         # Versiones existentes en ShotSync: inicialmente solo v006 (7006), v007 (7007) aún transcodificando
         self.existing_versions = {7006: {"id": 7006, "code": "PROJA_101_010_comp_v006"}}
 
@@ -273,6 +274,16 @@ def _make_gateway_handler(state: _MockGatewayState, base_url_getter):
                     self._send_json(200, {"ok": True, "id": seq_id, "code": body.get("code"), "created": True})
                     return
 
+                if action == "note.create":
+                    with state.lock:
+                        reject_empty = state.reject_empty_note_with_attachments
+                    if reject_empty and not str(body.get("content") or "").strip():
+                        self._send_json(
+                            400,
+                            {"error": {"code": "empty_note", "message": "content required"}},
+                        )
+                        return
+
                 if action in ("shot.create", "task.create", "note.create"):
                     ent_id = int(body.get("id") or 999)
                     self._send_json(200, {"ok": True, "id": ent_id, "seq": 11})
@@ -412,6 +423,36 @@ class ShotSyncDualWriteTests(unittest.TestCase):
             popen_mock.assert_not_called()
             self.assertEqual(len(started_threads), 1)
             self.assertTrue(started_threads[0].daemon)
+
+    def test_resolve_background_python_accepts_shotsync_py_windows_and_macos(self):
+        win_ss_py = r"C:\Portable\LGA\ShotSync\python_runtime\windows\ShotSync_py.exe"
+        local_ss_py = r"C:\Users\u\AppData\Local\Programs\LGA\ShotSync\python_runtime\windows\ShotSync_py.exe"
+        mac_ss_py = "/Applications/LGA ShotSync.app/Contents/Resources/python_runtime/macos/python3/ShotSync_py"
+
+        self.assertTrue(dw.is_safe_python_executable(win_ss_py, exists_fn=lambda _: True))
+        self.assertTrue(dw.is_safe_python_executable(mac_ss_py, exists_fn=lambda _: True))
+
+        with mock.patch.object(dw.sys, "platform", "win32"), \
+             mock.patch.dict(os.environ, {dw.ENV_DUAL_PYTHON: "", "LOCALAPPDATA": r"C:\Users\u\AppData\Local"}, clear=False):
+            chosen_portable = dw.resolve_background_python(
+                exists_fn=lambda p: os.path.normcase(p) == os.path.normcase(win_ss_py),
+                sys_executable=r"C:\Program Files\Nuke16.0v1\Nuke16.0.exe",
+            )
+            self.assertEqual(os.path.normcase(chosen_portable), os.path.normcase(win_ss_py))
+
+            chosen_local = dw.resolve_background_python(
+                exists_fn=lambda p: os.path.normcase(p) == os.path.normcase(local_ss_py),
+                sys_executable=r"C:\Program Files\Nuke16.0v1\Nuke16.0.exe",
+            )
+            self.assertEqual(os.path.normcase(chosen_local), os.path.normcase(local_ss_py))
+
+        with mock.patch.object(dw.sys, "platform", "darwin"), \
+             mock.patch.dict(os.environ, {dw.ENV_DUAL_PYTHON: ""}, clear=False):
+            chosen_mac = dw.resolve_background_python(
+                exists_fn=lambda p: p == mac_ss_py,
+                sys_executable="/Applications/Nuke16.0v1/Hiero",
+            )
+            self.assertEqual(chosen_mac, os.path.normpath(mac_ss_py))
 
     # ------------------------------------------------------------------
     # 2. Staging síncrono inmediato antes del borrado y limpieza final
@@ -831,6 +872,84 @@ class ShotSyncDualWriteTests(unittest.TestCase):
         self.assertEqual(len(self.gateway_state.requests), 0)
         logs = self._read_jsonl_logs()
         self.assertTrue(any(entry["error_code"] == "invalid_flow_domain" for entry in logs))
+
+    def _run_image_only_push(self, note_content: str):
+        rev_img = self.temp_root / "PROJA_101_010_comp_v007_1088.jpg"
+        rev_img.write_bytes(b"JPEG_ANNOT_1088")
+        flow_ids = {
+            "project_id": 42,
+            "shot_id": 420,
+            "shot_code": "PROJA_101_010",
+            "task_id": 4200,
+            "task_name": "comp",
+            "task_status_pushed": "corr",
+            "version_id": 7007,
+            "version_status_pushed": "vwd",
+            "note_id": 9002,
+            "note_content": note_content,
+            "recipient_ids": [88, 77],
+        }
+        with mock.patch.object(
+            ctx_profile, "get_lga_appdata_root", return_value=self.appdata_dir / "LGA"
+        ):
+            self._run_enqueued_synchronously(
+                "push",
+                {
+                    "flow_ids": flow_ids,
+                    "review_images": [str(rev_img)],
+                    "extra_images": [],
+                },
+                temp_files=[str(rev_img)],
+            )
+
+    def test_image_only_note_empty_content_v0812_reports_zero_errors(self):
+        self.gateway_state.existing_versions[7007] = {
+            "id": 7007,
+            "code": "PROJA_101_010_comp_v007",
+        }
+        self.gateway_state.reject_empty_note_with_attachments = False
+
+        self._run_image_only_push(note_content="")
+
+        note_calls = [c for c in self.gateway_state.cmd_calls if c["action"] == "note.create"]
+        report_calls = [c for c in self.gateway_state.cmd_calls if c["action"] == "dual.report_error"]
+        self.assertEqual(len(note_calls), 1)
+        self.assertEqual(note_calls[0]["payload"]["content"], "")
+        self.assertEqual(len(note_calls[0]["payload"]["attachments"]), 1)
+        self.assertEqual(len(report_calls), 0)
+
+    def test_image_only_note_legacy_400_fallback_reports_zero_errors(self):
+        self.gateway_state.existing_versions[7007] = {
+            "id": 7007,
+            "code": "PROJA_101_010_comp_v007",
+        }
+        self.gateway_state.reject_empty_note_with_attachments = True
+
+        self._run_image_only_push(note_content="")
+
+        note_calls = [c for c in self.gateway_state.cmd_calls if c["action"] == "note.create"]
+        report_calls = [c for c in self.gateway_state.cmd_calls if c["action"] == "dual.report_error"]
+        self.assertEqual(len(note_calls), 2)
+        self.assertEqual(note_calls[0]["payload"]["content"], "")
+        self.assertEqual(note_calls[1]["payload"]["content"], "[Attachment]")
+        self.assertEqual(len(note_calls[1]["payload"]["attachments"]), 1)
+        self.assertEqual(len(report_calls), 0)
+
+    def test_image_only_note_whitespace_content_legacy_400_fallback_reports_zero_errors(self):
+        self.gateway_state.existing_versions[7007] = {
+            "id": 7007,
+            "code": "PROJA_101_010_comp_v007",
+        }
+        self.gateway_state.reject_empty_note_with_attachments = True
+
+        self._run_image_only_push(note_content="   ")
+
+        note_calls = [c for c in self.gateway_state.cmd_calls if c["action"] == "note.create"]
+        report_calls = [c for c in self.gateway_state.cmd_calls if c["action"] == "dual.report_error"]
+        self.assertEqual(len(note_calls), 2)
+        self.assertEqual(note_calls[0]["payload"]["content"], "   ")
+        self.assertEqual(note_calls[1]["payload"]["content"], "[Attachment]")
+        self.assertEqual(len(report_calls), 0)
 
     def test_syntax_and_hook_wiring_across_all_modified_scripts(self):
         import py_compile

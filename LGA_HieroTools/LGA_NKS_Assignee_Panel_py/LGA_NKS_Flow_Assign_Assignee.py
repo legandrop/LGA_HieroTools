@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.31 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.32 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.32: En modo ShotSync, encola ReverseBackup tambien si se asigno el
+         proyecto antes de fallar la primera task y detalla en el error
+         que tasks quedaron asignadas y cuales no se tocaron.
   v1.31: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio luego de confirmar el alta en proyecto/tasks en Flow.
   v1.30: El proyecto se busca en pipesync.db sin distinguir mayusculas:
@@ -70,9 +73,21 @@ QFont = QtGui.QFont
 current_dir = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, current_dir)
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared"))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 from SecureConfig_Reader import get_flow_credentials
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    ShotSyncCliError,
+    find_shot_and_tasks as sp_find_shot_and_tasks,
+    list_people as sp_list_people,
+    resolve_project as sp_resolve_project,
+    run_command as sp_run_command,
+)
 from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
     extract_project_name,
@@ -760,6 +775,78 @@ class ShotGridManager:
             return False, f"Error al asignar usuario: {e}", current_assignees or []
 
 
+class ShotSyncAssignManager:
+    """Gestor de asignaciones sobre ShotSync CLI (sin shotgun_api3)."""
+
+    def __init__(self, context_mode="studio"):
+        self.context_mode = context_mode
+        self._people_cache = None
+        self._last_inspect = {}
+
+    def _people(self):
+        if self._people_cache is None:
+            data = sp_list_people(context=self.context_mode)
+            self._people_cache = list(data.get("people") or [])
+        return self._people_cache
+
+    def find_project(self, project_name):
+        return sp_resolve_project(project_name, context=self.context_mode)
+
+    def find_shot_and_tasks(self, project_name, shot_code):
+        project, shot, tasks, inspect_data = sp_find_shot_and_tasks(
+            project_name, shot_code, context=self.context_mode
+        )
+        self._last_inspect = inspect_data or {}
+        return project, shot, tasks
+
+    def find_user_by_name(self, user_name):
+        needle = str(user_name or "").strip().lower()
+        if not needle:
+            return None
+        for p in self._people():
+            for field in ("name", "short_name", "login", "email"):
+                if str(p.get(field) or "").strip().lower() == needle:
+                    return p
+        return None
+
+    def check_user_has_project(self, user, project_name):
+        project = self.find_project(project_name)
+        if not project:
+            return False, None
+        project_id = int(project["id"])
+        user_project_ids = [int(pid) for pid in (user.get("project_ids") or [])]
+        return (project_id in user_project_ids), project_id
+
+    def assign_project_to_user(self, user_id, project_id):
+        try:
+            sp_run_command(
+                "people.update_projects",
+                {"person_id": int(user_id), "add_project_ids": [int(project_id)]},
+                context=self.context_mode,
+            )
+            return True
+        except ShotSyncCliError as exc:
+            debug_print(f"[ShotSync] Error asignando proyecto a persona {user_id}: {exc}")
+            return False
+
+    def add_assignee_to_task(self, task_id, current_assignees, user):
+        assignees = list(current_assignees or [])
+        user_id = int(user["id"])
+        if any(int(u.get("id") or 0) == user_id for u in assignees):
+            return True, "El usuario ya estaba asignado a la tarea.", assignees
+        new_assignees = assignees + [{"type": "HumanUser", "id": user_id, "name": user.get("name", "")}]
+        responsible_ids = [int(u["id"]) for u in new_assignees if u.get("id") is not None]
+        try:
+            sp_run_command(
+                "task.set_people",
+                {"task_id": int(task_id), "responsible_ids": responsible_ids},
+                context=self.context_mode,
+            )
+            return True, "Usuario asignado exitosamente.", new_assignees
+        except ShotSyncCliError as exc:
+            return False, f"Error al asignar usuario en ShotSync: {exc}", assignees
+
+
 class TaskFetchSignals(QObject):
     ready = Signal(dict)
     error = Signal(str)
@@ -775,6 +862,52 @@ class ShotTaskDiscoveryWorker(QRunnable):
     @Slot()
     def run(self):
         try:
+            project_name = extract_project_name_from_path(self.file_path)
+            if project_name:
+                debug_print(f"Project name (from path): {project_name}")
+            else:
+                project_name = extract_project_name(self.base_name)
+                debug_print(f"Project name (from filename fallback): {project_name}")
+            shot_code = extract_shot_code(self.base_name)
+            default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
+
+            if is_shotsync_backend():
+                operation_mode = get_context_mode()
+                sp_manager = ShotSyncAssignManager(context_mode=operation_mode)
+                project, shot, tasks = sp_manager.find_shot_and_tasks(
+                    project_name, shot_code
+                )
+                if not project:
+                    self.signals.error.emit(
+                        f"No se encontró el proyecto '{project_name}' en ShotSync."
+                    )
+                    return
+                if not shot:
+                    self.signals.ready.emit(
+                        {
+                            "project_name": project_name,
+                            "shot_code": shot_code,
+                            "shot_name": shot_code,
+                            "shot_exists": False,
+                            "tasks": [],
+                            "default_task": default_task,
+                            "context_mode": operation_mode,
+                        }
+                    )
+                    return
+                self.signals.ready.emit(
+                    {
+                        "project_name": project_name,
+                        "shot_code": shot_code,
+                        "shot_name": shot.get("code", shot_code),
+                        "shot_exists": True,
+                        "tasks": prepare_tasks_for_selection(tasks),
+                        "default_task": default_task,
+                        "context_mode": operation_mode,
+                    }
+                )
+                return
+
             operation_mode, credentials = load_in_stable_context(
                 get_context_mode, get_flow_credentials_secure
             )
@@ -784,14 +917,6 @@ class ShotTaskDiscoveryWorker(QRunnable):
                     "No se pudieron obtener las credenciales de Flow desde SecureConfig."
                 )
                 return
-            project_name = extract_project_name_from_path(self.file_path)
-            if project_name:
-                debug_print(f"Project name (from path): {project_name}")
-            else:
-                project_name = extract_project_name(self.base_name)
-                debug_print(f"Project name (from filename fallback): {project_name}")
-            shot_code = extract_shot_code(self.base_name)
-            default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
 
             sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
             if not sg_manager.sg:
@@ -856,6 +981,148 @@ class AssignSelectedTasksWorker(QRunnable):
     @Slot()
     def run(self):
         try:
+            if is_shotsync_backend():
+                operation_mode = get_context_mode()
+                if self.context_mode is not None and operation_mode != self.context_mode:
+                    raise ContextChangedError(
+                        "The Studio/Client context changed before the operation. Nothing was written."
+                    )
+                sp_manager = ShotSyncAssignManager(context_mode=operation_mode)
+                user = sp_manager.find_user_by_name(self.user_name)
+                if not user:
+                    self.signals.error.emit(
+                        f"No se encontró el usuario '{self.user_name}' en ShotSync."
+                    )
+                    return
+
+                _, profile = load_in_stable_context(
+                    get_context_mode,
+                    lambda: find_user_by_name(self.user_name) or {},
+                    expected_mode=operation_mode,
+                )
+
+                has_project, project_id = sp_manager.check_user_has_project(
+                    user, self.project_name
+                )
+                project_assigned = False
+                if not has_project and project_id:
+                    project_assigned = sp_manager.assign_project_to_user(
+                        user["id"], project_id
+                    )
+                    if not project_assigned:
+                        self.signals.error.emit(
+                            "The project could not be assigned to the user in ShotSync."
+                        )
+                        return
+
+                assigned_task_names = []
+                for idx, task in enumerate(self.tasks):
+                    task_name = task["name"]
+                    self.signals.task_started.emit(task_name)
+                    current_assignees = task.get("assignees", [])
+                    success, message, full_assignees = sp_manager.add_assignee_to_task(
+                        task["id"], current_assignees, user
+                    )
+                    if not success:
+                        if assigned_task_names or project_assigned:
+                            enqueue_reverse_flow_backup(
+                                "assign_assignee",
+                                {
+                                    "project_name": self.project_name,
+                                    "shot_code": self.shot_name,
+                                    "user_email": user.get("email") or "",
+                                    "user_login": user.get("login") or "",
+                                    "user_name": user.get("name") or self.user_name,
+                                    "task_names": list(assigned_task_names),
+                                },
+                            )
+                        remaining_names = [
+                            t["name"] for t in self.tasks[idx + 1:]
+                        ]
+                        detail_parts = [f"{task_name}: {message}"]
+                        if assigned_task_names:
+                            detail_parts.append(
+                                f"Asignadas previamente: {', '.join(assigned_task_names)}"
+                            )
+                        if project_assigned:
+                            detail_parts.append(
+                                f"Proyecto '{self.project_name}' agregado al usuario"
+                            )
+                        if remaining_names:
+                            detail_parts.append(
+                                f"Sin procesar: {', '.join(remaining_names)}"
+                            )
+                        self.signals.error.emit(" | ".join(detail_parts))
+                        return
+                    assigned_task_names.append(task_name)
+                    saga = run_post_flow_saga(
+                        lambda: self.update_local_database(
+                            self.project_name, self.shot_name, task_name, self.user_name,
+                            context_mode=operation_mode,
+                        ),
+                        lambda task_id=task["id"], users=full_assignees: mirror_stats_assignees(
+                            get_pipesync_db_path("pipesync_stats.db", mode=operation_mode), task_id, users
+                        ),
+                        lambda: run_canonical_wasabi_grant(
+                            self.user_name,
+                            is_client=operation_mode == "client",
+                            profile=profile,
+                        ),
+                    )
+                    if saga["status"] != "complete":
+                        enqueue_reverse_flow_backup(
+                            "assign_assignee",
+                            {
+                                "project_name": self.project_name,
+                                "shot_code": self.shot_name,
+                                "user_email": user.get("email") or "",
+                                "user_login": user.get("login") or "",
+                                "user_name": user.get("name") or self.user_name,
+                                "task_names": list(assigned_task_names),
+                            },
+                        )
+                        remaining_names = [
+                            t["name"] for t in self.tasks[idx + 1:]
+                        ]
+                        partial_msg = (
+                            "The ShotSync assignment completed with a partial result: {0}"
+                        ).format(
+                            "; ".join(
+                                saga.get("errors")
+                                or [saga.get("wasabi", {}).get("error", "Error Wasabi")]
+                            )
+                        )
+                        if assigned_task_names:
+                            partial_msg += f" | Asignadas: {', '.join(assigned_task_names)}"
+                        if remaining_names:
+                            partial_msg += f" | Sin procesar: {', '.join(remaining_names)}"
+                        self.signals.finished.emit(False, partial_msg)
+                        return
+
+                if assigned_task_names or project_assigned:
+                    enqueue_reverse_flow_backup(
+                        "assign_assignee",
+                        {
+                            "project_name": self.project_name,
+                            "shot_code": self.shot_name,
+                            "user_email": user.get("email") or "",
+                            "user_login": user.get("login") or "",
+                            "user_name": user.get("name") or self.user_name,
+                            "task_names": list(assigned_task_names),
+                        },
+                    )
+
+                tasks_list = ", ".join(task["name"] for task in self.tasks)
+                success_message = (
+                    f"Usuario '{self.user_name}' asignado a {self.shot_name}/{tasks_list}"
+                )
+                if project_assigned:
+                    success_message += (
+                        f" (se agregó el proyecto '{self.project_name}' al usuario)"
+                    )
+                self.signals.finished.emit(True, success_message)
+                return
+
             operation_mode, credentials = load_in_stable_context(
                 get_context_mode, get_flow_credentials_secure,
                 expected_mode=self.context_mode,

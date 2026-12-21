@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.63 | Lega
+  LGA_NKS_Flow_CreateShot v1.64 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.64: Bucle de CreateShotWorker aislado por clip para tandas resilientes;
+         ReverseBackup solo replica tasks realmente creadas en ShotSync y
+         thumbnail solo si su subida no reporto error.
   v1.63: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.62: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
@@ -179,7 +182,10 @@ QTimer = QtCore.QTimer
 # Agregar la ruta de shotgun_api3 al sys.path
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 sys.path.insert(0, str(shared_dir))
-import shotgun_api3
+try:
+    import shotgun_api3
+except ImportError:
+    shotgun_api3 = None
 
 # Importar el modulo de configuracion segura
 sys.path.append(str(shared_dir))
@@ -221,7 +227,8 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     REVIEWER_KEY_TO_NAME,
     get_available_reviewers,
 )
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
     VendorAccessError,
@@ -2782,35 +2789,179 @@ class CreateShotWorker(QRunnable):
         self.approved_sequences = list(approved_sequences or [])
         self.signals = WorkerSignals()
 
+    def _process_single_clip(
+        self, sg_manager, clip_info, index, total_clips, approved_keys, use_shotsync
+    ):
+        """Procesa un clip de la tanda aislando excepciones para no cortar los siguientes."""
+        try:
+            self.signals.shot_info_ready.emit(
+                clip_info["shot_code"], clip_info["project_name"]
+            )
+            self.signals.step_update.emit(
+                f"Procesando clip {index}/{total_clips}: {clip_info['shot_code']}"
+            )
+
+            clip_config = dict(self.shot_config)
+            clip_config["_vendor_token"] = clip_info.get("vendor_token") or ""
+            clip_config["_project_name"] = clip_info["project_name"]
+            shot, tasks, was_created = sg_manager.find_shot_and_tasks(
+                clip_info["project_name"],
+                clip_info["shot_code"],
+                clip_config,
+                self.thumbnail_path,
+                file_path=clip_info.get("file_path"),
+                approved_sequence_keys=approved_keys,
+            )
+
+            create_result = sg_manager.last_create_result or {}
+            if use_shotsync and shot and was_created:
+                seq_name = (
+                    extract_sequence_name_from_path(clip_info.get("file_path"))
+                    if clip_info.get("file_path")
+                    else None
+                ) or clip_config.get("sequence_name") or ""
+                created_names = {
+                    str(t.get("content") or "").strip().lower()
+                    for t in (tasks or [])
+                    if isinstance(t, dict) and t.get("content")
+                }
+                step_by_name = {
+                    cfg["name"]: cfg["pipeline_step"] for cfg in AVAILABLE_TASKS
+                }
+                rev_tasks = []
+                for t_name, t_cfg in (clip_config.get("tasks") or {}).items():
+                    if not isinstance(t_cfg, dict) or not t_cfg.get("enabled", False):
+                        continue
+                    if str(t_name).strip().lower() not in created_names:
+                        continue
+                    t_entry = {
+                        "name": t_name,
+                        "step_code": step_by_name.get(t_name, t_name),
+                        "status": t_cfg.get("task_status", "noread"),
+                        "estimated_days": t_cfg.get("estimated_days"),
+                        "reviewers": dict(t_cfg.get("reviewers") or {}),
+                    }
+                    if t_cfg.get("copy_description", False) and clip_config.get("description"):
+                        t_entry["description"] = str(clip_config.get("description"))
+                    rev_tasks.append(t_entry)
+                thumb_failed = bool(
+                    (create_result.get("flags") or {}).get("thumbnail_failed", False)
+                ) or any(
+                    "thumbnail" in str(err).lower()
+                    for err in (create_result.get("errors") or [])
+                )
+                has_thumb = bool(
+                    self.thumbnail_path
+                    and os.path.exists(self.thumbnail_path)
+                    and not thumb_failed
+                )
+                enqueue_reverse_flow_backup(
+                    "create_shot",
+                    {
+                        "project_name": clip_info["project_name"],
+                        "sequence_name": str(seq_name),
+                        "shot_code": clip_info["shot_code"],
+                        "description": str(clip_config.get("description") or ""),
+                        "shot_status": clip_config.get("shot_status"),
+                        "priority": 1 if clip_config.get("high_priority") else 0,
+                        "tasks": rev_tasks,
+                        "thumbnail_path": self.thumbnail_path if has_thumb else None,
+                    },
+                    temp_files=[self.thumbnail_path] if has_thumb else None,
+                )
+
+            if shot and was_created and create_result.get("status") == "complete":
+                debug_print(f"Shot creado exitosamente: {shot['code']}")
+                return "complete", []
+            if shot and was_created:
+                errs = list(create_result.get("errors") or [])
+                debug_print("Creación parcial: {0}".format(create_result))
+                self.signals.step_update.emit(
+                    "PARTIAL: Shot '{0}' was created with errors: {1}".format(
+                        clip_info["shot_code"], "; ".join(errs)
+                    )
+                )
+                return "partial", errs
+            if shot and not was_created:
+                debug_print(f"Shot ya existe: {clip_info['shot_code']}")
+                self.signals.step_update.emit(
+                    f"Shot '{clip_info['shot_code']}' ya existía en ShotGrid. No se realizaron modificaciones."
+                )
+                return "failed", ["Shot '{0}' already exists.".format(clip_info["shot_code"])]
+            if create_result.get("status") == "partial":
+                errs = list(create_result.get("errors") or [])
+                debug_print("Creación parcial sin Shot utilizable: {0}".format(create_result))
+                self.signals.step_update.emit(
+                    "PARTIAL: Flow was modified but shot creation did not finish: {0}".format(
+                        "; ".join(errs)
+                    )
+                )
+                return "partial", errs
+
+            errs = list(create_result.get("errors") or [])
+            debug_print(f"Error procesando shot: {clip_info['shot_code']}")
+            self.signals.step_update.emit(
+                "ERROR: Shot '{0}' could not be processed: {1}".format(
+                    clip_info["shot_code"], "; ".join(errs or ["Unknown error."])
+                )
+            )
+            return "failed", errs
+        except Exception as clip_exc:
+            err_label = f"{clip_info.get('shot_code') or f'clip {index}'}: {clip_exc}"
+            debug_print(f"Error procesando clip {index}/{total_clips}: {err_label}")
+            self.signals.step_update.emit(
+                f"ERROR: Shot '{clip_info.get('shot_code')}' could not be processed: {clip_exc}"
+            )
+            return "failed", [err_label]
+
     @Slot()
     def run(self):
         try:
             debug_print("=== Iniciando creacion de shots ===")
 
-            # Obtener credenciales de Flow DENTRO del worker
-            self.signals.step_update.emit("Obteniendo credenciales...")
-            operation_mode, credentials = load_in_stable_context(
-                get_context_mode, get_flow_credentials_secure,
-                expected_mode=self.context_mode,
-            )
-            sg_url, sg_login, sg_password = credentials
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+            use_shotsync = is_shotsync_backend()
+            if use_shotsync:
+                operation_mode = get_context_mode()
+                if self.context_mode is not None and operation_mode != self.context_mode:
+                    raise ContextChangedError(
+                        "The Studio/Client context changed before the operation. Nothing was written."
+                    )
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
+
+                self.signals.step_update.emit("Conectando a ShotSync...")
+                sg_manager = ShotSyncShotManager(
+                    context_mode=operation_mode, logger=debug_print
                 )
-                return
-            # Crear manager ShotGrid DENTRO del worker
-            self.signals.step_update.emit("Conectando a ShotGrid...")
-            sg_manager = ShotGridManager(
-                sg_url, sg_login, sg_password, context_mode=operation_mode
-            )
-            if not sg_manager.sg:
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudo inicializar la conexión a ShotGrid."
+            else:
+                # Obtener credenciales de Flow DENTRO del worker
+                self.signals.step_update.emit("Obteniendo credenciales...")
+                operation_mode, credentials = load_in_stable_context(
+                    get_context_mode, get_flow_credentials_secure,
+                    expected_mode=self.context_mode,
                 )
-                return
+                sg_url, sg_login, sg_password = credentials
+                if not all([sg_url, sg_login, sg_password]):
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                    )
+                    return
+                # Crear manager ShotGrid DENTRO del worker
+                self.signals.step_update.emit("Conectando a ShotGrid...")
+                sg_manager = ShotGridManager(
+                    sg_url, sg_login, sg_password, context_mode=operation_mode
+                )
+                if not sg_manager.sg:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudo inicializar la conexión a ShotGrid."
+                    )
+                    return
 
             # Usar clips_info que ya se obtuvieron en el hilo principal
             # NO obtenerlos de nuevo aquí porque las funciones del módulo centralizado
@@ -2827,12 +2978,18 @@ class CreateShotWorker(QRunnable):
             # Sequence, el worker termina y la UI pide confirmacion; un segundo
             # worker vuelve a validar y recien entonces la crea.
             try:
-                missing_sequences = find_missing_sequences(
-                    sg_manager.sg,
-                    clips_info,
-                    self.shot_config.get("sequence_name"),
-                    sg_manager.get_project_id,
-                )
+                if use_shotsync:
+                    missing_sequences = sg_manager.find_missing_sequences(
+                        clips_info,
+                        self.shot_config.get("sequence_name"),
+                    )
+                else:
+                    missing_sequences = find_missing_sequences(
+                        sg_manager.sg,
+                        clips_info,
+                        self.shot_config.get("sequence_name"),
+                        sg_manager.get_project_id,
+                    )
             except SequencePreflightError as exc:
                 debug_print(f"Preflight de Sequences abortado: {exc}")
                 self.signals.debug_output.emit()
@@ -2864,70 +3021,22 @@ class CreateShotWorker(QRunnable):
             issue_messages = []
 
             for i, clip_info in enumerate(clips_info, 1):
-                # Emitir información del shot
-                self.signals.shot_info_ready.emit(
-                    clip_info["shot_code"], clip_info["project_name"]
+                outcome, clip_errors = self._process_single_clip(
+                    sg_manager,
+                    clip_info,
+                    i,
+                    total_clips,
+                    approved_keys,
+                    use_shotsync,
                 )
-
-                self.signals.step_update.emit(
-                    f"Procesando clip {i}/{total_clips}: {clip_info['shot_code']}"
-                )
-
-                # Procesar shot
-                clip_config = dict(self.shot_config)
-                clip_config["_vendor_token"] = clip_info.get("vendor_token") or ""
-                clip_config["_project_name"] = clip_info["project_name"]
-                shot, tasks, was_created = sg_manager.find_shot_and_tasks(
-                    clip_info["project_name"],
-                    clip_info["shot_code"],
-                    clip_config,
-                    self.thumbnail_path,
-                    file_path=clip_info.get("file_path"),
-                    approved_sequence_keys=approved_keys,
-                )
-
-                create_result = sg_manager.last_create_result or {}
-                if shot and was_created and create_result.get("status") == "complete":
-                    # Shot creado exitosamente
+                if outcome == "complete":
                     success_count += 1
-                    debug_print(f"Shot creado exitosamente: {shot['code']}")
-                elif shot and was_created:
+                elif outcome == "partial":
                     partial_count += 1
-                    issue_messages.extend(create_result.get("errors") or [])
-                    debug_print("Creación parcial: {0}".format(create_result))
-                    self.signals.step_update.emit(
-                        "PARTIAL: Shot '{0}' was created with errors: {1}".format(
-                            clip_info["shot_code"], "; ".join(create_result.get("errors") or [])
-                        )
-                    )
-                elif shot and not was_created:
-                    # Shot ya existía
-                    debug_print(f"Shot ya existe: {clip_info['shot_code']}")
-                    self.signals.step_update.emit(
-                        f"Shot '{clip_info['shot_code']}' ya existía en ShotGrid. No se realizaron modificaciones."
-                    )
-                    # No incrementar success_count, será tratado como error
-                    failed_count += 1
-                    issue_messages.append("Shot '{0}' already exists.".format(clip_info["shot_code"]))
-                elif create_result.get("status") == "partial":
-                    partial_count += 1
-                    issue_messages.extend(create_result.get("errors") or [])
-                    debug_print("Creación parcial sin Shot utilizable: {0}".format(create_result))
-                    self.signals.step_update.emit(
-                        "PARTIAL: Flow was modified but shot creation did not finish: {0}".format(
-                            "; ".join(create_result.get("errors") or [])
-                        )
-                    )
+                    issue_messages.extend(clip_errors)
                 else:
-                    # Error al procesar shot
                     failed_count += 1
-                    issue_messages.extend(create_result.get("errors") or [])
-                    debug_print(f"Error procesando shot: {clip_info['shot_code']}")
-                    self.signals.step_update.emit(
-                        "ERROR: Shot '{0}' could not be processed: {1}".format(
-                            clip_info["shot_code"], "; ".join(create_result.get("errors") or ["Unknown error."])
-                        )
-                    )
+                    issue_messages.extend(clip_errors)
 
             # Emitir señal para imprimir logs al final
             self.signals.debug_output.emit()
@@ -2969,27 +3078,44 @@ class ShotExistenceCheckWorker(QRunnable):
     def run(self):
         try:
             debug_print("=== Iniciando chequeo de existencia de shots ===")
-            operation_mode, credentials = load_in_stable_context(
-                get_context_mode, get_flow_credentials_secure,
-                expected_mode=self.context_mode,
-            )
-            sg_url, sg_login, sg_password = credentials
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
-                )
-                return
+            if is_shotsync_backend():
+                operation_mode = get_context_mode()
+                if self.context_mode is not None and operation_mode != self.context_mode:
+                    raise ContextChangedError(
+                        "The Studio/Client context changed before the operation. Nothing was written."
+                    )
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
 
-            sg_manager = ShotGridManager(
-                sg_url, sg_login, sg_password, context_mode=operation_mode
-            )
-            if not sg_manager.sg:
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudo inicializar la conexión a ShotGrid."
+                sg_manager = ShotSyncShotManager(
+                    context_mode=operation_mode, logger=debug_print
                 )
-                return
+            else:
+                operation_mode, credentials = load_in_stable_context(
+                    get_context_mode, get_flow_credentials_secure,
+                    expected_mode=self.context_mode,
+                )
+                sg_url, sg_login, sg_password = credentials
+                if not all([sg_url, sg_login, sg_password]):
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                    )
+                    return
+
+                sg_manager = ShotGridManager(
+                    sg_url, sg_login, sg_password, context_mode=operation_mode
+                )
+                if not sg_manager.sg:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudo inicializar la conexión a ShotGrid."
+                    )
+                    return
 
             existing = []
             for clip_info in self.clips_info:

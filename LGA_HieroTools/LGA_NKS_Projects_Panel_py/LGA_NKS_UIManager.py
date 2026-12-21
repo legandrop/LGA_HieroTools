@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_UIManager v1.10 | Lega
+  LGA_NKS_UIManager v1.11 | Lega
 
   Gestor de interfaz de usuario para el panel de proyectos LGA.
   Centraliza creación de widgets, conexión de señales, y manejo de eventos.
 
+  v1.11: Toggle PipeSync | ShotSync sin WA_AlwaysShowToolTips ni lambdas
+         en setup_connections(); se oculta en modo client desde el panel.
   v1.10: Los tooltips del panel usan el de los botones de los otros paneles
          en version neutra (create_neutral_tooltip_stylesheet: padding 4,
          radio 3, borde 1). Style.TOOLTIP, con 12 px de padding, quedaba
@@ -136,18 +138,20 @@ class UIManager:
 
         scroll_area.setWidget(panel.projects_widget)
 
-        # Toggle de contexto: fila propia ARRIBA de la lista, alineado a la izquierda.
-        # Solo existe para el login habilitado; si no aplica, no se agrega la fila
-        # y la lista queda pegada al borde superior como antes.
+        # Toggles de contexto y backend: fila propia ARRIBA de la lista, alineados a la izquierda.
         context_toggle = UIManager._build_context_toggle(panel)
-        if context_toggle is not None:
+        backend_toggle = UIManager._build_backend_toggle(panel)
+        if context_toggle is not None or backend_toggle is not None:
             left_margin, bottom_margin = UIManager._fit_toggle_to_list(
                 projects_container_layout, scroll_area, panel.projects_layout
             )
             toggle_row = QtWidgets.QHBoxLayout()
             toggle_row.setContentsMargins(left_margin, 0, 0, bottom_margin)
             toggle_row.setSpacing(6)
-            toggle_row.addWidget(context_toggle, 0, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+            if context_toggle is not None:
+                toggle_row.addWidget(context_toggle, 0, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
+            if backend_toggle is not None:
+                toggle_row.addWidget(backend_toggle, 0, QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
             toggle_row.addStretch(1)
             projects_container_layout.addLayout(toggle_row)
 
@@ -377,6 +381,33 @@ class UIManager:
         return container
 
     @staticmethod
+    def _build_backend_toggle(panel):
+        """Construye el toggle pill PipeSync/ShotSync."""
+        container = QtWidgets.QWidget()
+        container.setObjectName("backendToggle")
+        container.setAttribute(Qt.WA_StyledBackground, True)
+        container.setStyleSheet(Style.PILL_CONTAINER)
+        h = QtWidgets.QHBoxLayout(container)
+        h.setContentsMargins(2, 2, 2, 2)
+        h.setSpacing(2)
+
+        panel.backend_pipesync_btn = QtWidgets.QPushButton("PipeSync")
+        panel.backend_shotsync_btn = QtWidgets.QPushButton("ShotSync")
+        for btn in (panel.backend_pipesync_btn, panel.backend_shotsync_btn):
+            btn.setCursor(QtCore.Qt.PointingHandCursor)
+            btn.setFlat(True)
+            btn.setMinimumHeight(22)
+        h.addWidget(panel.backend_pipesync_btn)
+        h.addWidget(panel.backend_shotsync_btn)
+
+        panel.backend_toggle_widget = container
+        if hasattr(panel, "_refresh_backend_toggle"):
+            panel._refresh_backend_toggle()
+        elif GET_CONTEXT_MODE and GET_CONTEXT_MODE() == "client":
+            container.setVisible(False)
+        return container
+
+    @staticmethod
     def setup_connections(panel):
         """Configurar las conexiones de señales del panel"""
         panel.refresh_button.clicked.connect(panel.start_scan)
@@ -391,6 +422,13 @@ class UIManager:
         if ctx_client_btn is not None and ctx_studio_btn is not None:
             ctx_client_btn.clicked.connect(lambda: panel.set_context_mode("client"))
             ctx_studio_btn.clicked.connect(lambda: panel.set_context_mode("studio"))
+        backend_pipesync_btn = getattr(panel, "backend_pipesync_btn", None)
+        backend_shotsync_btn = getattr(panel, "backend_shotsync_btn", None)
+        if backend_pipesync_btn is not None and backend_shotsync_btn is not None:
+            if hasattr(panel, "_on_backend_pipesync_clicked"):
+                backend_pipesync_btn.clicked.connect(panel._on_backend_pipesync_clicked)
+            if hasattr(panel, "_on_backend_shotsync_clicked"):
+                backend_shotsync_btn.clicked.connect(panel._on_backend_shotsync_clicked)
 
     @staticmethod
     def eventFilter(panel, obj, event):

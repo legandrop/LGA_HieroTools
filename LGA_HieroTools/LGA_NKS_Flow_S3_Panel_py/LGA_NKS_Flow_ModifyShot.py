@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ModifyShot v1.42 | Lega
+  LGA_NKS_Flow_ModifyShot v1.43 | Lega
 
   Script para modificar shots existentes en ShotGrid sin afectar estados.
   - Carga información actual del shot (descripción, tasks) desde Flow.
@@ -10,6 +10,9 @@ ____________________________________________________________________
   - Reutiliza los componentes de Create Shot sin compartir su versionado interno.
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
+  v1.43: Limpia temporales LGA_ModifyThumb_*.jpg al fallar o quedar vacios;
+         acumula failed_ops en todos los mutadores, valida retorno de
+         descripcion antes de reportar/replicar y respeta success en show_error.
   v1.42: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio replicando bajas/altas de tasks, descripción, estado,
          prioridad, reviewers y nuevo thumbnail antes del borrado en finally.
@@ -76,7 +79,13 @@ from LGA_NKS_Flow_CreateShot_Folders import (
     calculate_shot_base_path,
     create_folders_for_shot_tasks,
 )
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    download_media as sp_download_media,
+    run_command as sp_run_command,
+)
 from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS
+from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 
 
@@ -119,6 +128,72 @@ class LoadShotInfoWorker(QRunnable):
             debug_print(
                 f"Iniciando carga de informacion del shot: {self.project_name} / {self.shot_code}"
             )
+            if is_shotsync_backend():
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
+
+                ctx = get_context_mode()
+                sg_manager = ShotSyncShotManager(context_mode=ctx, logger=debug_print)
+                project_id = sg_manager.get_project_id(self.project_name)
+                if not project_id:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        f"No se encontró el proyecto '{self.project_name}' en ShotSync."
+                    )
+                    return
+                shot, tasks, _ = sg_manager.find_shot_and_tasks(
+                    self.project_name,
+                    self.shot_code,
+                    shot_config=None,
+                    thumbnail_path=None,
+                    create_if_missing=False,
+                )
+                if not shot:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        f"El shot '{self.shot_code}' no existe en ShotSync (usa Create Shot)."
+                    )
+                    return
+
+                media_url = shot.get("thumb_url") or ""
+                if not media_url and shot.get("thumb_key"):
+                    try:
+                        passes = sp_run_command(
+                            "media.refresh_passes",
+                            {"shot_ids": [int(shot["id"])]},
+                            context=ctx,
+                        )
+                        shot_passes = (passes.data.get("shots") or {}).get(
+                            str(shot["id"])
+                        ) or {}
+                        media_url = shot_passes.get("thumb_url") or ""
+                    except Exception:
+                        media_url = ""
+                local_thumb = None
+                if media_url:
+                    fd, temp_path = tempfile.mkstemp(prefix="LGA_ModifyThumb_", suffix=".jpg")
+                    os.close(fd)
+                    try:
+                        sp_download_media(media_url, temp_path, context=ctx)
+                        if os.path.exists(temp_path) and os.path.getsize(temp_path) > 0:
+                            local_thumb = temp_path
+                    except Exception as exc:
+                        debug_print(f"[ShotSync] Error descargando thumb actual: {exc}")
+                    finally:
+                        if local_thumb is None and os.path.exists(temp_path):
+                            try:
+                                os.remove(temp_path)
+                            except OSError:
+                                pass
+                shot["_local_thumb_path"] = local_thumb
+                self.signals.loaded.emit(shot, tasks or [], project_id)
+                self.signals.debug_output.emit()
+                return
+
             sg_url, sg_login, sg_password = get_flow_credentials_secure()
             if not all([sg_url, sg_login, sg_password]):
                 self.signals.debug_output.emit()
@@ -192,6 +267,63 @@ class ModifyShotWorker(QRunnable):
         self.thumbnail_path = thumbnail_path
         self.signals = WorkerSignals()
 
+    def _create_folders_for_new_tasks(self, created_task_names):
+        """Crea carpetas en disco para las tasks nuevas y devuelve texto de error si fallo."""
+        if not (created_task_names and self.clip_info.get("file_path")):
+            return None
+        debug_print(
+            f"Creando carpetas - created_task_names: {len(created_task_names)}, "
+            f"file_path: {self.clip_info.get('file_path')}"
+        )
+        shot_base_path = calculate_shot_base_path(self.clip_info["file_path"])
+        debug_print(f"shot_base_path calculado: {shot_base_path}")
+        if not shot_base_path:
+            debug_print("No se pudo calcular shot_base_path")
+            self.signals.step_update.emit(
+                "No se pudo calcular la ruta base para crear carpetas"
+            )
+            return "calcular ruta base de carpetas"
+
+        new_task_names = list(created_task_names)
+        debug_print(f"new_task_names: {new_task_names}")
+        self.signals.step_update.emit(
+            f"Creando carpetas para {len(new_task_names)} task(s) nueva(s)..."
+        )
+        try:
+            folder_result, folder_logs = create_folders_for_shot_tasks(
+                shot_base_path, new_task_names
+            )
+            for log_msg in folder_logs:
+                debug_print(log_msg)
+
+            if (
+                isinstance(folder_result, dict)
+                and "created" in folder_result
+                and "existing" in folder_result
+            ):
+                created_folders = len(folder_result["created"])
+                existing_folders = len(folder_result["existing"])
+                failed_folders = folder_result.get("failed") or []
+                self.signals.step_update.emit(
+                    f"Carpetas procesadas: {created_folders} creadas, {existing_folders} ya existían"
+                )
+                if failed_folders:
+                    return f"crear {len(failed_folders)} carpeta(s)"
+                return None
+
+            debug_print(
+                f"ERROR: folder_result no tiene el formato esperado: {type(folder_result)}"
+            )
+            debug_print(f"folder_result contenido: {folder_result}")
+            self.signals.step_update.emit(
+                "ERROR: Resultado de creación de carpetas inválido"
+            )
+            return "crear carpetas (resultado invalido)"
+        except Exception as exc:
+            debug_print(f"ERROR creando carpetas: {exc}")
+            self.signals.step_update.emit(f"ERROR creando carpetas: {exc}")
+            return f"crear carpetas ({exc})"
+
     @Slot()
     def run(self):
         try:
@@ -203,19 +335,35 @@ class ModifyShotWorker(QRunnable):
             )
             self.signals.step_update.emit("Preparando modificación del shot...")
 
-            sg_url, sg_login, sg_password = get_flow_credentials_secure()
-            if not all([sg_url, sg_login, sg_password]):
-                self.signals.debug_output.emit()
-                self.signals.error.emit(
-                    "No se pudieron obtener las credenciales de Flow desde SecureConfig."
-                )
-                return
+            if is_shotsync_backend():
+                try:
+                    from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots import (
+                        ShotSyncShotManager,
+                    )
+                except ImportError:
+                    from LGA_NKS_ShotSync_Shots import ShotSyncShotManager
 
-            sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
-            if not sg_manager.sg:
-                self.signals.debug_output.emit()
-                self.signals.error.emit("No se pudo inicializar la conexión a ShotGrid.")
-                return
+                sg_manager = ShotSyncShotManager(
+                    context_mode=get_context_mode(), logger=debug_print
+                )
+                sg_manager._shot_project_map[int(self.shot_data["id"])] = int(
+                    self.project_id
+                )
+                sg_manager._inspect(int(self.project_id))
+            else:
+                sg_url, sg_login, sg_password = get_flow_credentials_secure()
+                if not all([sg_url, sg_login, sg_password]):
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit(
+                        "No se pudieron obtener las credenciales de Flow desde SecureConfig."
+                    )
+                    return
+
+                sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
+                if not sg_manager.sg:
+                    self.signals.debug_output.emit()
+                    self.signals.error.emit("No se pudo inicializar la conexión a ShotGrid.")
+                    return
 
             shot_id = self.shot_data["id"]
             existing_task_map = {task["content"]: task for task in self.existing_tasks}
@@ -236,7 +384,10 @@ class ModifyShotWorker(QRunnable):
             created_count = 0
             deleted_count = 0
             dual_deleted_task_ids = []
+            deleted_task_names = []
+            created_task_names = []
             dual_created_tasks = []
+            failed_ops = []
 
             for task in tasks_to_delete:
                 task_name = task["content"]
@@ -244,7 +395,9 @@ class ModifyShotWorker(QRunnable):
                 if sg_manager.delete_task(task["id"]):
                     deleted_count += 1
                     dual_deleted_task_ids.append(int(task["id"]))
+                    deleted_task_names.append(task_name)
                 else:
+                    failed_ops.append(f"eliminar task '{task_name}'")
                     self.signals.step_update.emit(
                         f"ERROR eliminando task '{task_name}'."
                     )
@@ -260,6 +413,11 @@ class ModifyShotWorker(QRunnable):
                 )
                 if success:
                     created_count += 1
+                    created_task_names.append(task_name)
+                    if isinstance(success, dict) and success.get("_reviewers_error"):
+                        failed_ops.append(
+                            f"reviewers de task '{task_name}' ({success['_reviewers_error']})"
+                        )
                     if isinstance(success, dict) and success.get("_dual_meta"):
                         dual_created_tasks.append(success["_dual_meta"])
                     elif isinstance(success, dict) and success.get("id"):
@@ -284,15 +442,18 @@ class ModifyShotWorker(QRunnable):
                                     and self.shot_config["description"]
                                     else ""
                                 ),
+                                "estimated_days": est_days,
                                 "est_mins": (
                                     int(round(est_days * 0.7 * 480))
                                     if est_days > 0
                                     else None
                                 ),
                                 "reviewer_ids": [],
+                                "reviewers": dict(task_cfg.get("reviewers") or {}),
                             }
                         )
                 else:
+                    failed_ops.append(f"crear task '{task_name}'")
                     self.signals.step_update.emit(
                         f"ERROR creando task '{task_name}'. Revisa los logs."
                     )
@@ -300,62 +461,35 @@ class ModifyShotWorker(QRunnable):
             # ==================================================================================
             # CREAR CARPETAS PARA LAS NUEVAS TASKS
             # ==================================================================================
-            if tasks_to_create and self.clip_info.get("file_path"):
-                debug_print(f"Creando carpetas - tasks_to_create: {len(tasks_to_create)}, file_path: {self.clip_info.get('file_path')}")
-
-                # Calcular shot_base_path
-                shot_base_path = calculate_shot_base_path(
-                    self.clip_info["file_path"]
-                )
-                debug_print(f"shot_base_path calculado: {shot_base_path}")
-
-                if shot_base_path:
-                    # Obtener lista de nuevas tasks creadas exitosamente
-                    new_task_names = [task_name for task_name, _ in tasks_to_create]
-                    debug_print(f"new_task_names: {new_task_names}")
-
-                    if new_task_names:
-                        self.signals.step_update.emit(f"Creando carpetas para {len(new_task_names)} task(s) nueva(s)...")
-                        try:
-                            folder_result, folder_logs = create_folders_for_shot_tasks(
-                                shot_base_path, new_task_names
-                            )
-                            
-                            # Loguear todos los mensajes del proceso de carpetas
-                            for log_msg in folder_logs:
-                                debug_print(log_msg)
-
-                            # Validar que folder_result sea un diccionario antes de acceder
-                            if isinstance(folder_result, dict) and 'created' in folder_result and 'existing' in folder_result:
-                                created_folders = len(folder_result['created'])
-                                existing_folders = len(folder_result['existing'])
-                                self.signals.step_update.emit(
-                                    f"Carpetas procesadas: {created_folders} creadas, {existing_folders} ya existían"
-                                )
-                            else:
-                                debug_print(f"ERROR: folder_result no tiene el formato esperado: {type(folder_result)}")
-                                debug_print(f"folder_result contenido: {folder_result}")
-                                self.signals.step_update.emit("ERROR: Resultado de creación de carpetas inválido")
-                        except Exception as e:
-                            debug_print(f"ERROR creando carpetas: {e}")
-                            self.signals.step_update.emit(f"ERROR creando carpetas: {e}")
-                else:
-                    debug_print("No se pudo calcular shot_base_path")
-                    self.signals.step_update.emit("No se pudo calcular la ruta base para crear carpetas")
+            folder_err = self._create_folders_for_new_tasks(created_task_names)
+            if folder_err:
+                failed_ops.append(folder_err)
 
             updated_tasks = sg_manager.find_tasks_for_shot(shot_id)
             new_description = self.shot_config["description"] or ""
             description_changed = (
                 new_description.strip() != self.original_description.strip()
             )
+            shot_desc_ok = False
+            updated_desc_tasks = []
+            description_applied = False
 
             if description_changed:
                 self.signals.step_update.emit(
                     "Actualizando descripcion del shot y sus tasks..."
                 )
-                sg_manager.update_shot_description(shot_id, new_description)
+                shot_desc_ok = bool(
+                    sg_manager.update_shot_description(shot_id, new_description)
+                )
+                if not shot_desc_ok:
+                    failed_ops.append("descripcion del shot")
                 for task in updated_tasks:
-                    sg_manager.update_task_description(task["id"], new_description)
+                    if sg_manager.update_task_description(task["id"], new_description):
+                        updated_desc_tasks.append(task)
+                    else:
+                        t_label = task.get("content") or task.get("id")
+                        failed_ops.append(f"descripcion de task '{t_label}'")
+                description_applied = shot_desc_ok or bool(updated_desc_tasks)
 
             # ----- Estado y prioridad del SHOT -----
             shot_status_changed = False
@@ -364,6 +498,8 @@ class ModifyShotWorker(QRunnable):
                 self.signals.step_update.emit("Actualizando estado del shot...")
                 if sg_manager.update_shot_status(shot_id, new_shot_status):
                     shot_status_changed = True
+                else:
+                    failed_ops.append("estado del shot")
 
             priority_changed = False
             new_priority = "high" if self.shot_config.get("high_priority") else "normal"
@@ -372,6 +508,8 @@ class ModifyShotWorker(QRunnable):
                 self.signals.step_update.emit("Actualizando prioridad del shot...")
                 if sg_manager.update_shot_priority(shot_id, new_priority):
                     priority_changed = True
+                else:
+                    failed_ops.append("prioridad del shot")
 
             # ----- Estado y reviewers de TASKS existentes habilitadas -----
             tasks_updated = 0
@@ -383,7 +521,7 @@ class ModifyShotWorker(QRunnable):
                 if not existing:
                     continue  # task nueva: ya se creo con su estado/reviewers
                 changed_here = False
-                dual_task_diff = {"task_id": int(existing["id"])}
+                dual_task_diff = {"task_id": int(existing["id"]), "name": task_name}
                 new_status = task_cfg.get("task_status")
                 if new_status and new_status != existing.get("sg_status_list"):
                     self.signals.step_update.emit(
@@ -392,6 +530,8 @@ class ModifyShotWorker(QRunnable):
                     if sg_manager.update_task_status(existing["id"], new_status):
                         changed_here = True
                         dual_task_diff["status"] = new_status
+                    else:
+                        failed_ops.append(f"estado de task '{task_name}'")
                 # Reviewers: comparar UI vs Flow y actualizar solo si cambiaron
                 desired_rev = task_cfg.get("reviewers", {})
                 current_rev = reviewers_config_from_task(existing)
@@ -404,6 +544,9 @@ class ModifyShotWorker(QRunnable):
                         dual_task_diff["reviewer_ids"] = list(
                             getattr(sg_manager, "last_resolved_reviewer_ids", []) or []
                         )
+                        dual_task_diff["reviewers"] = dict(desired_rev or {})
+                    else:
+                        failed_ops.append(f"reviewers de task '{task_name}'")
                 if changed_here:
                     tasks_updated += 1
                     dual_updated_tasks.append(dual_task_diff)
@@ -415,6 +558,7 @@ class ModifyShotWorker(QRunnable):
                 if sg_manager.upload_thumbnail("Shot", shot_id, self.thumbnail_path):
                     thumb_uploaded = True
                 else:
+                    failed_ops.append("subir thumbnail")
                     self.signals.step_update.emit("ERROR subiendo el thumbnail.")
 
             # Dual-Write silencioso ANTES de que finally borre self.thumbnail_path
@@ -422,7 +566,7 @@ class ModifyShotWorker(QRunnable):
                 [
                     dual_deleted_task_ids,
                     dual_created_tasks,
-                    description_changed,
+                    description_applied,
                     shot_status_changed,
                     priority_changed,
                     dual_updated_tasks,
@@ -447,71 +591,108 @@ class ModifyShotWorker(QRunnable):
                     and self.thumbnail_path
                     and os.path.exists(self.thumbnail_path)
                 )
-                enqueue_dual_write(
-                    "modify_shot",
-                    {
-                        "project_id": int(self.project_id) if self.project_id else None,
-                        "shot_id": int(shot_id),
-                        "shot_code": str(
-                            (self.shot_data.get("code") if isinstance(self.shot_data, dict) else None)
-                            or self.clip_info.get("shot_code")
-                            or ""
-                        ),
-                        "sequence_id": int(seq_id) if seq_id else None,
-                        "sequence_name": str(seq_name or ""),
-                        "deleted_task_ids": dual_deleted_task_ids,
-                        "created_tasks": dual_created_tasks,
-                        "description_changed": bool(description_changed),
-                        "description": new_description if description_changed else None,
-                        "description_task_ids": (
-                            [
-                                int(t["id"])
-                                for t in (updated_tasks or [])
-                                if isinstance(t, dict) and t.get("id")
-                            ]
-                            if description_changed
-                            else []
-                        ),
-                        "new_shot_status": new_shot_status if shot_status_changed else None,
-                        "new_priority": (
-                            (1 if new_priority == "high" else 0)
-                            if priority_changed
-                            else None
-                        ),
-                        "updated_tasks": dual_updated_tasks,
-                        "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
-                    },
-                    temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                shot_code_str = str(
+                    (self.shot_data.get("code") if isinstance(self.shot_data, dict) else None)
+                    or self.clip_info.get("shot_code")
+                    or ""
                 )
+                if is_shotsync_backend():
+                    enqueue_reverse_flow_backup(
+                        "modify_shot",
+                        {
+                            "project_name": str(self.clip_info.get("project_name") or ""),
+                            "shot_code": shot_code_str,
+                            "deleted_task_names": deleted_task_names,
+                            "created_tasks": dual_created_tasks,
+                            "description_changed": bool(description_applied),
+                            "shot_description_changed": bool(shot_desc_ok),
+                            "description": new_description if description_applied else None,
+                            "description_task_names": (
+                                [
+                                    str(t["content"])
+                                    for t in updated_desc_tasks
+                                    if isinstance(t, dict) and t.get("content")
+                                ]
+                                if description_applied
+                                else []
+                            ),
+                            "new_shot_status": new_shot_status if shot_status_changed else None,
+                            "new_priority": (
+                                (1 if new_priority == "high" else 0)
+                                if priority_changed
+                                else None
+                            ),
+                            "updated_tasks": dual_updated_tasks,
+                            "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
+                        },
+                        temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                    )
+                else:
+                    enqueue_dual_write(
+                        "modify_shot",
+                        {
+                            "project_id": int(self.project_id) if self.project_id else None,
+                            "shot_id": int(shot_id),
+                            "shot_code": shot_code_str,
+                            "sequence_id": int(seq_id) if seq_id else None,
+                            "sequence_name": str(seq_name or ""),
+                            "deleted_task_ids": dual_deleted_task_ids,
+                            "created_tasks": dual_created_tasks,
+                            "description_changed": bool(description_applied),
+                            "description": new_description if description_applied else None,
+                            "description_task_ids": (
+                                [
+                                    int(t["id"])
+                                    for t in updated_desc_tasks
+                                    if isinstance(t, dict) and t.get("id")
+                                ]
+                                if description_applied
+                                else []
+                            ),
+                            "new_shot_status": new_shot_status if shot_status_changed else None,
+                            "new_priority": (
+                                (1 if new_priority == "high" else 0)
+                                if priority_changed
+                                else None
+                            ),
+                            "updated_tasks": dual_updated_tasks,
+                            "thumbnail_path": self.thumbnail_path if has_new_thumb else None,
+                        },
+                        temp_files=[self.thumbnail_path] if has_new_thumb else None,
+                    )
 
             self.signals.debug_output.emit()
 
-            if any(
-                [
-                    created_count,
-                    deleted_count,
-                    description_changed,
-                    shot_status_changed,
-                    priority_changed,
-                    tasks_updated,
-                    thumb_uploaded,
-                ]
-            ):
-                summary_parts = []
-                if created_count:
-                    summary_parts.append(f"{created_count} task(s) nueva(s)")
-                if deleted_count:
-                    summary_parts.append(f"{deleted_count} task(s) eliminada(s)")
-                if description_changed:
-                    summary_parts.append("descripcion actualizada")
-                if shot_status_changed:
-                    summary_parts.append("estado del shot")
-                if priority_changed:
-                    summary_parts.append("prioridad")
-                if tasks_updated:
-                    summary_parts.append(f"{tasks_updated} task(s) actualizada(s)")
-                if thumb_uploaded:
-                    summary_parts.append("thumbnail actualizado")
+            summary_parts = []
+            if created_count:
+                summary_parts.append(f"{created_count} task(s) nueva(s)")
+            if deleted_count:
+                summary_parts.append(f"{deleted_count} task(s) eliminada(s)")
+            if description_applied:
+                summary_parts.append("descripcion actualizada")
+            if shot_status_changed:
+                summary_parts.append("estado del shot")
+            if priority_changed:
+                summary_parts.append("prioridad")
+            if tasks_updated:
+                summary_parts.append(f"{tasks_updated} task(s) actualizada(s)")
+            if thumb_uploaded:
+                summary_parts.append("thumbnail actualizado")
+
+            if failed_ops:
+                failed_text = ", ".join(failed_ops)
+                if summary_parts:
+                    summary = ", ".join(summary_parts)
+                    self.signals.finished.emit(
+                        False,
+                        f"Modificacion parcial ({summary}). Fallo: {failed_text}.",
+                    )
+                else:
+                    self.signals.finished.emit(
+                        False,
+                        f"No se pudieron aplicar los cambios. Fallo: {failed_text}.",
+                    )
+            elif summary_parts:
                 summary = ", ".join(summary_parts)
                 self.signals.finished.emit(
                     True, f"Shot modificado correctamente ({summary})."
@@ -639,7 +820,9 @@ def _handle_config_dialog_finished(
     )
     worker.signals.finished.connect(
         lambda success, message, window=_status_window: (
-            window.show_success(message) if window else None
+            (window.show_success(message) if success else window.show_error(message))
+            if window
+            else None
         )
     )
     worker.signals.error.connect(
