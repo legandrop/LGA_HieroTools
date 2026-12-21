@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TripleCheck_Core v1.03 | Lega
+  LGA_NKS_TripleCheck_Core v1.04 | Lega
 
   Logica del Triple Check del panel Flow | S3: compara la ultima version
   publicada (EXR) de cada shot y task en Flow, en Wasabi y en el disco
@@ -15,6 +15,8 @@ ____________________________________________________________________
 
   Detalle de reglas y estados: docs/Docu_TripleCheck.md.
 
+  v1.04: fetch_shotsync_project() propaga ShotSyncCliError al fallar
+         inspect_project() para resolver sequences en vez de ocultarlo.
   v1.03: Shots de Flow con el mismo nombre y distinto id: antes el segundo
          pisaba al primero y se perdian sus tasks y versions; ahora se
          juntan, fetch_flow_project() los lista en stats["duplicates"] y la
@@ -760,14 +762,12 @@ def fetch_shotsync_project(project_name, task_key_of, context="studio"):
     """Equivalente ShotSync de `fetch_flow_project`, usando `ShotSync.exe --cmd` (sin shotgun_api3)."""
     try:
         from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
-            ShotSyncCliError,
             inspect_project,
             resolve_project,
             run_command,
         )
     except ImportError:
         from LGA_NKS_ShotSyncCli import (
-            ShotSyncCliError,
             inspect_project,
             resolve_project,
             run_command,
@@ -791,13 +791,10 @@ def fetch_shotsync_project(project_name, task_key_of, context="studio"):
             seq_by_id[int(sq["id"])] = str(sq.get("code") or "")
 
     if not seq_by_id and any(s.get("sequence_id") and not s.get("sequence_code") for s in raw_shots):
-        try:
-            inspected = inspect_project(project_id, context=context)
-            for sq in inspected.get("sequences") or []:
-                if sq.get("id") is not None:
-                    seq_by_id[int(sq["id"])] = str(sq.get("code") or "")
-        except ShotSyncCliError:
-            pass
+        inspected = inspect_project(project_id, context=context)
+        for sq in inspected.get("sequences") or []:
+            if sq.get("id") is not None:
+                seq_by_id[int(sq["id"])] = str(sq.get("code") or "")
 
     shots = {}
     shot_by_id = {}

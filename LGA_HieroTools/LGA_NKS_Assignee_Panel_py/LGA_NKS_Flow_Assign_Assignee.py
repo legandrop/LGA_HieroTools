@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.31 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.32 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.32: En modo ShotSync, encola ReverseBackup tambien si se asigno el
+         proyecto antes de fallar la primera task y detalla en el error
+         que tasks quedaron asignadas y cuales no se tocaron.
   v1.31: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio luego de confirmar el alta en proyecto/tasks en Flow.
   v1.30: El proyecto se busca en pipesync.db sin distinguir mayusculas:
@@ -1013,7 +1016,7 @@ class AssignSelectedTasksWorker(QRunnable):
                         return
 
                 assigned_task_names = []
-                for task in self.tasks:
+                for idx, task in enumerate(self.tasks):
                     task_name = task["name"]
                     self.signals.task_started.emit(task_name)
                     current_assignees = task.get("assignees", [])
@@ -1021,7 +1024,7 @@ class AssignSelectedTasksWorker(QRunnable):
                         task["id"], current_assignees, user
                     )
                     if not success:
-                        if assigned_task_names:
+                        if assigned_task_names or project_assigned:
                             enqueue_reverse_flow_backup(
                                 "assign_assignee",
                                 {
@@ -1033,7 +1036,23 @@ class AssignSelectedTasksWorker(QRunnable):
                                     "task_names": list(assigned_task_names),
                                 },
                             )
-                        self.signals.error.emit(f"{task_name}: {message}")
+                        remaining_names = [
+                            t["name"] for t in self.tasks[idx + 1:]
+                        ]
+                        detail_parts = [f"{task_name}: {message}"]
+                        if assigned_task_names:
+                            detail_parts.append(
+                                f"Asignadas previamente: {', '.join(assigned_task_names)}"
+                            )
+                        if project_assigned:
+                            detail_parts.append(
+                                f"Proyecto '{self.project_name}' agregado al usuario"
+                            )
+                        if remaining_names:
+                            detail_parts.append(
+                                f"Sin procesar: {', '.join(remaining_names)}"
+                            )
+                        self.signals.error.emit(" | ".join(detail_parts))
                         return
                     assigned_task_names.append(task_name)
                     saga = run_post_flow_saga(
@@ -1062,15 +1081,25 @@ class AssignSelectedTasksWorker(QRunnable):
                                 "task_names": list(assigned_task_names),
                             },
                         )
-                        self.signals.finished.emit(
-                            False,
-                            "The ShotSync assignment completed with a partial result: {0}".format(
-                                "; ".join(saga.get("errors") or [saga.get("wasabi", {}).get("error", "Error Wasabi")])
-                            ),
+                        remaining_names = [
+                            t["name"] for t in self.tasks[idx + 1:]
+                        ]
+                        partial_msg = (
+                            "The ShotSync assignment completed with a partial result: {0}"
+                        ).format(
+                            "; ".join(
+                                saga.get("errors")
+                                or [saga.get("wasabi", {}).get("error", "Error Wasabi")]
+                            )
                         )
+                        if assigned_task_names:
+                            partial_msg += f" | Asignadas: {', '.join(assigned_task_names)}"
+                        if remaining_names:
+                            partial_msg += f" | Sin procesar: {', '.join(remaining_names)}"
+                        self.signals.finished.emit(False, partial_msg)
                         return
 
-                if assigned_task_names:
+                if assigned_task_names or project_assigned:
                     enqueue_reverse_flow_backup(
                         "assign_assignee",
                         {

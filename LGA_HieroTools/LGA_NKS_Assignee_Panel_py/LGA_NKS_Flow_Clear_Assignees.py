@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Clear_Assignees v1.30 | Lega
+  LGA_NKS_Flow_Clear_Assignees v1.31 | Lega
 
   Elimina los asignados de una tarea en ShotGrid (Flow) a partir del base_name
 
+  v1.31: En modo ShotSync, ante un error a mitad de varias tasks detalla
+         que tasks ya quedaron limpiadas y cuales quedaron sin procesar.
   v1.30: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio luego de limpiar task_assignees en Flow.
   v1.29: El proyecto se busca en pipesync.db sin distinguir mayusculas:
@@ -776,7 +778,7 @@ class ClearSelectedTasksWorker(QRunnable):
             if is_shotsync_backend():
                 ctx = get_context_mode()
                 cleared_task_names = []
-                for task in self.tasks:
+                for idx, task in enumerate(self.tasks):
                     task_name = task["name"]
                     self.signals.task_started.emit(task_name)
                     try:
@@ -795,7 +797,19 @@ class ClearSelectedTasksWorker(QRunnable):
                                     "task_names": list(cleared_task_names),
                                 },
                             )
-                        self.signals.error.emit(f"{task_name}: {exc}")
+                        remaining_names = [
+                            t["name"] for t in self.tasks[idx + 1:]
+                        ]
+                        detail_parts = [f"{task_name}: {exc}"]
+                        if cleared_task_names:
+                            detail_parts.append(
+                                f"Limpiadas previamente: {', '.join(cleared_task_names)}"
+                            )
+                        if remaining_names:
+                            detail_parts.append(
+                                f"Sin procesar: {', '.join(remaining_names)}"
+                            )
+                        self.signals.error.emit(" | ".join(detail_parts))
                         return
                     cleared_task_names.append(task_name)
                     self.update_local_database(self.project_name, self.shot_name, task_name)

@@ -791,6 +791,135 @@ class ReverseFlowBackupWorkerTests(unittest.TestCase):
         self.assertEqual(res["status"], "ok")
         self.assertIn(("Project", 10, {"users": [{"type": "HumanUser", "id": 60}]}), sg.updates)
 
+    def test_find_version_scoped_to_shot_no_vnum_fallback_and_last_vN(self):
+        self.assertEqual(rb._extract_version_number("PROJA_v01_101_010_comp_v008"), 8)
+        sg = _seed_base_sg()
+        # Version con mismo codigo en OTRO shot no debe matchear
+        sg.versions.append(
+            {
+                "type": "Version",
+                "id": 51,
+                "code": "PROJA_101_999_comp_v004",
+                "entity": {"type": "Shot", "id": 999},
+                "sg_task": {"type": "Task", "id": 999},
+                "project": {"type": "Project", "id": 10},
+            }
+        )
+        # Version distinta con mismo numero v003 dentro de la misma task no debe cruzarse
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir)
+        self.assertIsNone(worker._find_version(sg, 10, 30, 40, "PROJA_101_999_comp_v004"))
+        self.assertIsNone(worker._find_version(sg, 10, 30, 40, "PROJA_101_010_layout_v003"))
+        found_ci = worker._find_version(sg, 10, 30, 40, "proja_101_010_COMP_v003")
+        self.assertIsNotNone(found_ci)
+        self.assertEqual(found_ci["id"], 50)
+
+    def test_find_human_user_skips_disabled_and_avoids_homonym_email_mismatch(self):
+        sg = _seed_base_sg()
+        sg.users.extend(
+            [
+                {"type": "HumanUser", "id": 80, "name": "Juan Perez", "email": "juan@wanka.tv", "login": "juan", "sg_status_list": "dis", "projects": []},
+                {"type": "HumanUser", "id": 81, "name": "Juan Perez", "email": "juan@wanka.tv", "login": "juan", "sg_status_list": "act", "projects": []},
+                {"type": "HumanUser", "id": 82, "name": "Maria Homonima", "email": "otra@wanka.tv", "login": "maria2", "sg_status_list": "act", "projects": []},
+            ]
+        )
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir)
+        # Salta cuenta dis y devuelve la activa
+        active_juan = worker._find_human_user(sg, email="juan@wanka.tv", name="Juan Perez")
+        self.assertIsNotNone(active_juan)
+        self.assertEqual(active_juan["id"], 81)
+        # Homonimo con email distinto no matchea
+        homonym = worker._find_human_user(sg, email="nueva@wanka.tv", name="Maria Homonima")
+        self.assertIsNone(homonym)
+
+    def test_find_step_prefers_shot_entity_type(self):
+        sg = _seed_base_sg()
+        sg.steps.extend(
+            [
+                {"type": "Step", "id": 75, "code": "Lighting", "entity_type": "Asset"},
+                {"type": "Step", "id": 76, "code": "Lighting", "entity_type": "Shot"},
+            ]
+        )
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir)
+        step = worker._find_step(sg, "Lighting")
+        self.assertIsNotNone(step)
+        self.assertEqual(step["id"], 76)
+
+    def test_partial_status_reported_on_upload_delete_and_enqueue_errors(self):
+        sg = _seed_base_sg()
+        img = Path(self.tmp.name) / "fail_img.jpg"
+        img.write_bytes(b"img")
+
+        def fail_upload(*args, **kwargs):
+            raise OSError("upload broken")
+
+        def fail_delete(*args, **kwargs):
+            raise RuntimeError("delete denied")
+
+        sg.upload = fail_upload
+        sg.upload_thumbnail = fail_upload
+        sg.delete = fail_delete
+        worker = rb.ReverseFlowBackupWorker(sg=sg, state_dir=self.state_dir, log_dir=self.log_dir, notifier=lambda *_: None)
+
+        with mock.patch.object(rb.time, "sleep"):
+            res_push = worker.execute_job(
+                {
+                    "op": "push",
+                    "payload": {
+                        "project_name": "PROJA",
+                        "shot_code": "PROJA_101_010",
+                        "task_name": "Comp",
+                        "version_code": "PROJA_101_010_comp_v003",
+                        "sg_status": "corr",
+                        "message": "nota con adjunto fallido",
+                        "review_images": [str(img)],
+                    },
+                    "staged_files": {str(img): str(img)},
+                }
+            )
+        self.assertEqual(res_push["status"], "partial")
+        self.assertTrue(res_push["detail"].get("errors"))
+
+        res_create = worker.execute_job(
+            {
+                "op": "create_shot",
+                "payload": {
+                    "project_name": "PROJA",
+                    "sequence_name": "101",
+                    "shot_code": "PROJA_101_099",
+                    "thumbnail_path": str(img),
+                },
+                "staged_files": {str(img): str(img)},
+            }
+        )
+        self.assertEqual(res_create["status"], "partial")
+        self.assertTrue(res_create["detail"].get("errors"))
+
+        res_mod = worker.execute_job(
+            {
+                "op": "modify_shot",
+                "payload": {
+                    "project_name": "PROJA",
+                    "shot_code": "PROJA_101_010",
+                    "deleted_task_names": ["Comp"],
+                    "thumbnail_path": str(img),
+                },
+                "staged_files": {str(img): str(img)},
+            }
+        )
+        self.assertEqual(res_mod["status"], "partial")
+        self.assertGreaterEqual(len(res_mod["detail"].get("errors") or []), 2)
+
+        # Log de enqueue_failed y uso de LF en JSONL
+        with mock.patch.object(rb._ctx_profile, "is_client_context", return_value=False), \
+             mock.patch.object(rb._ctx_profile, "is_shotsync_backend", return_value=True), \
+             mock.patch.object(rb, "get_reverse_log_dir", return_value=self.log_dir), \
+             mock.patch.object(rb, "_write_json_atomic", side_effect=OSError("disk full")):
+            ok = rb.enqueue_reverse_flow_backup("push", {"project_name": "PROJA"}, state_dir=self.state_dir)
+        self.assertFalse(ok)
+        log_path = self.log_dir / "shotsync_reverse_flow_backup.jsonl"
+        self.assertNotIn(b"\r\n", log_path.read_bytes())
+        self.assertTrue(any("enqueue_failed" in e.get("reason", "") for e in self._read_logs()))
+
 
 if __name__ == "__main__":
     unittest.main()

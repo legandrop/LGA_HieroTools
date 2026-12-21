@@ -68,6 +68,7 @@ class _FakeWidget:
     def __init__(self, text="", parent=None):
         self._text = text
         self._enabled = True
+        self._visible = True
         self._stylesheet = ""
         self._tooltip = ""
         self._cursor = None
@@ -86,6 +87,12 @@ class _FakeWidget:
 
     def isEnabled(self):
         return self._enabled
+
+    def setVisible(self, val):
+        self._visible = bool(val)
+
+    def isVisible(self):
+        return self._visible
 
     def setStyleSheet(self, s):
         self._stylesheet = s
@@ -202,9 +209,13 @@ def _install_qt_and_hiero_stubs():
         QCursor=lambda *a: None,
         QDoubleValidator=_FakeWidget,
     )
+    class _FakeRunnable:
+        def setAutoDelete(self, val):
+            self._auto_delete = bool(val)
+
     qt_core = _FakeNamespace(
         QObject=object,
-        QRunnable=object,
+        QRunnable=_FakeRunnable,
         QRect=_FakeQRect,
         QSize=_FakeQRect,
         QPoint=_FakeQRect,
@@ -230,6 +241,9 @@ def _install_qt_and_hiero_stubs():
     qt_adapter.QtGui = qt_gui
     qt_adapter.QtCore = qt_core
     qt_adapter.Qt = qt_core.Qt
+    qt_adapter.QShortcut = _FakeWidget
+    qt_adapter.QApplication = _FakeQApplication
+    qt_adapter.primary_screen_geometry = lambda *a, **k: _FakeQRect(0, 0, 1920, 1080)
     qt_adapter.is_widget_alive = lambda w: w is not None
     qt_adapter.iter_live_widgets = lambda: []
     qt_adapter.safe_widget_call = lambda w, fn, *a, **k: fn(*a, **k) if (w is not None and callable(fn)) else None
@@ -610,6 +624,45 @@ class ShotSyncPushFlowTests(unittest.TestCase):
             self.assertTrue(res_with_note["success"])
             self.assertTrue(res_with_note["reverse_meta"]["note_applied"])
 
+    def test_version_matching_last_vN_aliases_no_cross_stream_and_code_check(self):
+        self.assertEqual(sp_push._extract_version_number("PROJA_v01_101_010_comp_v007"), 7)
+        # _cmp_ y _compo_ son reconocidos para comp
+        raw = [
+            {"id": 1, "code": "PROJA_101_010_cmp_v002"},
+            {"id": 2, "code": "PROJA_101_010_compo_v003"},
+            {"id": 3, "code": "PROJA_101_010_roto_v004"},
+        ]
+        filtered_comp = sp_push._filter_versions(raw, "comp")
+        self.assertEqual([v["id"] for v in filtered_comp], [1, 2])
+
+        # No saltar al listado sin filtrar cuando el stream lighting tiene versiones
+        cg_versions = [
+            {"id": 10, "code": "PROJA_101_010_lighting_v001"},
+            {"id": 11, "code": "PROJA_101_010_lighting_v002"},
+            {"id": 12, "code": "PROJA_101_010_layout_v003"},
+        ]
+        chosen, _num, _warn = sp_push._pick_version(
+            cg_versions, 3, "lighting", expected_code="PROJA_101_010_lighting_v003"
+        )
+        self.assertIsNone(chosen)
+
+        # Caso valido con extension .mov no emite warning
+        v_mov = [{"id": 20, "code": "PROJA_101_010_comp_v003.mov"}]
+        chosen_mov, num_mov, warn_mov = sp_push._pick_version(
+            v_mov, 3, "comp", expected_code="PROJA_101_010_comp_v003"
+        )
+        self.assertEqual(chosen_mov["id"], 20)
+        self.assertEqual(num_mov, "003")
+        self.assertIsNone(warn_mov)
+
+        # Coincidencia unica con codigo/prefijo distinto emite warning (protege submission)
+        v_other = [{"id": 21, "code": "PROJA_101_010_comp_slap_v003"}]
+        chosen_other, _num_other, warn_other = sp_push._pick_version(
+            v_other, 3, "comp", expected_code="PROJA_101_010_comp_v003"
+        )
+        self.assertEqual(chosen_other["id"], 21)
+        self.assertIsNotNone(warn_other)
+
 
 class ShotSyncCreateModifyShotsTests(unittest.TestCase):
     def test_create_shot_and_update_fields_via_shotsync_cli(self):
@@ -695,6 +748,66 @@ class ShotSyncCreateModifyShotsTests(unittest.TestCase):
         self.assertIn("shot.set_status", actions)
         self.assertIn("task.set_status", actions)
 
+    def test_create_shot_task_reviewers_failure_folders_and_prewrite_error(self):
+        inspect_payload = {
+            "project": {"id": 10, "name": "PROJA"},
+            "sequences": [{"id": 20, "code": "101"}],
+            "shots": [],
+            "tasks": [],
+            "task_people": [],
+            "project_vendors": [],
+            "people": [{"id": 7, "name": "Lega Pugliese", "login": "lega@wanka.tv"}],
+        }
+
+        def fake_run(action, payload=None, context="studio", **kwargs):
+            if action == "project.inspect":
+                if getattr(fake_run, "fail_post_inspect", False):
+                    raise sp_shots.ShotSyncCliError("post inspect down")
+                return ShotSyncCommandResult(ok=True, action=action, data=inspect_payload)
+            if action == "shot.create":
+                fake_run.fail_post_inspect = True
+                return ShotSyncCommandResult(ok=True, action=action, data={"id": 302})
+            if action == "task.create":
+                return ShotSyncCommandResult(ok=True, action=action, data={"id": 402})
+            if action == "task.set_people":
+                raise sp_shots.ShotSyncCliError("reviewers failed")
+            return ShotSyncCommandResult(ok=True, action=action, data={})
+
+        # 1) Pre-write error (sin sequence) debe reportar status='error', no 'partial'
+        mgr_err = sp_shots.ShotSyncShotManager(context_mode="studio")
+        res_none = mgr_err.create_shot(10, "PROJA_101_010", {})
+        self.assertIsNone(res_none)
+        self.assertEqual(mgr_err.last_create_result["status"], "error")
+
+        # 2) task.set_people falla tras task.create + folder failed + post-inspect falla:
+        #    NO pierde el shot ni la task, marca status='partial' con ambos errores
+        fake_run.fail_post_inspect = False
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run), \
+             mock.patch.object(sp_shots, "sp_run_command", side_effect=fake_run), \
+             mock.patch.object(sp_shots, "calculate_shot_base_path", return_value=None):
+            mgr = sp_shots.ShotSyncShotManager(context_mode="studio")
+            created = mgr.create_shot(
+                10,
+                "PROJA_101_020",
+                {
+                    "sequence_name": "101",
+                    "tasks": {
+                        "Comp": {
+                            "enabled": True,
+                            "reviewers": {"lega_pugliese": True},
+                        }
+                    },
+                },
+                file_path=r"T:\VFX-PROJA\101\PROJA_101_020\plate.exr",
+            )
+        self.assertIsNotNone(created)
+        self.assertEqual(created["id"], 302)
+        self.assertEqual(mgr.last_create_result["status"], "partial")
+        joined_errors = " ".join(mgr.last_create_result["errors"])
+        self.assertIn("reviewers", joined_errors)
+        self.assertIn("ruta base", joined_errors)
+        self.assertEqual(len(mgr._last_created_tasks), 1)
+
 
 class ShotSyncOtherModulesTests(unittest.TestCase):
     def setUp(self):
@@ -751,6 +864,65 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
             self.assertIn("NORMAL", m2)
         self.assertEqual(sent[0], ("shot.set_priority", {"shot_id": 301, "priority": 1}))
         self.assertEqual(sent[1], ("shot.set_priority", {"shot_id": 301, "priority": 0}))
+
+    def test_shot_priority_manager_caches_project_and_catches_cli_error(self):
+        mod = _load_module("shot_prio_cache_sp", S3_DIR / "LGA_NKS_Flow_ShotPriority.py")
+        find_calls = {"n": 0}
+        inspect_data = {
+            "sequences": [{"id": 20, "code": "101"}],
+            "shots": [
+                {"id": 301, "code": "PROJA_101_010", "sequence_id": 20, "priority": 0},
+                {"id": 302, "code": "PROJA_101_020", "sequence_id": 20, "priority": 1},
+            ],
+        }
+
+        def fake_find(proj_name, shot_code, context="studio"):
+            find_calls["n"] += 1
+            if proj_name == "BROKEN":
+                raise mod.ShotSyncCliError("network down")
+            return (
+                {"id": 10, "name": proj_name},
+                {"id": 301, "code": "PROJA_101_010", "sg_prioridad": None},
+                [],
+                inspect_data,
+            )
+
+        mgr = mod.ShotSyncPriorityManager(context_mode="studio")
+        with mock.patch.object(mod, "sp_find_shot_and_tasks", side_effect=fake_find):
+            s1 = mgr.find_shot("PROJA", "PROJA_101_010")
+            s2 = mgr.find_shot("PROJA", "PROJA_101_020")
+            s_err = mgr.find_shot("BROKEN", "BROKEN_101_010")
+        self.assertEqual(s1["id"], 301)
+        self.assertEqual(s2["id"], 302)
+        self.assertEqual(s2["sg_prioridad"], "high")
+        self.assertEqual(find_calls["n"], 2)  # 1 para PROJA (cacheado para s2), 1 para BROKEN
+        self.assertIsNone(s_err)
+        self.assertIn("network down", mgr.last_find_error)
+
+    def test_triple_check_propagates_inspect_error_for_sequences(self):
+        from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import ShotSyncCliError
+
+        def fake_run(action, payload=None, context="studio", **kwargs):
+            if action == "project.list":
+                return ShotSyncCommandResult(ok=True, action=action, data={"projects": [{"id": 10, "name": "PROJA"}]})
+            if action == "project.triple_check_snapshot":
+                return ShotSyncCommandResult(
+                    ok=True,
+                    action=action,
+                    data={
+                        "project": {"id": 10, "name": "PROJA"},
+                        "shots": [{"id": 301, "code": "PROJA_101_010", "sequence_id": 20, "status": "progre"}],
+                        "tasks": [],
+                        "versions": [],
+                    },
+                )
+            if action == "project.inspect":
+                raise ShotSyncCliError("inspect timeout")
+            return ShotSyncCommandResult(ok=True, action=action, data={})
+
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=fake_run):
+            with self.assertRaises(ShotSyncCliError):
+                tc_core.fetch_shotsync_project("PROJA", lambda c: "comp")
 
     def test_update_thumb_workers_use_download_media_and_upload_file(self):
         mod = _load_module("update_thumb_sp", S3_DIR / "LGA_NKS_Flow_UpdateThumb.py")
@@ -888,6 +1060,7 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             "Path": Path,
             "Style": ui_mod.Style,
             "QtCore": sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].QtCore,
+            "is_widget_alive": sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].is_widget_alive,
             "BACKEND_PIPESYNC": ctx_profile.BACKEND_PIPESYNC,
             "BACKEND_SHOTSYNC": ctx_profile.BACKEND_SHOTSYNC,
             "get_backend_mode": ctx_profile.get_backend_mode,
@@ -902,7 +1075,12 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             "show_warning": lambda *a, **k: None,
             "debug_print": lambda *a, **k: None,
             "set_custom_tooltip": lambda widget, text, *a, **k: widget.setToolTip(text),
-            "TOOLTIPS": {"ctx_client": "Client", "ctx_studio": "Studio"},
+            "TOOLTIPS": {
+                "ctx_client": "Client",
+                "ctx_studio": "Studio",
+                "backend_pipesync": "Usar PipeSync (Flow / ShotGrid)",
+                "backend_shotsync": "Usar ShotSync (ShotReview)",
+            },
         }
         for method_name in (
             "_refresh_context_toggle",
@@ -952,20 +1130,110 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
         self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
         self.assertIn("ShotSync", self.ini_path.read_text(encoding="utf-8"))
 
-        # Al cambiar contexto a client, se fuerza PipeSync y se deshabilita ShotSync con tooltip claro
+        # Al cambiar contexto a client, se fuerza PipeSync y se oculta el toggle sin textos de Client
         self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         p._refresh_context_toggle()
         self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
+        self.assertFalse(p.backend_toggle_widget.isVisible())
+        self.assertFalse(p.backend_pipesync_btn.isEnabled())
         self.assertFalse(p.backend_shotsync_btn.isEnabled())
-        self.assertIn("Client", p.backend_shotsync_btn.toolTip())
+        self.assertNotIn("#555555", p.backend_shotsync_btn.styleSheet())
+        self.assertNotIn("Client", p.backend_shotsync_btn.toolTip())
 
-        # Tambien cuando GET_NORMAL_PIPESYNC_LOGIN no es Lega, PipeSync|ShotSync sigue visible
+        # Al volver a studio, el toggle vuelve a mostrarse con tooltips propios
+        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
+        p._refresh_context_toggle()
+        self.assertTrue(p.backend_toggle_widget.isVisible())
+        self.assertTrue(p.backend_shotsync_btn.isEnabled())
+        self.assertIn("ShotSync", p.backend_shotsync_btn.toolTip())
+
+        # Tambien cuando GET_NORMAL_PIPESYNC_LOGIN no es Lega, PipeSync|ShotSync sigue visible en studio
         p2 = DummyPanel()
         with mock.patch.object(ui_mod, "GET_NORMAL_PIPESYNC_LOGIN", lambda: "artista@wanka.tv"):
             ctx_w2 = ui_mod.UIManager._build_context_toggle(p2)
             be_w2 = ui_mod.UIManager._build_backend_toggle(p2)
         self.assertIsNone(ctx_w2)
         self.assertIsNotNone(be_w2)
+
+    def test_shot_info_refresh_worker_alignment_cancel_and_refresh_error(self):
+        import json as _json
+
+        mod = _load_module("shot_info_refresh_sp", REV_DIR / "LGA_NKS_Flow_Shot_info.py")
+        with tempfile.TemporaryDirectory() as tmp:
+            db_path = Path(tmp) / "pipesync.db"
+            conn = sqlite3.connect(str(db_path))
+            conn.execute(
+                "CREATE TABLE version_notes (id INTEGER PRIMARY KEY, note_sg_id INTEGER, attachment_info TEXT)"
+            )
+            conn.execute(
+                "INSERT INTO version_notes VALUES (1, 100, ?)",
+                (
+                    _json.dumps(
+                        [
+                            {"name": "annot_0010.jpg", "url": "/m/fail"},
+                            {"name": "annot_0020.jpg", "url": "/m/ok"},
+                        ]
+                    ),
+                ),
+            )
+            conn.execute("INSERT INTO version_notes VALUES (2, 200, '')")
+            conn.commit()
+            conn.close()
+
+            # 1) Primer attachment falla (vacio/error), segundo ok -> updated_info alineado 1:1 con downloaded_paths
+            results = []
+            errors = []
+
+            def fake_dl(url, dest, context="studio"):
+                if url == "/m/ok":
+                    Path(dest).write_bytes(b"jpgbytes")
+                else:
+                    Path(dest).write_bytes(b"")  # 0 bytes -> debe contar como fallido
+
+            with mock.patch(
+                "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command",
+                return_value=ShotSyncCommandResult(ok=True, action="media.refresh_passes", data={}),
+            ), mock.patch(
+                "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.download_media",
+                side_effect=fake_dl,
+            ):
+                w = mod.ShotSyncRefreshNoteAttachmentsWorker(1, str(db_path), cache_dir=tmp)
+                w.signals.result_ready.connect(lambda r: results.append(r))
+                w.signals.error.connect(lambda e, nid: errors.append((e, nid)))
+                w.run()
+            self.assertEqual(errors, [])
+            self.assertEqual(len(results), 1)
+            self.assertEqual(results[0]["status"], "partial")
+            self.assertEqual(results[0]["failed_count"], 1)
+            self.assertEqual(len(results[0]["local_attachment_paths"]), 1)
+            self.assertEqual(len(results[0]["attachment_info"]), 1)
+            self.assertEqual(results[0]["attachment_info"][0]["name"], "annot_0020.jpg")
+
+            # 2) Sin attachments locales y media.refresh_passes falla -> emite error (NO no_attachments)
+            results.clear()
+            errors.clear()
+            with mock.patch(
+                "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command",
+                side_effect=RuntimeError("server 503"),
+            ):
+                w2 = mod.ShotSyncRefreshNoteAttachmentsWorker(2, str(db_path), cache_dir=tmp)
+                w2.signals.result_ready.connect(lambda r: results.append(r))
+                w2.signals.error.connect(lambda e, nid: errors.append((e, nid)))
+                w2.run()
+            self.assertEqual(results, [])
+            self.assertEqual(len(errors), 1)
+            self.assertIn("503", errors[0][0])
+
+            # 3) Cancelado antes de correr -> no emite ni result ni error
+            results.clear()
+            errors.clear()
+            w3 = mod.ShotSyncRefreshNoteAttachmentsWorker(1, str(db_path), cache_dir=tmp)
+            w3.cancel()
+            w3.signals.result_ready.connect(lambda r: results.append(r))
+            w3.signals.error.connect(lambda e, nid: errors.append((e, nid)))
+            w3.run()
+            self.assertEqual(results, [])
+            self.assertEqual(errors, [])
 
 
 if __name__ == "__main__":

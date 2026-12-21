@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.01 | Lega
+  LGA_NKS_ShotSyncCli v1.02 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,8 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.02: Cache de --session-info subida a 30s con cache negativo corto de 5s
+         para cortar cascadas en hilo UI, y newline='\n' al escribir payload temp.
   v1.01: Lee `ShotSync.json` del registro compartido LGA (macOS y Windows),
          normaliza rutas Windows con `ntpath` para compatibilidad multiplataforma
          y suma rutas de instalacion estandar en Windows.
@@ -34,10 +36,12 @@ DEFAULT_SHOTREVIEW_URL = "https://shotsync.wanka.tv"
 ENV_SHOTSYNC_EXE = "SHOTSYNC_EXE"
 VALID_UPLOAD_KINDS = ("thumb", "slate_frame", "attachment")
 _CMDLINE_PAYLOAD_LIMIT = 6000
-_SESSION_CACHE_TTL_SEC = 10.0
+_SESSION_CACHE_TTL_SEC = 30.0
+_SESSION_ERROR_TTL_SEC = 5.0
 
 _session_cache_lock = threading.Lock()
-_session_cache: Dict[Tuple[str, str], Tuple[float, "ShotSyncSessionInfo"]] = {}
+_session_cache = {}  # type: Dict[Tuple[str, str], Tuple[float, "ShotSyncSessionInfo"]]
+_session_error_cache = {}  # type: Dict[Tuple[str, str], Tuple[float, ShotSyncCliError]]
 
 
 class ShotSyncCliError(RuntimeError):
@@ -299,6 +303,7 @@ def invalidate_session_cache() -> None:
     """Limpia la cache en memoria de `--session-info`."""
     with _session_cache_lock:
         _session_cache.clear()
+        _session_error_cache.clear()
 
 
 def _parse_json_stdout(stdout_text: str, stderr_text: str = "", action: str = "") -> Dict[str, Any]:
@@ -438,17 +443,30 @@ def get_session_info(
             if cached and (now - cached[0]) < _SESSION_CACHE_TTL_SEC:
                 info = cached[1]
                 return info.to_dict() if as_dict else info
+            cached_err = _session_error_cache.get(cache_key)
+            if cached_err and (now - cached_err[0]) < _SESSION_ERROR_TTL_SEC:
+                raise cached_err[1]
 
-    _rc, raw = _run_shotsync_process(
-        ["--session-info", "--context", norm_ctx],
-        timeout_sec=max(5.0, float(timeout_ms) / 1000.0 + 3.0),
-        exe_path=resolved_exe,
-        run_fn=run_fn,
-        action="session_info",
-    )
+    try:
+        _rc, raw = _run_shotsync_process(
+            ["--session-info", "--context", norm_ctx],
+            timeout_sec=max(5.0, float(timeout_ms) / 1000.0 + 3.0),
+            exe_path=resolved_exe,
+            run_fn=run_fn,
+            action="session_info",
+        )
+    except ShotSyncCliError as exc:
+        if run_fn is None:
+            with _session_cache_lock:
+                _session_error_cache[cache_key] = (time.monotonic(), exc)
+                if force_refresh:
+                    _session_cache.pop(cache_key, None)
+        raise
+
     info = ShotSyncSessionInfo.from_dict(raw)
     if run_fn is None:
         with _session_cache_lock:
+            _session_error_cache.pop(cache_key, None)
             _session_cache[cache_key] = (time.monotonic(), info)
     return info.to_dict() if as_dict else info
 
@@ -488,7 +506,7 @@ def run_command(
         if len(payload_str) > _CMDLINE_PAYLOAD_LIMIT:
             fd, temp_payload_path = tempfile.mkstemp(prefix="LGA_ShotSyncCmd_", suffix=".json")
             os.close(fd)
-            with open(temp_payload_path, "w", encoding="utf-8") as handle:
+            with open(temp_payload_path, "w", encoding="utf-8", newline="\n") as handle:
                 handle.write(payload_str)
             args.extend(["--payload", temp_payload_path])
         else:

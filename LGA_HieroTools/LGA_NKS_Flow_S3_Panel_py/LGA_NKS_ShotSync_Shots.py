@@ -1,12 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Shots v1.00 | Lega
+  LGA_NKS_ShotSync_Shots v1.01 | Lega
 
   Manager equivalente a `ShotGridManager` (Create Shot y Modify Shot)
   para operar contra ShotSync CLI (`ShotSync.exe --cmd` / `--upload-file`)
   sin `shotgun_api3`.
 
+  v1.01: Verifica resultado de carpetas (y shot_base_path None), separa
+         errores de task.create y task.set_people, protege sequence.ensure,
+         sp_find_shot_and_tasks e _inspect post-creacion, y usa status='error'
+         antes de intentar escribir el shot.
+  v1.00: Implementacion inicial.
 ____________________________________________________________________
 """
 
@@ -17,11 +22,13 @@ try:
     from LGA_NKS_Flow_CreateShot_Folders import (
         calculate_shot_base_path,
         create_folders_for_shot_tasks,
+        folder_summary_has_results,
     )
 except ImportError:
     from LGA_NKS_Flow_S3_Panel_py.LGA_NKS_Flow_CreateShot_Folders import (
         calculate_shot_base_path,
         create_folders_for_shot_tasks,
+        folder_summary_has_results,
     )
 
 try:
@@ -68,6 +75,7 @@ class ShotSyncShotManager:
         self.sg = self  # truthiness check usado por callers de Create/ModifyShot
         self.last_create_result: Optional[Dict[str, Any]] = None
         self.last_resolved_reviewer_ids: List[int] = []
+        self._last_created_tasks: List[Dict[str, Any]] = []
         self._project_cache: Dict[str, Dict[str, Any]] = {}
         self._inspect_cache: Dict[int, Dict[str, Any]] = {}
         self._shot_project_map: Dict[int, int] = {}
@@ -213,10 +221,25 @@ class ShotSyncShotManager:
         file_path: Optional[str] = None,
         approved_sequence_keys=None,
     ) -> Tuple[Optional[Dict[str, Any]], List[Dict[str, Any]], bool]:
-        project, shot, tasks, inspect_data = sp_find_shot_and_tasks(
-            project_name, shot_code, context=self.context_mode
-        )
+        self.last_create_result = None
+        try:
+            project, shot, tasks, inspect_data = sp_find_shot_and_tasks(
+                project_name, shot_code, context=self.context_mode
+            )
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error buscando shot '{shot_code}': {exc}")
+            self.last_create_result = {
+                "status": "error",
+                "errors": [str(exc)],
+                "flags": {"shot_write_attempted": False},
+            }
+            return None, [], False
         if not project:
+            self.last_create_result = {
+                "status": "error",
+                "errors": [f"Proyecto '{project_name}' no encontrado en ShotSync."],
+                "flags": {"shot_write_attempted": False},
+            }
             return None, [], False
         pid = int(project["id"])
         self._project_cache[_norm_text(project_name)] = project
@@ -240,7 +263,13 @@ class ShotSyncShotManager:
         )
         if not created_shot:
             return None, [], False
-        created_tasks = self.find_tasks_for_shot(int(created_shot["id"]))
+        try:
+            created_tasks = self.find_tasks_for_shot(int(created_shot["id"]))
+        except ShotSyncCliError as exc:
+            self._log(
+                f"[ShotSync] Shot '{shot_code}' creado, pero fallo refrescar sus tasks: {exc}"
+            )
+            created_tasks = list(self._last_created_tasks)
         return created_shot, created_tasks, True
 
     def find_tasks_for_shot(self, shot_id: int, shot_config=None) -> List[Dict[str, Any]]:
@@ -418,19 +447,31 @@ class ShotSyncShotManager:
         try:
             res = sp_run_command("task.create", payload, context=self.context_mode)
             task_id = int(res.data.get("id") or 0)
+        except ShotSyncCliError as exc:
+            self._log(f"[ShotSync] Error creando task '{task_name}': {exc}")
+            return False
+
+        if task_id <= 0:
+            self._log(f"[ShotSync] task.create no devolvio un ID valido para '{task_name}'.")
+            return False
+
+        task_result: Dict[str, Any] = {"type": "Task", "id": task_id, "content": task_name}
+        try:
             reviewer_ids = self._resolve_reviewer_ids(
                 int(project_id), task_config.get("reviewers", {})
             )
-            if task_id > 0 and reviewer_ids:
+            if reviewer_ids:
                 sp_run_command(
                     "task.set_people",
                     {"task_id": task_id, "reviewer_ids": reviewer_ids},
                     context=self.context_mode,
                 )
-            return {"type": "Task", "id": task_id, "content": task_name}
         except ShotSyncCliError as exc:
-            self._log(f"[ShotSync] Error creando task '{task_name}': {exc}")
-            return False
+            self._log(
+                f"[ShotSync] Task '{task_name}' creada (id={task_id}), pero fallo asignar reviewers: {exc}"
+            )
+            task_result["_reviewers_error"] = str(exc)
+        return task_result
 
     def create_shot(
         self,
@@ -441,10 +482,11 @@ class ShotSyncShotManager:
         file_path: Optional[str] = None,
         approved_sequence_keys=None,
     ) -> Optional[Dict[str, Any]]:
+        self._last_created_tasks = []
         self.last_create_result = {
             "status": "complete",
             "errors": [],
-            "flags": {"shot_write_attempted": False},
+            "flags": {"shot_write_attempted": False, "thumbnail_failed": False},
         }
         pid = int(project_id)
         seq_name = (
@@ -452,11 +494,17 @@ class ShotSyncShotManager:
             or shot_config.get("sequence_name")
         )
         if not seq_name:
-            self.last_create_result["status"] = "partial"
+            self.last_create_result["status"] = "error"
             self.last_create_result["errors"].append("No se pudo determinar la Sequence.")
             return None
 
-        inspect_data = self._inspect(pid)
+        try:
+            inspect_data = self._inspect(pid)
+        except ShotSyncCliError as exc:
+            self.last_create_result["status"] = "error"
+            self.last_create_result["errors"].append(str(exc))
+            return None
+
         seq_row = next(
             (sq for sq in (inspect_data.get("sequences") or []) if _norm_text(sq.get("code")) == _norm_text(seq_name)),
             None,
@@ -466,17 +514,30 @@ class ShotSyncShotManager:
         else:
             approved = approved_sequence_keys or set()
             if (pid, seq_name) not in approved:
-                self.last_create_result["status"] = "partial"
+                self.last_create_result["status"] = "error"
                 self.last_create_result["errors"].append(
                     f"Sequence '{seq_name}' no fue confirmada para creación."
                 )
                 return None
-            seq_res = sp_run_command(
-                "sequence.ensure",
-                {"project_id": pid, "code": seq_name},
-                context=self.context_mode,
-            )
-            sequence_id = int(seq_res.data.get("id") or 0)
+            try:
+                seq_res = sp_run_command(
+                    "sequence.ensure",
+                    {"project_id": pid, "code": seq_name},
+                    context=self.context_mode,
+                )
+                sequence_id = int(seq_res.data.get("id") or 0)
+            except ShotSyncCliError as exc:
+                self.last_create_result["status"] = "error"
+                self.last_create_result["errors"].append(
+                    f"Error asegurando Sequence '{seq_name}': {exc}"
+                )
+                return None
+            if sequence_id <= 0:
+                self.last_create_result["status"] = "error"
+                self.last_create_result["errors"].append(
+                    f"ShotSync no devolvio ID para la Sequence '{seq_name}'."
+                )
+                return None
 
         shot_payload: Dict[str, Any] = {
             "project_id": pid,
@@ -513,6 +574,13 @@ class ShotSyncShotManager:
             )
             if created_task:
                 enabled_task_names.append(task_name)
+                if isinstance(created_task, dict):
+                    self._last_created_tasks.append(created_task)
+                    if created_task.get("_reviewers_error"):
+                        self.last_create_result["status"] = "partial"
+                        self.last_create_result["errors"].append(
+                            f"Error asignando reviewers en task '{task_name}': {created_task['_reviewers_error']}"
+                        )
             else:
                 self.last_create_result["status"] = "partial"
                 self.last_create_result["errors"].append(f"Error creando task '{task_name}'.")
@@ -520,18 +588,46 @@ class ShotSyncShotManager:
         if thumbnail_path and os.path.isfile(thumbnail_path):
             if not self.upload_thumbnail("Shot", shot_id, thumbnail_path):
                 self.last_create_result["status"] = "partial"
+                self.last_create_result["flags"]["thumbnail_failed"] = True
                 self.last_create_result["errors"].append("No se pudo subir el thumbnail.")
 
         if file_path and enabled_task_names:
             try:
                 shot_base_path = calculate_shot_base_path(file_path)
                 if shot_base_path:
-                    create_folders_for_shot_tasks(shot_base_path, enabled_task_names)
+                    folder_result, _folder_logs = create_folders_for_shot_tasks(
+                        shot_base_path, enabled_task_names
+                    )
+                    if not folder_summary_has_results(folder_result):
+                        failed_folders = (
+                            folder_result.get("failed")
+                            if isinstance(folder_result, dict)
+                            else None
+                        )
+                        detail = (
+                            f": {', '.join(str(f) for f in failed_folders[:3])}"
+                            if failed_folders
+                            else ""
+                        )
+                        self.last_create_result["status"] = "partial"
+                        self.last_create_result["errors"].append(
+                            f"Task folders could not be created{detail}."
+                        )
+                else:
+                    self.last_create_result["status"] = "partial"
+                    self.last_create_result["errors"].append(
+                        "No se pudo calcular la ruta base del shot para crear carpetas."
+                    )
             except Exception as exc:
                 self.last_create_result["status"] = "partial"
                 self.last_create_result["errors"].append(f"Error creando carpetas: {exc}")
 
-        self._inspect(pid, refresh=True)
+        try:
+            self._inspect(pid, refresh=True)
+        except ShotSyncCliError as exc:
+            self._log(
+                f"[ShotSync] Shot '{shot_code}' creado, pero fallo refrescar el snapshot del proyecto: {exc}"
+            )
         return {
             "type": "Shot",
             "id": shot_id,

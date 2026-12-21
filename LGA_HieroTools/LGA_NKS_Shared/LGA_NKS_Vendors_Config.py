@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Vendors_Config v1.00 | Lega
+  LGA_NKS_Vendors_Config v1.01 | Lega
 
   Vendor codes por proyecto para HieroTools.
 
@@ -25,6 +25,9 @@ ____________________________________________________________________
   Usado por runtime activo:
   - LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py
 
+  v1.01: Aplica el debounce de 2s por (contexto, backend) en memoria antes de
+         llamar get_pipesync_db_path() y evita devolver cache del backend
+         anterior si falla la lectura de la DB nueva.
   v1.00: Version inicial.
 ____________________________________________________________________
 
@@ -36,9 +39,16 @@ import sqlite3
 import time
 
 try:
+    from LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
+except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
+    from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
+
+try:
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+
+_DEFAULT_GET_PIPESYNC_DB_PATH = get_pipesync_db_path
 
 STATS_DB_FILENAME = "pipesync_stats.db"
 
@@ -49,6 +59,7 @@ STATS_DB_FILENAME = "pipesync_stats.db"
 _cache_vendors = None
 _cache_stamp = None
 _cache_db_path = None
+_cache_backend_key = None
 _cache_checked_at = None
 
 # Cada cuanto, como maximo, se vuelve a mirar el estado de la DB. Sin esto, el
@@ -62,6 +73,9 @@ _STAMP_TTL_SEGUNDOS = 2.0
 def get_vendors_db_path():
     """Ruta a la pipesync_stats.db del contexto activo (studio o client)."""
     return get_pipesync_db_path(STATS_DB_FILENAME)
+
+
+_DEFAULT_GET_VENDORS_DB_PATH = get_vendors_db_path
 
 
 def _db_stamp(db_path):
@@ -117,7 +131,7 @@ def _extraer_vendors(settings_json):
     return vendors
 
 
-def _load_vendors_uncached():
+def _load_vendors_uncached(db_path=None):
     """
     Lee la DB y devuelve (vendors, leyo_ok).
 
@@ -128,7 +142,8 @@ def _load_vendors_uncached():
     la DB. El sintoma seria exactamente el bug que este modulo vino a arreglar,
     y sin ningun aviso.
     """
-    db_path = get_vendors_db_path()
+    if db_path is None:
+        db_path = get_vendors_db_path()
     if not os.path.exists(db_path):
         # No es un error: PipeSync todavia no sincronizo en esta maquina. Se
         # cachea, porque el stamp cambia solo con que aparezca el archivo.
@@ -170,13 +185,28 @@ def load_project_vendors():
     Un proyecto sin vendors configurados aparece con lista vacia; un proyecto que
     no esta en la DB no aparece. Esa diferencia importa: ver get_vendor_codes().
     """
-    global _cache_vendors, _cache_stamp, _cache_db_path, _cache_checked_at
+    global _cache_vendors, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
+
+    backend_key = (get_context_mode(), get_backend_mode())
+    ahora = time.monotonic()
+    uses_default_resolver = (
+        get_pipesync_db_path is _DEFAULT_GET_PIPESYNC_DB_PATH
+        and get_vendors_db_path is _DEFAULT_GET_VENDORS_DB_PATH
+    )
+    if (
+        uses_default_resolver
+        and _cache_vendors is not None
+        and _cache_checked_at is not None
+        and backend_key == _cache_backend_key
+        and (ahora - _cache_checked_at) < _STAMP_TTL_SEGUNDOS
+    ):
+        return _cache_vendors
 
     db_path = get_vendors_db_path()
-    ahora = time.monotonic()
     if (
         _cache_vendors is not None
         and _cache_checked_at is not None
+        and backend_key == _cache_backend_key
         and db_path == _cache_db_path
         and (ahora - _cache_checked_at) < _STAMP_TTL_SEGUNDOS
     ):
@@ -184,29 +214,38 @@ def load_project_vendors():
 
     _cache_checked_at = ahora
     stamp = _db_stamp(db_path)
-    if _cache_vendors is not None and db_path == _cache_db_path and stamp == _cache_stamp:
+    if (
+        _cache_vendors is not None
+        and backend_key == _cache_backend_key
+        and db_path == _cache_db_path
+        and stamp == _cache_stamp
+    ):
         return _cache_vendors
 
-    vendors, leyo_ok = _load_vendors_uncached()
+    vendors, leyo_ok = _load_vendors_uncached(db_path=db_path)
     if not leyo_ok:
         # Lectura fallida: se devuelve lo que haya (o vacio) SIN cachear, asi el
-        # proximo llamado reintenta en vez de quedarse pegado al error. Tambien
-        # se limpia el debounce, para que el reintento no espere el TTL.
+        # proximo llamado reintenta en vez de quedarse pegado al error. Si cambio
+        # el backend o la DB, nunca se devuelven datos cacheados del backend anterior.
         _cache_checked_at = None
+        if db_path != _cache_db_path or backend_key != _cache_backend_key:
+            return {}
         return _cache_vendors if _cache_vendors is not None else {}
 
     _cache_vendors = vendors
     _cache_stamp = stamp
     _cache_db_path = db_path
+    _cache_backend_key = backend_key
     return _cache_vendors
 
 
 def refresh_vendors_cache():
     """Fuerza la relectura de la DB en la proxima consulta."""
-    global _cache_vendors, _cache_stamp, _cache_db_path, _cache_checked_at
+    global _cache_vendors, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
     _cache_vendors = None
     _cache_stamp = None
     _cache_db_path = None
+    _cache_backend_key = None
     _cache_checked_at = None
 
 

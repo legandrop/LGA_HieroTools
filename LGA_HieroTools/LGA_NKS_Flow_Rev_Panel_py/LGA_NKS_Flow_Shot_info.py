@@ -1,11 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Shot_info v2.07 | Lega
+  LGA_NKS_Flow_Shot_info v2.08 | Lega
 
   Imprime informacion del shot y las versiones de la task seleccionada
   (comp, roto o cleanup) en el playhead.
 
+  v2.08: ShotSyncRefreshNoteAttachmentsWorker con cancelacion y autoDelete=False,
+         guard de doble Shift+Click por nota y limpieza en closeEvent; reporta
+         errores reales de refresh_passes/mkdir/descarga vacia, mantiene
+         alineados attachment_info y local_attachment_paths y avisa si es partial.
   v2.07: WA_DeleteOnClose en GUIWindow y limpieza de referencias en
          closeEvent; _stop_previous_listener() en setup_debug_logging()
          guardando el QueueListener en logger._lga_queue_listener.
@@ -1238,27 +1242,36 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
 
     def __init__(self, note_db_id, db_path, cache_dir=None):
         super(ShotSyncRefreshNoteAttachmentsWorker, self).__init__()
+        self.setAutoDelete(False)
+        self._cancelled = False
         self.note_db_id = note_db_id
         self.db_path = db_path
         self.cache_dir = cache_dir
         self.signals = RefreshNoteAttachmentsSignals()
 
+    def cancel(self):
+        self._cancelled = True
+
     @Slot()
     def run(self):
+        if self._cancelled:
+            return
         try:
             from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
                 download_media,
                 run_command,
             )
         except ImportError as exc:
-            self.signals.error.emit(str(exc), self.note_db_id)
+            if not self._cancelled:
+                self.signals.error.emit(str(exc), self.note_db_id)
             return
 
         if not self.db_path or not os.path.exists(self.db_path):
-            self.signals.error.emit(
-                f"pipesync.db de ShotSync no encontrada: {self.db_path}",
-                self.note_db_id,
-            )
+            if not self._cancelled:
+                self.signals.error.emit(
+                    f"pipesync.db de ShotSync no encontrada: {self.db_path}",
+                    self.note_db_id,
+                )
             return
 
         note_sg_id = None
@@ -1272,13 +1285,14 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
                 (self.note_db_id,),
             ).fetchone()
             if not row:
-                self.signals.result_ready.emit(
-                    {
-                        "note_id": self.note_db_id,
-                        "status": "stale_note",
-                        "message": "La nota ya no existe en la DB local.",
-                    }
-                )
+                if not self._cancelled:
+                    self.signals.result_ready.emit(
+                        {
+                            "note_id": self.note_db_id,
+                            "status": "stale_note",
+                            "message": "La nota ya no existe en la DB local.",
+                        }
+                    )
                 return
             note_sg_id = row["note_sg_id"]
             raw_info = row["attachment_info"]
@@ -1290,7 +1304,8 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
                 except (TypeError, ValueError):
                     attachment_info = []
         except Exception as exc:
-            self.signals.error.emit(str(exc), self.note_db_id)
+            if not self._cancelled:
+                self.signals.error.emit(str(exc), self.note_db_id)
             return
         finally:
             if conn is not None:
@@ -1298,6 +1313,9 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
                     conn.close()
                 except Exception:
                     pass
+
+        if self._cancelled:
+            return
 
         if not note_sg_id:
             self.signals.result_ready.emit(
@@ -1309,6 +1327,7 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
             )
             return
 
+        refresh_err = ""
         try:
             refreshed = run_command(
                 "media.refresh_passes",
@@ -1321,12 +1340,22 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
             if isinstance(note_passes, list) and note_passes:
                 attachment_info = note_passes
         except Exception as exc:
+            refresh_err = str(exc)
             debug_print(
                 f"media.refresh_passes fallo para note_sg_id={note_sg_id}: {exc}",
                 level="warning",
             )
 
+        if self._cancelled:
+            return
+
         if not attachment_info:
+            if refresh_err:
+                self.signals.error.emit(
+                    f"No se pudieron consultar los attachments en ShotSync: {refresh_err}",
+                    self.note_db_id,
+                )
+                return
             self.signals.result_ready.emit(
                 {
                     "note_id": self.note_db_id,
@@ -1339,12 +1368,22 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
 
         base_cache = Path(self.cache_dir) if self.cache_dir else Path(self.db_path).parent
         attach_dir = base_cache / "note_attachments"
-        attach_dir.mkdir(parents=True, exist_ok=True)
+        try:
+            attach_dir.mkdir(parents=True, exist_ok=True)
+        except Exception as exc:
+            if not self._cancelled:
+                self.signals.error.emit(
+                    f"No se pudo preparar la carpeta de attachments: {exc}",
+                    self.note_db_id,
+                )
+            return
 
         downloaded_paths = []
         updated_info = []
         failed_count = 0
         for idx, entry in enumerate(attachment_info):
+            if self._cancelled:
+                return
             if not isinstance(entry, dict):
                 continue
             item = dict(entry)
@@ -1362,6 +1401,13 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
                     download_media(url, str(dest_path), context="studio")
                     if dest_path.exists() and dest_path.stat().st_size > 0:
                         downloaded_paths.append(str(dest_path))
+                        updated_info.append(item)
+                    else:
+                        failed_count += 1
+                        debug_print(
+                            f"Attachment {idx} de note {note_sg_id} quedo vacio o inexistente tras descargar.",
+                            level="warning",
+                        )
                 except Exception as exc:
                     failed_count += 1
                     debug_print(
@@ -1370,7 +1416,9 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
                     )
             else:
                 failed_count += 1
-            updated_info.append(item)
+
+        if self._cancelled:
+            return
 
         if not downloaded_paths and failed_count:
             self.signals.error.emit(
@@ -1384,6 +1432,7 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
             {
                 "note_id": self.note_db_id,
                 "status": status,
+                "failed_count": failed_count,
                 "attachment_info": updated_info,
                 "local_attachment_paths": downloaded_paths,
             }
@@ -1818,6 +1867,7 @@ class GUIWindow(QWidget):
         # reconstruirlos in-place cuando el Shift+Click sobre un thumbnail
         # trae attachments nuevos desde refresh_note_attachments.py.
         self._thumbnail_widgets_by_note = {}
+        self._active_refresh_workers = {}
         self.initUI()
 
     def initUI(self):
@@ -2114,6 +2164,14 @@ class GUIWindow(QWidget):
 
     def closeEvent(self, event):
         self._closing = True
+        for worker in list(getattr(self, "_active_refresh_workers", {}).values()):
+            if hasattr(worker, "cancel"):
+                try:
+                    worker.cancel()
+                except Exception:
+                    pass
+        if hasattr(self, "_active_refresh_workers"):
+            self._active_refresh_workers.clear()
         # Cerrar la conexión de sg_manager si existe
         if hasattr(self.hiero_ops, "sg_manager") and self.hiero_ops.sg_manager:
             self.hiero_ops.sg_manager.close()
@@ -2526,6 +2584,11 @@ class GUIWindow(QWidget):
         """Dispara el refresh de attachments de una nota desde Flow o ShotSync (Shift+Click)."""
         if not note_db_id:
             return
+        if note_db_id in getattr(self, "_active_refresh_workers", {}):
+            debug_print(
+                f"Shift+Click ignorado: ya hay un refresh en curso para note_id={note_db_id}."
+            )
+            return
 
         try:
             from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
@@ -2543,6 +2606,7 @@ class GUIWindow(QWidget):
             )
             worker.signals.result_ready.connect(self._handle_refresh_note_attachments_result)
             worker.signals.error.connect(self._handle_refresh_note_attachments_error)
+            self._active_refresh_workers[note_db_id] = worker
             QThreadPool.globalInstance().start(worker)
             return
 
@@ -2625,6 +2689,9 @@ class GUIWindow(QWidget):
 
     def _handle_refresh_note_attachments_result(self, result):
         """Slot (hilo principal): reconstruye los thumbnails de la nota con el JSON del script."""
+        note_id = result.get("note_id") if isinstance(result, dict) else None
+        if note_id is not None and hasattr(self, "_active_refresh_workers"):
+            self._active_refresh_workers.pop(note_id, None)
         if not _is_widget_alive(self) or getattr(self, "_closing", False):
             return
         if not isinstance(result, dict):
@@ -2634,7 +2701,6 @@ class GUIWindow(QWidget):
             )
             return
 
-        note_id = result.get("note_id")
         status = result.get("status")
         message = result.get("message") or ""
 
@@ -2688,9 +2754,19 @@ class GUIWindow(QWidget):
             frame_texts,
             f"Thumbnails de note_id={note_id} reconstruidos in-place (status={status}).",
         )
+        if status == "partial":
+            failed_count = int(result.get("failed_count") or 0)
+            detail_msg = (
+                f"Downloaded {len(attachment_paths)} attachment(s), but {failed_count} failed."
+                if failed_count
+                else "Some attachments could not be downloaded."
+            )
+            show_warning(self, "Partial Refresh", detail_msg)
 
     def _handle_refresh_note_attachments_error(self, error_msg, note_db_id):
         """Slot (hilo principal, misma conexion en cola que result_ready)."""
+        if note_db_id is not None and hasattr(self, "_active_refresh_workers"):
+            self._active_refresh_workers.pop(note_db_id, None)
         debug_print(
             f"Error refrescando attachments de note_id={note_db_id}: {error_msg}",
             level="error",

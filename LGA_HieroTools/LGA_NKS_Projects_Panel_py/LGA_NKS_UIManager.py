@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_UIManager v1.10 | Lega
+  LGA_NKS_UIManager v1.11 | Lega
 
   Gestor de interfaz de usuario para el panel de proyectos LGA.
   Centraliza creación de widgets, conexión de señales, y manejo de eventos.
 
+  v1.11: Toggle PipeSync | ShotSync sin WA_AlwaysShowToolTips ni lambdas
+         en setup_connections(); se oculta en modo client desde el panel.
   v1.10: Los tooltips del panel usan el de los botones de los otros paneles
          en version neutra (create_neutral_tooltip_stylesheet: padding 4,
          radio 3, borde 1). Style.TOOLTIP, con 12 px de padding, quedaba
@@ -395,13 +397,14 @@ class UIManager:
             btn.setCursor(QtCore.Qt.PointingHandCursor)
             btn.setFlat(True)
             btn.setMinimumHeight(22)
-            btn.setAttribute(Qt.WA_AlwaysShowToolTips, True)
         h.addWidget(panel.backend_pipesync_btn)
         h.addWidget(panel.backend_shotsync_btn)
 
         panel.backend_toggle_widget = container
         if hasattr(panel, "_refresh_backend_toggle"):
             panel._refresh_backend_toggle()
+        elif GET_CONTEXT_MODE and GET_CONTEXT_MODE() == "client":
+            container.setVisible(False)
         return container
 
     @staticmethod
@@ -422,8 +425,10 @@ class UIManager:
         backend_pipesync_btn = getattr(panel, "backend_pipesync_btn", None)
         backend_shotsync_btn = getattr(panel, "backend_shotsync_btn", None)
         if backend_pipesync_btn is not None and backend_shotsync_btn is not None:
-            backend_pipesync_btn.clicked.connect(lambda: panel.set_backend_mode("pipesync"))
-            backend_shotsync_btn.clicked.connect(lambda: panel.set_backend_mode("shotsync"))
+            if hasattr(panel, "_on_backend_pipesync_clicked"):
+                backend_pipesync_btn.clicked.connect(panel._on_backend_pipesync_clicked)
+            if hasattr(panel, "_on_backend_shotsync_clicked"):
+                backend_shotsync_btn.clicked.connect(panel._on_backend_shotsync_clicked)
 
     @staticmethod
     def eventFilter(panel, obj, event):

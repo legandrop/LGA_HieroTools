@@ -521,6 +521,92 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
         ctx_sw.notify_backend_change("pipesync")
         self.assertEqual(calls_b, ["shotsync"])
 
+    def test_session_info_negative_cache_blocks_error_cascade(self):
+        sp_cli.invalidate_session_cache()
+        calls = {"n": 0}
+
+        def failing_proc(*args, **kwargs):
+            calls["n"] += 1
+            raise sp_cli.ShotSyncCliError("timeout", action="session_info", error_code="timeout")
+
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
+             mock.patch.object(sp_cli, "_run_shotsync_process", side_effect=failing_proc):
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_info(context="studio", force_refresh=False)
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_info(context="studio", force_refresh=False)
+            self.assertEqual(calls["n"], 1)
+
+            # force_refresh ignora el cache negativo y reintenta
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_info(context="studio", force_refresh=True)
+            self.assertEqual(calls["n"], 2)
+        sp_cli.invalidate_session_cache()
+
+    def test_preflight_reuses_session_paths_and_avoids_extra_calls_on_error(self):
+        sp_cache = Path(self.tmp.name) / "sp_preflight_cache"
+        sp_cache.mkdir(parents=True, exist_ok=True)
+        db_file = sp_cache / "pipesync.db"
+        db_file.write_bytes(b"sqlite")
+        stats_file = sp_cache / "pipesync_stats.db"
+        stats_file.write_bytes(b"sqlite")
+
+        rich_session = sp_cli.ShotSyncSessionInfo(
+            ok=True,
+            has_session=True,
+            device_approved=True,
+            db_path=str(db_file),
+            stats_db_path=str(stats_file),
+            cache_dir=str(sp_cache),
+        )
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
+             mock.patch.object(sp_cli, "get_session_info", return_value=rich_session), \
+             mock.patch.object(ps_preflight, "get_pipesync_db_path") as db_path_mock:
+            ok, msg, st = ps_preflight.validate_pull_preflight()
+            self.assertTrue(ok, msg)
+            db_path_mock.assert_not_called()
+            self.assertEqual(os.path.normpath(st["db_path"]), os.path.normpath(str(db_file)))
+            self.assertEqual(os.path.normpath(st["stats_db_path"]), os.path.normpath(str(stats_file)))
+
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
+             mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotSyncCliError("down")), \
+             mock.patch.object(ps_preflight, "get_pipesync_db_path") as db_path_mock:
+            ok, msg, st = ps_preflight.validate_push_preflight()
+            self.assertFalse(ok)
+            self.assertIn("down", msg)
+            db_path_mock.assert_not_called()
+
+    def test_config_caches_do_not_leak_previous_backend_data_on_read_error(self):
+        db1 = Path(self.tmp.name) / "ok_stats.db"
+        db_bad = Path(self.tmp.name) / "corrupt_stats.db"
+        conn = sqlite3.connect(str(db1))
+        conn.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, project_name TEXT)")
+        conn.execute("CREATE TABLE project_settings_cache (project_id INTEGER PRIMARY KEY, settings_json TEXT)")
+        conn.execute("INSERT INTO projects VALUES (1, 'PROJA')")
+        conn.execute(
+            "INSERT INTO project_settings_cache VALUES (1, ?)",
+            (json.dumps({"vendors": ["VND1"], "color_management": {"enabled": True, "workspace": "acescg"}, "vendor_colors": {"VND1": "#112233"}}),),
+        )
+        conn.commit()
+        conn.close()
+        db_bad.write_bytes(b"not-a-valid-sqlite-database")
+
+        active = [str(db1)]
+        with mock.patch.object(vendors_cfg, "get_pipesync_db_path", side_effect=lambda *a, **k: active[0]), \
+             mock.patch.object(cm_cfg, "get_pipesync_db_path", side_effect=lambda *a, **k: active[0]), \
+             mock.patch.object(vendor_colors_cfg, "get_pipesync_db_path", side_effect=lambda *a, **k: active[0]):
+            vendors_cfg.refresh_vendors_cache()
+            cm_cfg.refresh_cache()
+            vendor_colors_cfg.refresh_vendor_colors_cache()
+            self.assertEqual(vendors_cfg.get_vendor_codes("PROJA"), {"VND1"})
+            self.assertEqual(cm_cfg.get_color_management("PROJA")["workspace"], "acescg")
+            self.assertEqual(vendor_colors_cfg.find_vendor_color("VND1", "PROJA"), "#112233")
+
+            active[0] = str(db_bad)
+            self.assertEqual(vendors_cfg.get_vendor_codes("PROJA"), set())
+            self.assertIsNone(cm_cfg.get_color_management("PROJA"))
+            self.assertIsNone(vendor_colors_cfg.find_vendor_color("VND1", "PROJA"))
+
 
 if __name__ == "__main__":
     unittest.main()

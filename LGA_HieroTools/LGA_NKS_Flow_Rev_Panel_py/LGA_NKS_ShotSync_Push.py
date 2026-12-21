@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Push v1.00 | Lega
+  LGA_NKS_ShotSync_Push v1.01 | Lega
 
   Ejecutor de operaciones de Flow Push para el backend `ShotSync`
   (`ShotSync.exe --cmd` y `--upload-file`), sin `shotgun_api3`.
@@ -9,6 +9,11 @@ ____________________________________________________________________
   Devuelve exactamente el mismo contrato de diccionarios que
   `LGA_NKS_Flow_Push_connector.py` espera en `LGA_NKS_Flow_Push.py`.
 
+  v1.01: _extract_version_number toma el ultimo _vN; _filter_versions soporta
+         _cmp_ y TASK_NAME_ALIASES; _pick_version no salta al listado sin
+         filtrar si el stream ya tenia versiones y valida expected_code en
+         coincidencia unica.
+  v1.00: Implementacion inicial.
 ____________________________________________________________________
 """
 
@@ -18,6 +23,7 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from LGA_NKS_Shared.LGA_NKS_Flow_NamingUtils import (
+    TASK_NAME_ALIASES,
     clean_base_name,
     extract_project_name,
     extract_project_name_from_path,
@@ -63,10 +69,10 @@ _FLOW_TO_SHOTREVIEW_SUBMISSION = {
 
 
 def _extract_version_number(code: str) -> Optional[int]:
-    match = re.search(r"_v(\d+)", str(code or ""), re.IGNORECASE)
-    if match:
+    matches = re.findall(r"_v(\d+)", str(code or ""), re.IGNORECASE)
+    if matches:
         try:
-            return int(match.group(1))
+            return int(matches[-1])
         except ValueError:
             return None
     return None
@@ -89,12 +95,12 @@ def _extract_frame_number_from_path(image_path: str) -> Optional[int]:
 def _parse_clip_context(base_name: str, original_file_name: Optional[str], file_path: Optional[str]):
     base_for_detection = base_name or ""
     if original_file_name:
-        version_match = re.search(r"_v(\d+)", original_file_name)
-        if version_match and not any(
-            part.startswith("v") and part[1:].isdigit()
+        version_matches = re.findall(r"_v(\d+)", str(original_file_name), re.IGNORECASE)
+        if version_matches and not any(
+            part.lower().startswith("v") and part[1:].isdigit()
             for part in base_for_detection.split("_")
         ):
-            base_for_detection = f"{base_for_detection}{version_match.group(0)}"
+            base_for_detection = f"{base_for_detection}_v{version_matches[-1]}"
 
     project_name = extract_project_name_from_path(file_path) if file_path else None
     if not project_name:
@@ -117,12 +123,41 @@ def _parse_clip_context(base_name: str, original_file_name: Optional[str], file_
     }
 
 
+def _task_filter_tokens(token: Optional[str]) -> List[str]:
+    norm = str(token or "").strip().lower()
+    if not norm:
+        return []
+    canonical = str(TASK_NAME_ALIASES.get(norm, norm)).strip().lower()
+    tokens: List[str] = []
+    for candidate in (norm, canonical):
+        tok = f"_{candidate}_"
+        if tok not in tokens:
+            tokens.append(tok)
+    if canonical == "comp" and "_cmp_" not in tokens:
+        tokens.append("_cmp_")
+    for alias, target in (TASK_NAME_ALIASES or {}).items():
+        if str(target).strip().lower() == canonical:
+            tok = f"_{str(alias).strip().lower()}_"
+            if tok not in tokens:
+                tokens.append(tok)
+    return tokens
+
+
 def _filter_versions(versions: List[Dict[str, Any]], token: Optional[str]) -> List[Dict[str, Any]]:
-    if not token:
-        return list(versions or [])
-    needle = f"_{str(token).strip().lower()}_"
-    filtered = [v for v in (versions or []) if needle in str(v.get("code") or "").lower()]
-    return filtered if filtered else list(versions or [])
+    raw = list(versions or [])
+    tokens = _task_filter_tokens(token)
+    if not tokens:
+        return raw
+    filtered = [
+        v for v in raw
+        if any(tok in str(v.get("code") or "").lower() for tok in tokens)
+    ]
+    return filtered if filtered else raw
+
+
+def _normalize_version_stem(code: str) -> str:
+    cleaned = clean_base_name(str(code or "").strip())
+    return re.sub(r"_v\d+$", "", cleaned, flags=re.IGNORECASE).strip().lower()
 
 
 def _pick_version(
@@ -132,10 +167,14 @@ def _pick_version(
     expected_code: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[str], Optional[str]]:
     candidates = _filter_versions(versions, token)
+    # _filter_versions solo vuelve al conjunto completo cuando el token no
+    # matcheo ninguna version. Si el stream filtrado ya tiene versiones, no se
+    # salta a versiones de otro stream si falta target_num.
     if target_num is not None:
-        matches = [v for v in candidates if _extract_version_number(v.get("code") or "") == int(target_num)]
-        if not matches and candidates is not versions:
-            matches = [v for v in (versions or []) if _extract_version_number(v.get("code") or "") == int(target_num)]
+        matches = [
+            v for v in candidates
+            if _extract_version_number(v.get("code") or "") == int(target_num)
+        ]
     else:
         with_num = []
         for v in candidates:
@@ -152,15 +191,27 @@ def _pick_version(
 
     if len(matches) == 1:
         chosen = matches[0]
-        num = _extract_version_number(chosen.get("code") or "")
-        return chosen, (f"{num:03d}" if num is not None else None), None
+        chosen_code = str(chosen.get("code") or "")
+        num = _extract_version_number(chosen_code)
+        warning = None
+        if expected_code:
+            exp_stem = _normalize_version_stem(expected_code)
+            chosen_stem = _normalize_version_stem(chosen_code)
+            if exp_stem and chosen_stem and chosen_stem != exp_stem:
+                warning = (
+                    f"La versión encontrada en ShotSync ('{chosen_code}') no coincide "
+                    f"con el código esperado ('{expected_code}')."
+                )
+        return chosen, (f"{num:03d}" if num is not None else None), warning
 
     if expected_code:
-        clean_expected = clean_base_name(expected_code).lower()
+        clean_expected = _normalize_version_stem(expected_code)
+        expected_low = str(expected_code).strip().lower()
         for v in matches:
-            code_clean = clean_base_name(str(v.get("code") or "")).lower()
-            if code_clean == clean_expected or str(v.get("code") or "").lower() == str(expected_code).lower():
-                num = _extract_version_number(v.get("code") or "")
+            v_code = str(v.get("code") or "")
+            code_clean = _normalize_version_stem(v_code)
+            if code_clean == clean_expected or v_code.strip().lower() == expected_low:
+                num = _extract_version_number(v_code)
                 return v, (f"{num:03d}" if num is not None else None), None
 
     chosen = matches[0]

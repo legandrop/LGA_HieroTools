@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.63 | Lega
+  LGA_NKS_Flow_CreateShot v1.64 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.64: Bucle de CreateShotWorker aislado por clip para tandas resilientes;
+         ReverseBackup solo replica tasks realmente creadas en ShotSync y
+         thumbnail solo si su subida no reporto error.
   v1.63: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.62: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
@@ -2786,6 +2789,131 @@ class CreateShotWorker(QRunnable):
         self.approved_sequences = list(approved_sequences or [])
         self.signals = WorkerSignals()
 
+    def _process_single_clip(
+        self, sg_manager, clip_info, index, total_clips, approved_keys, use_shotsync
+    ):
+        """Procesa un clip de la tanda aislando excepciones para no cortar los siguientes."""
+        try:
+            self.signals.shot_info_ready.emit(
+                clip_info["shot_code"], clip_info["project_name"]
+            )
+            self.signals.step_update.emit(
+                f"Procesando clip {index}/{total_clips}: {clip_info['shot_code']}"
+            )
+
+            clip_config = dict(self.shot_config)
+            clip_config["_vendor_token"] = clip_info.get("vendor_token") or ""
+            clip_config["_project_name"] = clip_info["project_name"]
+            shot, tasks, was_created = sg_manager.find_shot_and_tasks(
+                clip_info["project_name"],
+                clip_info["shot_code"],
+                clip_config,
+                self.thumbnail_path,
+                file_path=clip_info.get("file_path"),
+                approved_sequence_keys=approved_keys,
+            )
+
+            create_result = sg_manager.last_create_result or {}
+            if use_shotsync and shot and was_created:
+                seq_name = (
+                    extract_sequence_name_from_path(clip_info.get("file_path"))
+                    if clip_info.get("file_path")
+                    else None
+                ) or clip_config.get("sequence_name") or ""
+                created_names = {
+                    str(t.get("content") or "").strip().lower()
+                    for t in (tasks or [])
+                    if isinstance(t, dict) and t.get("content")
+                }
+                step_by_name = {
+                    cfg["name"]: cfg["pipeline_step"] for cfg in AVAILABLE_TASKS
+                }
+                rev_tasks = []
+                for t_name, t_cfg in (clip_config.get("tasks") or {}).items():
+                    if not isinstance(t_cfg, dict) or not t_cfg.get("enabled", False):
+                        continue
+                    if str(t_name).strip().lower() not in created_names:
+                        continue
+                    t_entry = {
+                        "name": t_name,
+                        "step_code": step_by_name.get(t_name, t_name),
+                        "status": t_cfg.get("task_status", "noread"),
+                        "estimated_days": t_cfg.get("estimated_days"),
+                        "reviewers": dict(t_cfg.get("reviewers") or {}),
+                    }
+                    if t_cfg.get("copy_description", False) and clip_config.get("description"):
+                        t_entry["description"] = str(clip_config.get("description"))
+                    rev_tasks.append(t_entry)
+                thumb_failed = bool(
+                    (create_result.get("flags") or {}).get("thumbnail_failed", False)
+                ) or any(
+                    "thumbnail" in str(err).lower()
+                    for err in (create_result.get("errors") or [])
+                )
+                has_thumb = bool(
+                    self.thumbnail_path
+                    and os.path.exists(self.thumbnail_path)
+                    and not thumb_failed
+                )
+                enqueue_reverse_flow_backup(
+                    "create_shot",
+                    {
+                        "project_name": clip_info["project_name"],
+                        "sequence_name": str(seq_name),
+                        "shot_code": clip_info["shot_code"],
+                        "description": str(clip_config.get("description") or ""),
+                        "shot_status": clip_config.get("shot_status"),
+                        "priority": 1 if clip_config.get("high_priority") else 0,
+                        "tasks": rev_tasks,
+                        "thumbnail_path": self.thumbnail_path if has_thumb else None,
+                    },
+                    temp_files=[self.thumbnail_path] if has_thumb else None,
+                )
+
+            if shot and was_created and create_result.get("status") == "complete":
+                debug_print(f"Shot creado exitosamente: {shot['code']}")
+                return "complete", []
+            if shot and was_created:
+                errs = list(create_result.get("errors") or [])
+                debug_print("Creación parcial: {0}".format(create_result))
+                self.signals.step_update.emit(
+                    "PARTIAL: Shot '{0}' was created with errors: {1}".format(
+                        clip_info["shot_code"], "; ".join(errs)
+                    )
+                )
+                return "partial", errs
+            if shot and not was_created:
+                debug_print(f"Shot ya existe: {clip_info['shot_code']}")
+                self.signals.step_update.emit(
+                    f"Shot '{clip_info['shot_code']}' ya existía en ShotGrid. No se realizaron modificaciones."
+                )
+                return "failed", ["Shot '{0}' already exists.".format(clip_info["shot_code"])]
+            if create_result.get("status") == "partial":
+                errs = list(create_result.get("errors") or [])
+                debug_print("Creación parcial sin Shot utilizable: {0}".format(create_result))
+                self.signals.step_update.emit(
+                    "PARTIAL: Flow was modified but shot creation did not finish: {0}".format(
+                        "; ".join(errs)
+                    )
+                )
+                return "partial", errs
+
+            errs = list(create_result.get("errors") or [])
+            debug_print(f"Error procesando shot: {clip_info['shot_code']}")
+            self.signals.step_update.emit(
+                "ERROR: Shot '{0}' could not be processed: {1}".format(
+                    clip_info["shot_code"], "; ".join(errs or ["Unknown error."])
+                )
+            )
+            return "failed", errs
+        except Exception as clip_exc:
+            err_label = f"{clip_info.get('shot_code') or f'clip {index}'}: {clip_exc}"
+            debug_print(f"Error procesando clip {index}/{total_clips}: {err_label}")
+            self.signals.step_update.emit(
+                f"ERROR: Shot '{clip_info.get('shot_code')}' could not be processed: {clip_exc}"
+            )
+            return "failed", [err_label]
+
     @Slot()
     def run(self):
         try:
@@ -2893,117 +3021,22 @@ class CreateShotWorker(QRunnable):
             issue_messages = []
 
             for i, clip_info in enumerate(clips_info, 1):
-                # Emitir información del shot
-                self.signals.shot_info_ready.emit(
-                    clip_info["shot_code"], clip_info["project_name"]
+                outcome, clip_errors = self._process_single_clip(
+                    sg_manager,
+                    clip_info,
+                    i,
+                    total_clips,
+                    approved_keys,
+                    use_shotsync,
                 )
-
-                self.signals.step_update.emit(
-                    f"Procesando clip {i}/{total_clips}: {clip_info['shot_code']}"
-                )
-
-                # Procesar shot
-                clip_config = dict(self.shot_config)
-                clip_config["_vendor_token"] = clip_info.get("vendor_token") or ""
-                clip_config["_project_name"] = clip_info["project_name"]
-                shot, tasks, was_created = sg_manager.find_shot_and_tasks(
-                    clip_info["project_name"],
-                    clip_info["shot_code"],
-                    clip_config,
-                    self.thumbnail_path,
-                    file_path=clip_info.get("file_path"),
-                    approved_sequence_keys=approved_keys,
-                )
-
-                create_result = sg_manager.last_create_result or {}
-                if use_shotsync and shot and was_created:
-                    seq_name = (
-                        extract_sequence_name_from_path(clip_info.get("file_path"))
-                        if clip_info.get("file_path")
-                        else None
-                    ) or clip_config.get("sequence_name") or ""
-                    created_names = {
-                        str(t.get("content") or "").strip().lower()
-                        for t in (tasks or [])
-                        if isinstance(t, dict) and t.get("content")
-                    }
-                    step_by_name = {
-                        cfg["name"]: cfg["pipeline_step"] for cfg in AVAILABLE_TASKS
-                    }
-                    rev_tasks = []
-                    for t_name, t_cfg in (clip_config.get("tasks") or {}).items():
-                        if not isinstance(t_cfg, dict) or not t_cfg.get("enabled", False):
-                            continue
-                        if created_names and str(t_name).strip().lower() not in created_names:
-                            continue
-                        t_entry = {
-                            "name": t_name,
-                            "step_code": step_by_name.get(t_name, t_name),
-                            "status": t_cfg.get("task_status", "noread"),
-                            "estimated_days": t_cfg.get("estimated_days"),
-                            "reviewers": dict(t_cfg.get("reviewers") or {}),
-                        }
-                        if t_cfg.get("copy_description", False) and clip_config.get("description"):
-                            t_entry["description"] = str(clip_config.get("description"))
-                        rev_tasks.append(t_entry)
-                    has_thumb = bool(
-                        self.thumbnail_path and os.path.exists(self.thumbnail_path)
-                    )
-                    enqueue_reverse_flow_backup(
-                        "create_shot",
-                        {
-                            "project_name": clip_info["project_name"],
-                            "sequence_name": str(seq_name),
-                            "shot_code": clip_info["shot_code"],
-                            "description": str(clip_config.get("description") or ""),
-                            "shot_status": clip_config.get("shot_status"),
-                            "priority": 1 if clip_config.get("high_priority") else 0,
-                            "tasks": rev_tasks,
-                            "thumbnail_path": self.thumbnail_path if has_thumb else None,
-                        },
-                        temp_files=[self.thumbnail_path] if has_thumb else None,
-                    )
-                if shot and was_created and create_result.get("status") == "complete":
-                    # Shot creado exitosamente
+                if outcome == "complete":
                     success_count += 1
-                    debug_print(f"Shot creado exitosamente: {shot['code']}")
-                elif shot and was_created:
+                elif outcome == "partial":
                     partial_count += 1
-                    issue_messages.extend(create_result.get("errors") or [])
-                    debug_print("Creación parcial: {0}".format(create_result))
-                    self.signals.step_update.emit(
-                        "PARTIAL: Shot '{0}' was created with errors: {1}".format(
-                            clip_info["shot_code"], "; ".join(create_result.get("errors") or [])
-                        )
-                    )
-                elif shot and not was_created:
-                    # Shot ya existía
-                    debug_print(f"Shot ya existe: {clip_info['shot_code']}")
-                    self.signals.step_update.emit(
-                        f"Shot '{clip_info['shot_code']}' ya existía en ShotGrid. No se realizaron modificaciones."
-                    )
-                    # No incrementar success_count, será tratado como error
-                    failed_count += 1
-                    issue_messages.append("Shot '{0}' already exists.".format(clip_info["shot_code"]))
-                elif create_result.get("status") == "partial":
-                    partial_count += 1
-                    issue_messages.extend(create_result.get("errors") or [])
-                    debug_print("Creación parcial sin Shot utilizable: {0}".format(create_result))
-                    self.signals.step_update.emit(
-                        "PARTIAL: Flow was modified but shot creation did not finish: {0}".format(
-                            "; ".join(create_result.get("errors") or [])
-                        )
-                    )
+                    issue_messages.extend(clip_errors)
                 else:
-                    # Error al procesar shot
                     failed_count += 1
-                    issue_messages.extend(create_result.get("errors") or [])
-                    debug_print(f"Error procesando shot: {clip_info['shot_code']}")
-                    self.signals.step_update.emit(
-                        "ERROR: Shot '{0}' could not be processed: {1}".format(
-                            clip_info["shot_code"], "; ".join(create_result.get("errors") or ["Unknown error."])
-                        )
-                    )
+                    issue_messages.extend(clip_errors)
 
             # Emitir señal para imprimir logs al final
             self.signals.debug_output.emit()

@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.56 | Lega
+  LGA_NKS_Projects_Panel v2.57 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,9 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.57: Toggle PipeSync | ShotSync usa custom tooltips, oculta el control en
+         client sin textos de contexto ni QSS inline, guarda is_widget_alive,
+         avisa en ingles y evita doble notificacion en set_context_mode().
   v2.56: close_project() limpia con deleteLater() + DeferredDelete los
          TimelineEditor, Viewer y SpreadsheetView del proyecto antes de
          cerrarlo cuando no hay otro timeline abierto al que switchear,
@@ -250,6 +253,8 @@ _DROP_IMAGE_EXTENSIONS = {".jpg", ".png", ".exr"}
 TOOLTIPS = {
     "ctx_client": "Contexto Client (PipeSyncClient)",
     "ctx_studio": "Contexto Studio (PipeSync normal)",
+    "backend_pipesync": "Usar PipeSync (Flow / ShotGrid)",
+    "backend_shotsync": "Usar ShotSync (ShotReview)",
     "project_color": "Color de {name} en PipeSync: {color}",
 }
 
@@ -1342,46 +1347,54 @@ class ProjectsPanel(QtWidgets.QWidget):
         set_custom_tooltip(self.ctx_studio_btn, TOOLTIPS["ctx_studio"])
         self._refresh_backend_toggle()
 
+    def _on_backend_pipesync_clicked(self):
+        self.set_backend_mode(BACKEND_PIPESYNC)
+
+    def _on_backend_shotsync_clicked(self):
+        self.set_backend_mode(BACKEND_SHOTSYNC)
+
     def _refresh_backend_toggle(self):
-        """Actualiza el estilo y estado habilitado del toggle PipeSync | ShotSync."""
+        """Actualiza el estilo y visibilidad del toggle PipeSync | ShotSync."""
+        container = getattr(self, "backend_toggle_widget", None)
         pipesync_btn = getattr(self, "backend_pipesync_btn", None)
         shotsync_btn = getattr(self, "backend_shotsync_btn", None)
         if pipesync_btn is None or shotsync_btn is None:
             return
+        if not is_widget_alive(pipesync_btn) or not is_widget_alive(shotsync_btn):
+            return
         current_mode = get_context_mode()
         current_backend = get_backend_mode()
 
-        if current_mode == "client":
-            pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
+        try:
+            if current_mode == "client":
+                if container is not None and is_widget_alive(container):
+                    container.setVisible(False)
+                pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
+                pipesync_btn.setEnabled(False)
+                pipesync_btn.setCursor(QtCore.Qt.ArrowCursor)
+                shotsync_btn.setStyleSheet(Style.PILL_INACTIVE)
+                shotsync_btn.setEnabled(False)
+                shotsync_btn.setCursor(QtCore.Qt.ArrowCursor)
+                return
+
+            if container is not None and is_widget_alive(container):
+                container.setVisible(True)
+            shotsync_btn.setEnabled(True)
+            shotsync_btn.setCursor(QtCore.Qt.PointingHandCursor)
             pipesync_btn.setEnabled(True)
             pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
-            pipesync_btn.setToolTip("PipeSync activo (obligatorio en contexto Client)")
 
-            shotsync_btn.setStyleSheet(
-                Style.PILL_INACTIVE + "\nQPushButton:disabled { color: #555555; }"
-            )
-            shotsync_btn.setEnabled(False)
-            shotsync_btn.setCursor(QtCore.Qt.ArrowCursor)
-            shotsync_btn.setToolTip(
-                "ShotSync no está disponible en contexto Client: "
-                "el cliente permanece conectado a PipeSync / Flow."
-            )
+            if current_backend == BACKEND_SHOTSYNC:
+                shotsync_btn.setStyleSheet(Style.PILL_ACTIVE)
+                pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
+            else:
+                pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
+                shotsync_btn.setStyleSheet(Style.PILL_INACTIVE)
+
+            set_custom_tooltip(pipesync_btn, TOOLTIPS["backend_pipesync"])
+            set_custom_tooltip(shotsync_btn, TOOLTIPS["backend_shotsync"])
+        except RuntimeError:
             return
-
-        shotsync_btn.setEnabled(True)
-        shotsync_btn.setCursor(QtCore.Qt.PointingHandCursor)
-        pipesync_btn.setEnabled(True)
-        pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
-
-        if current_backend == BACKEND_SHOTSYNC:
-            shotsync_btn.setStyleSheet(Style.PILL_ACTIVE)
-            pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
-        else:
-            pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
-            shotsync_btn.setStyleSheet(Style.PILL_INACTIVE)
-
-        pipesync_btn.setToolTip("Usar backend PipeSync (Flow / ShotGrid)")
-        shotsync_btn.setToolTip("Usar backend ShotSync (ShotReview)")
 
     def _write_backend_mode(self, backend):
         ini_path = write_backend_mode(backend, ini_path=self._get_context_ini_path())
@@ -1417,7 +1430,7 @@ class ProjectsPanel(QtWidgets.QWidget):
             debug_print(f"Error al cambiar backend: {e}")
             self._refresh_backend_toggle()
             show_warning(
-                self, "Error al cambiar backend", f"No se pudo cambiar el backend:\n{e}"
+                self, "Backend switch error", f"Could not switch backend:\n{e}"
             )
 
     def _write_context_mode(self, mode):
@@ -1466,11 +1479,15 @@ class ProjectsPanel(QtWidgets.QWidget):
             self._reload_after_context_switch()
             self._refresh_context_toggle()
             new_backend = get_backend_mode()
-            if new_backend != previous_backend:
-                notify_backend_change(new_backend)
+            backend_changed_to = new_backend if new_backend != previous_backend else None
             debug_print(f"Contexto cambiado a '{new_mode}' desde toggle")
             # Diferido: el toggle se repinta antes del switch, que tarda medio segundo.
-            QtCore.QTimer.singleShot(0, lambda: self._finish_context_switch(new_mode))
+            QtCore.QTimer.singleShot(
+                0,
+                lambda m=new_mode, b=backend_changed_to: self._finish_context_switch(
+                    m, backend_changed_to=b
+                ),
+            )
         except Exception as e:
             debug_print(f"Error al cambiar contexto: {e}")
             self._refresh_context_toggle()
@@ -2198,7 +2215,7 @@ class ProjectsPanel(QtWidgets.QWidget):
                 debug_print(f"[Upload] Sin marcador tras {row_actions.UPLOAD_TIMEOUT_SECONDS}s: {key}")
                 self._set_upload_state(key, STATE_IDLE)
 
-    def _finish_context_switch(self, mode):
+    def _finish_context_switch(self, mode, backend_changed_to=None):
         """
         Segunda mitad del toggle: el switch de timeline y, despues, el aviso.
 
@@ -2214,6 +2231,13 @@ class ProjectsPanel(QtWidgets.QWidget):
             notify_context_change(mode)
         except Exception as e:
             debug_print(f"Error avisando el cambio a '{mode}': {e}")
+        if backend_changed_to is not None:
+            try:
+                notify_backend_change(backend_changed_to)
+            except Exception as e:
+                debug_print(
+                    f"Error avisando el cambio de backend a '{backend_changed_to}': {e}"
+                )
 
     def _return_to_context_timeline(self, mode):
         """Vuelve al ultimo timeline usado en `mode`, si hay uno y su proyecto sigue abierto."""

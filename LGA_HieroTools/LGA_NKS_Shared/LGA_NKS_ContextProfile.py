@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ContextProfile v1.01 | Lega
+  LGA_NKS_ContextProfile v1.02 | Lega
 
   Resolver de contexto Studio/Client para LGA_HieroTools: decide qué perfil
   de PipeSync se usa al resolver config.secure y bases locales.
@@ -18,6 +18,10 @@ ____________________________________________________________________
        viaja en el paquete client, donde lo pone el generador de release.
     4. Nada de lo anterior: studio.
 
+  v1.02: get_context_mode() recorre todos los INI candidatos hasta encontrar
+         [Context] mode (un INI suelto solo con [Backend] nunca pisa la marca
+         del build); write_backend_mode() usa escritura atomica con LF y
+         bloquea crear un INI suelto sin [Context] en modo client.
   v1.01: La marca del build pasa a vivir adentro de la carpeta del pack.
          Antes el INI se instalaba suelto en Python/Startup en las dos
          variantes, y era un tercer item visible que el usuario no necesita
@@ -31,6 +35,7 @@ ____________________________________________________________________
 import configparser
 import os
 import sys
+import tempfile
 from pathlib import Path
 
 MODE_STUDIO = "studio"
@@ -120,17 +125,7 @@ def find_context_ini():
     return None
 
 
-def get_context_mode():
-    ini_path = find_context_ini()
-    if not ini_path:
-        return MODE_STUDIO
-
-    parser = configparser.ConfigParser()
-    try:
-        parser.read(ini_path, encoding="utf-8")
-    except Exception:
-        return MODE_STUDIO
-
+def _extract_context_mode_from_parser(parser):
     candidates = [
         parser.get("Context", "mode", fallback=""),
         parser.get("Context", "Mode", fallback=""),
@@ -138,6 +133,32 @@ def get_context_mode():
         parser.get("DEFAULT", "Mode", fallback=""),
     ]
     for value in candidates:
+        cleaned = str(value or "").strip()
+        if cleaned:
+            return cleaned
+    return ""
+
+
+def get_context_mode():
+    seen = set()
+    for candidate in _candidate_context_paths():
+        try:
+            ini_path = candidate.resolve()
+        except Exception:
+            continue
+        if ini_path in seen:
+            continue
+        seen.add(ini_path)
+        if not (ini_path.exists() and ini_path.is_file()):
+            continue
+
+        parser = configparser.ConfigParser()
+        try:
+            parser.read(ini_path, encoding="utf-8")
+        except Exception:
+            continue
+
+        value = _extract_context_mode_from_parser(parser)
         if value:
             return _normalize_mode(value)
     return MODE_STUDIO
@@ -234,20 +255,24 @@ def is_shotsync_backend():
 def write_backend_mode(backend_mode, ini_path=None):
     """Persiste el backend elegido en el INI local preservando la seccion [Context]."""
     normalized = normalize_backend_mode(backend_mode)
-    if is_client_context() and normalized == BACKEND_SHOTSYNC:
-        raise ValueError(
-            "El contexto Client debe permanecer en PipeSync."
-        )
+    in_client = is_client_context()
+    if in_client and normalized == BACKEND_SHOTSYNC:
+        raise ValueError("ShotSync is not available in this profile.")
 
     target_path = Path(ini_path) if ini_path else get_override_ini_path()
-    target_path.parent.mkdir(parents=True, exist_ok=True)
-
     parser = configparser.ConfigParser()
     if target_path.exists():
         try:
             parser.read(str(target_path), encoding="utf-8")
         except Exception:
             pass
+
+    if in_client and not _extract_context_mode_from_parser(parser):
+        raise ValueError(
+            "Cannot write a backend override INI without an explicit [Context] mode."
+        )
+
+    target_path.parent.mkdir(parents=True, exist_ok=True)
     if not parser.has_section(INI_BACKEND_SECTION):
         parser.add_section(INI_BACKEND_SECTION)
     parser.set(
@@ -256,8 +281,22 @@ def write_backend_mode(backend_mode, ini_path=None):
         "ShotSync" if normalized == BACKEND_SHOTSYNC else "PipeSync",
     )
 
-    with open(target_path, "w", encoding="utf-8") as ini_file:
-        parser.write(ini_file)
+    fd, tmp_name = tempfile.mkstemp(
+        prefix=f".{target_path.stem}.",
+        suffix=".tmp",
+        dir=str(target_path.parent),
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as ini_file:
+            parser.write(ini_file)
+            ini_file.flush()
+        os.replace(tmp_name, str(target_path))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
     return target_path
 
 

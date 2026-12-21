@@ -1,16 +1,28 @@
 """
-Preflight checks para integración HieroTools <-> PipeSync.
+____________________________________________________________________
 
-Centraliza validaciones visibles para Pull/Push y utilidades de identidad
-del usuario en el perfil normal de PipeSync.
+  LGA_NKS_PipeSyncPreflight v1.01 | Lega
+
+  Preflight checks para integración HieroTools <-> PipeSync / ShotSync.
+  Centraliza validaciones visibles para Pull/Push y utilidades de identidad
+  del usuario en el perfil normal de PipeSync.
+
+  v1.01: _build_shotsync_state() reutiliza session_info.db_path /
+         stats_db_path con fallback directo a get_shotsync_default_cache_dir(),
+         evitando re-ejecutar --session-info si falla la primera consulta.
+  v1.00: Version inicial.
+____________________________________________________________________
 """
 
+import os
+import sys
 from pathlib import Path
 
 from LGA_NKS_ContextProfile import (
     get_backend_mode,
     get_context_mode,
     get_secure_config_path,
+    get_shotsync_default_cache_dir,
     is_shotsync_backend,
 )
 from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
@@ -77,8 +89,37 @@ def _build_shotsync_state(require_remote_session=False):
         except ShotSyncCliError as exc:
             session_error = str(exc)
 
-    db_path = Path(get_pipesync_db_path("pipesync.db"))
-    stats_db_path = Path(get_pipesync_db_path("pipesync_stats.db"))
+    def _default_shotsync_db(filename):
+        default_dir = get_shotsync_default_cache_dir()
+        primary = default_dir / filename
+        if sys.platform == "win32" and not primary.exists():
+            local_app_data = str(os.getenv("LOCALAPPDATA") or "").strip()
+            if local_app_data:
+                alt = Path(local_app_data) / "LGA" / "ShotSync" / "cache" / filename
+                if alt.exists():
+                    return alt
+        return primary
+
+    if session_info is not None:
+        if session_info.db_path:
+            db_path = Path(session_info.db_path)
+        elif session_info.cache_dir:
+            db_path = Path(session_info.cache_dir) / "pipesync.db"
+        else:
+            db_path = Path(get_pipesync_db_path("pipesync.db"))
+
+        if session_info.stats_db_path:
+            stats_db_path = Path(session_info.stats_db_path)
+        elif session_info.cache_dir:
+            stats_db_path = Path(session_info.cache_dir) / "pipesync_stats.db"
+        elif session_info.db_path:
+            stats_db_path = Path(session_info.db_path).parent / "pipesync_stats.db"
+        else:
+            stats_db_path = Path(get_pipesync_db_path("pipesync_stats.db"))
+    else:
+        db_path = _default_shotsync_db("pipesync.db")
+        stats_db_path = _default_shotsync_db("pipesync_stats.db")
+
     has_db = db_path.exists()
 
     return {

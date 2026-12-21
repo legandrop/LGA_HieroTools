@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Vendor_Colors_Config v1.01 | Lega
+  LGA_NKS_Vendor_Colors_Config v1.02 | Lega
 
   Color de cada vendor para HieroTools.
 
@@ -25,6 +25,9 @@ ____________________________________________________________________
   Usado por runtime activo:
   - LGA_NKS_Review_Panel_py/LGA_NKS_ShotMarks_Nav.py
 
+  v1.02: Aplica el debounce de 2s por (contexto, backend) en memoria antes de
+         llamar get_pipesync_db_path() y evita devolver cache del backend
+         anterior si falla la lectura de la DB nueva.
   v1.01: find_vendor_colors: una celda con varios vendors ("Vendor A,
          Vendor B") se separa y cada uno lleva su color. Antes se buscaba
          la celda entera como un solo vendor y salia sin color.
@@ -40,9 +43,16 @@ import sqlite3
 import time
 
 try:
+    from LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
+except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
+    from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
+
+try:
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+
+_DEFAULT_GET_PIPESYNC_DB_PATH = get_pipesync_db_path
 
 STATS_DB_FILENAME = "pipesync_stats.db"
 HEX_COLOR_PATTERN = re.compile(r"^#[0-9A-Fa-f]{6}$")
@@ -58,6 +68,7 @@ VENDOR_SEPARATOR_PATTERN = re.compile(r"\s*(?:[,/+&;]|\by\b|\band\b)\s*", re.IGN
 _cache = None
 _cache_stamp = None
 _cache_db_path = None
+_cache_backend_key = None
 _cache_checked_at = None
 _STAMP_TTL_SEGUNDOS = 2.0
 
@@ -153,26 +164,54 @@ def _read_db(db_path):
 
 def load_vendor_colors():
     """{PROYECTO: {CLAVE: '#RRGGBB'}} del contexto activo, cacheado."""
-    global _cache, _cache_stamp, _cache_db_path, _cache_checked_at
-    db_path = get_pipesync_db_path(STATS_DB_FILENAME)
+    global _cache, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
+    backend_key = (get_context_mode(), get_backend_mode())
     now = time.monotonic()
+    uses_default_resolver = get_pipesync_db_path is _DEFAULT_GET_PIPESYNC_DB_PATH
+    if (
+        uses_default_resolver
+        and _cache is not None
+        and _cache_checked_at is not None
+        and backend_key == _cache_backend_key
+        and now - _cache_checked_at < _STAMP_TTL_SEGUNDOS
+    ):
+        return _cache
+    db_path = get_pipesync_db_path(STATS_DB_FILENAME)
     if (
         _cache is not None
         and _cache_checked_at is not None
+        and backend_key == _cache_backend_key
         and db_path == _cache_db_path
         and now - _cache_checked_at < _STAMP_TTL_SEGUNDOS
     ):
         return _cache
     _cache_checked_at = now
     stamp = _db_stamp(db_path)
-    if _cache is not None and db_path == _cache_db_path and stamp == _cache_stamp:
+    if (
+        _cache is not None
+        and backend_key == _cache_backend_key
+        and db_path == _cache_db_path
+        and stamp == _cache_stamp
+    ):
         return _cache
     colors, ok = _read_db(db_path)
     if not ok:
         _cache_checked_at = None
+        if db_path != _cache_db_path or backend_key != _cache_backend_key:
+            return {}
         return _cache if _cache is not None else {}
-    _cache, _cache_stamp, _cache_db_path = colors, stamp, db_path
+    _cache, _cache_stamp, _cache_db_path, _cache_backend_key = colors, stamp, db_path, backend_key
     return _cache
+
+
+def refresh_vendor_colors_cache():
+    """Fuerza la relectura de la DB en la proxima consulta."""
+    global _cache, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
+    _cache = None
+    _cache_stamp = None
+    _cache_db_path = None
+    _cache_backend_key = None
+    _cache_checked_at = None
 
 
 def pick_vendor_color(colors, vendor, project_names=()):

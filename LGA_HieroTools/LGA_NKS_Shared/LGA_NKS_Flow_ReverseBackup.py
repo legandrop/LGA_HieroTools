@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ReverseBackup v1.01 | Lega
+  LGA_NKS_Flow_ReverseBackup v1.02 | Lega
 
   Espejo inverso silencioso y desacoplado ShotSync -> Flow (Studio).
   Cuando LGA_HieroTools opera en modo ShotSync (Studio), replica en
@@ -11,6 +11,12 @@ ____________________________________________________________________
   (cero bucles). Las entidades o usuarios que solo existen en ShotSync
   se saltean limpiamente registrando status='skipped' en el log JSONL.
 
+  v1.02: Lock inter-proceso (_reverse_lock) en ejecucion de jobs y rotacion de
+         log (LF explicito); loguea fallos de encolado; _extract_version_number
+         toma el ultimo _vN; _find_version acotado a Shot sin cruce por _vNNN;
+         _find_human_user filtra cuentas deshabilitadas y evita homonimos;
+         _find_step prioriza entity_type='Shot'; push/create/modify reportan
+         status='partial' con detalle ante errores o faltantes.
   v1.01: Re-validacion de habilitacion en worker, bloqueo Client en carga de
          credenciales, escritura atomica y limpieza de staging al fallar,
          lookup Step por code+short_name, paridad de task_reviewers/sg_estdias
@@ -20,6 +26,7 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -33,6 +40,14 @@ import time
 from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 import urllib.parse
 import uuid
+
+if sys.platform == "win32":
+    import msvcrt
+else:
+    try:
+        import fcntl
+    except ImportError:
+        fcntl = None
 
 _SHARED_DIR = Path(__file__).resolve().parent
 _PACK_ROOT = _SHARED_DIR.parent
@@ -140,6 +155,70 @@ def _is_valid_studio_flow_url(url: str) -> bool:
         return False
 
 
+@contextlib.contextmanager
+def _reverse_lock(
+    lock_dir: Path,
+    *,
+    lock_name: str = "reverse.lock",
+    timeout_sec: float = 15.0,
+):
+    """Lock inter-proceso sobre `<lock_dir>/<lock_name>` con timeout acotado."""
+    fh = None
+    locked = False
+    try:
+        target_dir = Path(lock_dir)
+        target_dir.mkdir(parents=True, exist_ok=True)
+        lock_path = target_dir / lock_name
+        fh = open(lock_path, "a+b")
+        if sys.platform == "win32":
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"\0")
+                fh.flush()
+            deadline = time.monotonic() + max(0.0, float(timeout_sec))
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.05)
+        elif fcntl is not None:
+            deadline = time.monotonic() + max(0.0, float(timeout_sec))
+            while True:
+                try:
+                    fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    locked = True
+                    break
+                except OSError:
+                    if time.monotonic() >= deadline:
+                        break
+                    time.sleep(0.05)
+    except Exception:
+        pass
+
+    try:
+        yield locked
+    finally:
+        if fh is not None:
+            try:
+                if locked:
+                    if sys.platform == "win32":
+                        fh.seek(0)
+                        msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+                    elif fcntl is not None:
+                        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+            except OSError:
+                pass
+            try:
+                fh.close()
+            except OSError:
+                pass
+
+
 def append_reverse_log(
     *,
     op: str,
@@ -154,25 +233,24 @@ def append_reverse_log(
         target_dir.mkdir(parents=True, exist_ok=True)
         log_path = target_dir / "shotsync_reverse_flow_backup.jsonl"
         with _log_lock:
-            if log_path.is_file() and log_path.stat().st_size >= LOG_ROTATE_BYTES:
-                backup = target_dir / "shotsync_reverse_flow_backup.jsonl.1"
-                try:
-                    if backup.exists():
-                        backup.unlink()
-                    log_path.rename(backup)
-                except OSError:
-                    pass
-            entry: Dict[str, Any] = {
-                "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "op": str(op or ""),
-                "status": str(status or ""),
-            }
-            if reason:
-                entry["reason"] = str(reason)
-            if detail:
-                entry["detail"] = detail
-            with open(log_path, "a", encoding="utf-8") as fh:
-                fh.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
+            with _reverse_lock(target_dir, lock_name="reverse_log.lock", timeout_sec=5.0):
+                if log_path.is_file() and log_path.stat().st_size >= LOG_ROTATE_BYTES:
+                    backup = target_dir / "shotsync_reverse_flow_backup.jsonl.1"
+                    try:
+                        os.replace(str(log_path), str(backup))
+                    except OSError:
+                        pass
+                entry: Dict[str, Any] = {
+                    "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+                    "op": str(op or ""),
+                    "status": str(status or ""),
+                }
+                if reason:
+                    entry["reason"] = str(reason)
+                if detail:
+                    entry["detail"] = detail
+                with open(log_path, "a", encoding="utf-8", newline="\n") as fh:
+                    fh.write(json.dumps(entry, ensure_ascii=False, default=str) + "\n")
     except Exception:
         pass
 
@@ -299,11 +377,11 @@ def _connect_flow_client(url: str, login: str, password: str):
 
 
 def _extract_version_number(code: Any) -> Optional[int]:
-    m = re.search(r"_v(\d+)", str(code or ""), re.IGNORECASE)
-    if not m:
+    matches = re.findall(r"_v(\d+)", str(code or ""), re.IGNORECASE)
+    if not matches:
         return None
     try:
-        return int(m.group(1))
+        return int(matches[-1])
     except ValueError:
         return None
 
@@ -466,37 +544,41 @@ class ReverseFlowBackupWorker:
         version_code: str,
     ) -> Optional[Dict[str, Any]]:
         clean_code = str(version_code or "").strip()
-        if clean_code:
+        if not clean_code:
+            return None
+        fields = ["id", "code", "entity", "sg_task", "sg_status_list"]
+        primary_filters: List[Any] = [
+            ["project", "is", {"type": "Project", "id": int(project_id)}],
+            ["entity", "is", {"type": "Shot", "id": int(shot_id)}],
+            ["code", "is", clean_code],
+        ]
+        if task_id:
             ver = sg.find_one(
                 "Version",
-                [
-                    ["project", "is", {"type": "Project", "id": int(project_id)}],
-                    ["code", "is", clean_code],
-                ],
-                ["id", "code", "entity", "sg_task", "sg_status_list"],
+                primary_filters + [["sg_task", "is", {"type": "Task", "id": int(task_id)}]],
+                fields,
             )
             if ver:
                 return ver
-            # Fallback case-insensitive por version_code o numero exacto dentro de la task
-            if task_id:
-                candidates = sg.find(
-                    "Version",
-                    [
-                        ["project", "is", {"type": "Project", "id": int(project_id)}],
-                        ["sg_task", "is", {"type": "Task", "id": int(task_id)}],
-                    ],
-                    ["id", "code", "entity", "sg_task", "sg_status_list"],
-                ) or []
-                for c in candidates:
-                    if _norm_key(c.get("code")) == _norm_key(clean_code):
-                        return c
-                target_num = _extract_version_number(clean_code)
-                if target_num is not None:
-                    num_matches = [
-                        c for c in candidates if _extract_version_number(c.get("code")) == target_num
-                    ]
-                    if len(num_matches) == 1:
-                        return num_matches[0]
+        ver = sg.find_one("Version", primary_filters, fields)
+        if ver:
+            return ver
+        # Fallback case-insensitive exacto por code dentro de la task del shot
+        # (nunca matchear otra version distinta solo por compartir _vNNN).
+        if task_id:
+            candidates = sg.find(
+                "Version",
+                [
+                    ["project", "is", {"type": "Project", "id": int(project_id)}],
+                    ["entity", "is", {"type": "Shot", "id": int(shot_id)}],
+                    ["sg_task", "is", {"type": "Task", "id": int(task_id)}],
+                ],
+                fields,
+            ) or []
+            target_norm = _norm_key(clean_code)
+            for c in candidates:
+                if _norm_key(c.get("code")) == target_norm:
+                    return c
         return None
 
     def _find_human_user(
@@ -507,16 +589,28 @@ class ReverseFlowBackupWorker:
         login: str = "",
         name: str = "",
     ) -> Optional[Dict[str, Any]]:
-        for field_name, val in (("email", email), ("login", login), ("name", name)):
-            clean = str(val or "").strip()
+        fields = ["id", "name", "email", "login", "sg_status_list", "projects"]
+        clean_email = str(email or "").strip()
+        clean_login = str(login or "").strip()
+        clean_name = str(name or "").strip()
+
+        for field_name, clean in (("email", clean_email), ("login", clean_login)):
             if not clean:
                 continue
-            found = sg.find_one(
-                "HumanUser",
-                [[field_name, "is", clean]],
-                ["id", "name", "email", "login", "sg_status_list", "projects"],
-            )
-            if found and found.get("sg_status_list") != "dis":
+            rows = sg.find("HumanUser", [[field_name, "is", clean]], fields) or []
+            for found in rows:
+                if isinstance(found, dict) and found.get("sg_status_list") != "dis":
+                    return found
+
+        if clean_name:
+            rows = sg.find("HumanUser", [["name", "is", clean_name]], fields) or []
+            expected_email = _norm_key(clean_email)
+            for found in rows:
+                if not isinstance(found, dict) or found.get("sg_status_list") == "dis":
+                    continue
+                found_email = _norm_key(found.get("email"))
+                if expected_email and found_email and found_email != expected_email:
+                    continue
                 return found
         return None
 
@@ -703,6 +797,9 @@ class ReverseFlowBackupWorker:
             "version_id": int(ver["id"]) if ver else None,
         }
 
+        errors: List[str] = []
+        skipped: List[str] = []
+
         if submission and ver:
             sub_data = {k: str(submission.get(k, "") or "") for k in _SUBMISSION_FIELDS if k in submission}
             if sub_data:
@@ -712,6 +809,8 @@ class ReverseFlowBackupWorker:
                 return self._log("push", "ok", "submission_only", did)
         elif submission_only and not ver:
             return self._log("push", "skipped", "version_not_in_flow", did)
+        elif submission and not ver:
+            skipped.append("submission_version_not_in_flow")
 
         if sg_status:
             sg.update("Task", int(task["id"]), {"sg_status_list": sg_status})
@@ -728,12 +827,16 @@ class ReverseFlowBackupWorker:
             resolved = _resolve_staged_path(raw_img, staged_files)
             if resolved:
                 resolved_review_imgs.append(resolved)
+            elif str(raw_img or "").strip():
+                skipped.append(f"missing_review_image:{os.path.basename(str(raw_img))}")
 
         resolved_extra_imgs: List[str] = []
         for raw_img in extra_images:
             resolved = _resolve_staged_path(raw_img, staged_files)
             if resolved:
                 resolved_extra_imgs.append(resolved)
+            elif str(raw_img or "").strip():
+                skipped.append(f"missing_extra_image:{os.path.basename(str(raw_img))}")
 
         note_applied = payload.get("note_applied", True)
         can_create_note = (
@@ -790,20 +893,36 @@ class ReverseFlowBackupWorker:
                         display_name=display_name,
                     ):
                         uploaded += 1
+                    else:
+                        errors.append(f"attachment_upload_failed:{display_name}")
                 for img_path in resolved_extra_imgs:
+                    extra_display = os.path.basename(img_path)
                     if self._upload_with_retries(
                         sg,
                         "Note",
                         note_id,
                         img_path,
                         field_name="attachments",
-                        display_name=os.path.basename(img_path),
+                        display_name=extra_display,
                     ):
                         uploaded += 1
+                    else:
+                        errors.append(f"attachment_upload_failed:{extra_display}")
                 did["attachments_uploaded"] = uploaded
+            else:
+                errors.append("note_create_failed")
+
+        if errors:
+            did["errors"] = errors
+        if skipped:
+            did["skipped"] = skipped
 
         if not ver and version_code:
             return self._log("push", "partial", "version_not_in_flow", did)
+        if errors:
+            return self._log("push", "partial", "partial_failure", did)
+        if skipped:
+            return self._log("push", "partial", "partial_skipped", did)
         return self._log("push", "ok", "", did)
 
     def _handle_assign_assignee(self, sg: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -826,16 +945,19 @@ class ReverseFlowBackupWorker:
 
         project_id = int(proj["id"])
         user_id = int(user["id"])
+        project_added = False
         if "projects" in user and isinstance(user.get("projects"), list):
             user_projects = list(user.get("projects") or [])
             if not any(isinstance(p, dict) and int(p.get("id") or 0) == project_id for p in user_projects):
                 user_projects.append({"type": "Project", "id": project_id})
                 sg.update("HumanUser", user_id, {"projects": user_projects})
+                project_added = True
         else:
             proj_users = list(proj.get("users") or [])
             if not any(isinstance(u, dict) and int(u.get("id") or 0) == user_id for u in proj_users):
                 proj_users.append({"type": "HumanUser", "id": user_id})
                 sg.update("Project", project_id, {"users": proj_users})
+                project_added = True
 
         updated_tasks: List[str] = []
         skipped_tasks: List[str] = []
@@ -850,12 +972,25 @@ class ReverseFlowBackupWorker:
                 sg.update("Task", int(task["id"]), {"task_assignees": assignees})
             updated_tasks.append(task_name)
 
-        status = "ok" if updated_tasks and not skipped_tasks else ("partial" if updated_tasks else "skipped")
+        if updated_tasks and not skipped_tasks:
+            status = "ok"
+        elif updated_tasks or (project_added and not task_names):
+            status = "ok" if (project_added and not task_names) else "partial"
+        elif project_added and skipped_tasks:
+            status = "partial"
+        else:
+            status = "skipped"
         return self._log(
             "assign_assignee",
             status,
             "task_not_in_flow" if skipped_tasks else "",
-            {"shot_code": shot_code, "user": user.get("name"), "updated": updated_tasks, "skipped": skipped_tasks},
+            {
+                "shot_code": shot_code,
+                "user": user.get("name"),
+                "project_added": project_added,
+                "updated": updated_tasks,
+                "skipped": skipped_tasks,
+            },
         )
 
     def _handle_clear_assignees(self, sg: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -955,9 +1090,15 @@ class ReverseFlowBackupWorker:
         clean = str(step_code or "").strip()
         if not clean:
             return None
-        for field_name in ("code", "short_name"):
+        queries = (
+            [["code", "is", clean], ["entity_type", "is", "Shot"]],
+            [["short_name", "is", clean], ["entity_type", "is", "Shot"]],
+            [["code", "is", clean]],
+            [["short_name", "is", clean]],
+        )
+        for filters in queries:
             try:
-                found = sg.find_one("Step", [[field_name, "is", clean]], ["id"])
+                found = sg.find_one("Step", filters, ["id", "entity_type"])
                 if found:
                     return found
             except Exception:
@@ -990,52 +1131,74 @@ class ReverseFlowBackupWorker:
             shot = sg.create("Shot", shot_data)
             created_shot = True
 
+        if not (isinstance(shot, dict) and shot.get("id")):
+            return self._log("create_shot", "error", "shot_create_failed", {"shot_code": shot_code})
+
         created_tasks: List[str] = []
-        if isinstance(shot, dict) and shot.get("id"):
-            for t_spec in payload.get("tasks") or []:
-                if not isinstance(t_spec, dict):
-                    continue
-                t_name = str(t_spec.get("name") or t_spec.get("content") or "").strip()
-                if not t_name:
-                    continue
-                if self._find_task(sg, int(shot["id"]), t_name):
-                    continue
-                t_data: Dict[str, Any] = {
-                    "project": {"type": "Project", "id": int(proj["id"])},
-                    "entity": {"type": "Shot", "id": int(shot["id"])},
-                    "content": t_name,
-                }
-                if t_spec.get("status"):
-                    t_data["sg_status_list"] = str(t_spec["status"])
-                if t_spec.get("description") is not None:
-                    t_data["sg_description"] = str(t_spec["description"])
-                est_dias = _compute_sg_estdias(t_spec)
-                if est_dias is not None:
-                    t_data["sg_estdias"] = est_dias
-                if t_spec.get("step_code"):
-                    step = self._find_step(sg, str(t_spec["step_code"]))
-                    if isinstance(step, dict) and step.get("id"):
-                        t_data["step"] = {"type": "Step", "id": int(step["id"])}
-                if t_spec.get("reviewers"):
-                    rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"))
-                    if rev_refs:
-                        t_data["task_reviewers"] = rev_refs
+        errors: List[str] = []
+        skipped: List[str] = []
+
+        for t_spec in payload.get("tasks") or []:
+            if not isinstance(t_spec, dict):
+                continue
+            t_name = str(t_spec.get("name") or t_spec.get("content") or "").strip()
+            if not t_name:
+                continue
+            if self._find_task(sg, int(shot["id"]), t_name):
+                continue
+            t_data: Dict[str, Any] = {
+                "project": {"type": "Project", "id": int(proj["id"])},
+                "entity": {"type": "Shot", "id": int(shot["id"])},
+                "content": t_name,
+            }
+            if t_spec.get("status"):
+                t_data["sg_status_list"] = str(t_spec["status"])
+            if t_spec.get("description") is not None:
+                t_data["sg_description"] = str(t_spec["description"])
+            est_dias = _compute_sg_estdias(t_spec)
+            if est_dias is not None:
+                t_data["sg_estdias"] = est_dias
+            if t_spec.get("step_code"):
+                step = self._find_step(sg, str(t_spec["step_code"]))
+                if isinstance(step, dict) and step.get("id"):
+                    t_data["step"] = {"type": "Step", "id": int(step["id"])}
+            if t_spec.get("reviewers"):
+                rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"))
+                if rev_refs:
+                    t_data["task_reviewers"] = rev_refs
+            try:
                 sg.create("Task", t_data)
                 created_tasks.append(t_name)
+            except Exception as exc:
+                errors.append(f"create_task:{t_name}:{type(exc).__name__}: {exc}")
 
-            local_thumb = _resolve_staged_path(payload.get("thumbnail_path"), staged_files)
-            if local_thumb:
+        raw_thumb = payload.get("thumbnail_path")
+        if raw_thumb:
+            local_thumb = _resolve_staged_path(raw_thumb, staged_files)
+            if not local_thumb:
+                skipped.append("missing_thumbnail")
+            else:
                 try:
                     sg.upload_thumbnail("Shot", int(shot["id"]), local_thumb)
-                except Exception:
-                    pass
+                except Exception as exc:
+                    errors.append(f"thumbnail_upload:{type(exc).__name__}: {exc}")
 
-        return self._log(
-            "create_shot",
-            "ok",
-            "already_existed" if not created_shot else "",
-            {"shot_code": shot_code, "created_shot": created_shot, "created_tasks": created_tasks},
+        detail: Dict[str, Any] = {
+            "shot_code": shot_code,
+            "created_shot": created_shot,
+            "created_tasks": created_tasks,
+        }
+        if errors:
+            detail["errors"] = errors
+        if skipped:
+            detail["skipped"] = skipped
+        status = "partial" if (errors or skipped) else "ok"
+        reason = (
+            "partial_failure"
+            if errors
+            else ("partial_skipped" if skipped else ("already_existed" if not created_shot else ""))
         )
+        return self._log("create_shot", status, reason, detail)
 
     def _handle_modify_shot(self, sg: Any, payload: Dict[str, Any], staged_files: Dict[str, str]) -> Dict[str, Any]:
         project_name = str(payload.get("project_name") or "").strip()
@@ -1047,8 +1210,14 @@ class ReverseFlowBackupWorker:
         if not shot:
             return self._log("modify_shot", "skipped", "shot_not_in_flow", {"shot_code": shot_code})
 
+        errors: List[str] = []
+        skipped: List[str] = []
+
         shot_updates: Dict[str, Any] = {}
-        if payload.get("description_changed"):
+        shot_desc_changed = payload.get("shot_description_changed")
+        if shot_desc_changed is None:
+            shot_desc_changed = bool(payload.get("description_changed"))
+        if shot_desc_changed:
             shot_updates["description"] = str(payload.get("description") or "")
         if payload.get("new_shot_status"):
             shot_updates["sg_status_list"] = str(payload["new_shot_status"])
@@ -1056,15 +1225,20 @@ class ReverseFlowBackupWorker:
             prio = payload.get("new_priority")
             shot_updates["sg_prioridad"] = "high" if str(prio).lower() in ("1", "true", "high") else None
         if shot_updates:
-            sg.update("Shot", int(shot["id"]), shot_updates)
+            try:
+                sg.update("Shot", int(shot["id"]), shot_updates)
+            except Exception as exc:
+                errors.append(f"update_shot:{type(exc).__name__}: {exc}")
 
         for t_name in payload.get("deleted_task_names") or []:
             task = self._find_task(sg, int(shot["id"]), str(t_name))
-            if task:
-                try:
-                    sg.delete("Task", int(task["id"]))
-                except Exception:
-                    pass
+            if not task:
+                skipped.append(f"delete_missing_task:{t_name}")
+                continue
+            try:
+                sg.delete("Task", int(task["id"]))
+            except Exception as exc:
+                errors.append(f"delete_task:{t_name}:{type(exc).__name__}: {exc}")
 
         for t_spec in payload.get("created_tasks") or []:
             if not isinstance(t_spec, dict):
@@ -1092,14 +1266,22 @@ class ReverseFlowBackupWorker:
                 rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"))
                 if rev_refs:
                     t_data["task_reviewers"] = rev_refs
-            sg.create("Task", t_data)
+            try:
+                sg.create("Task", t_data)
+            except Exception as exc:
+                errors.append(f"create_task:{t_name}:{type(exc).__name__}: {exc}")
 
         if payload.get("description_changed"):
             desc_val = str(payload.get("description") or "")
             for t_name in payload.get("description_task_names") or []:
                 task = self._find_task(sg, int(shot["id"]), str(t_name))
-                if task:
+                if not task:
+                    skipped.append(f"desc_missing_task:{t_name}")
+                    continue
+                try:
                     sg.update("Task", int(task["id"]), {"sg_description": desc_val})
+                except Exception as exc:
+                    errors.append(f"desc_task:{t_name}:{type(exc).__name__}: {exc}")
 
         for ut in payload.get("updated_tasks") or []:
             if not isinstance(ut, dict):
@@ -1107,6 +1289,7 @@ class ReverseFlowBackupWorker:
             t_name = str(ut.get("name") or ut.get("content") or "").strip()
             task = self._find_task(sg, int(shot["id"]), t_name)
             if not task:
+                skipped.append(f"update_missing_task:{t_name}")
                 continue
             t_updates: Dict[str, Any] = {}
             if ut.get("status"):
@@ -1116,16 +1299,57 @@ class ReverseFlowBackupWorker:
             if "reviewers" in ut:
                 t_updates["task_reviewers"] = self._resolve_reviewers_to_flow(sg, ut.get("reviewers"))
             if t_updates:
-                sg.update("Task", int(task["id"]), t_updates)
+                try:
+                    sg.update("Task", int(task["id"]), t_updates)
+                except Exception as exc:
+                    errors.append(f"update_task:{t_name}:{type(exc).__name__}: {exc}")
 
-        local_thumb = _resolve_staged_path(payload.get("thumbnail_path"), staged_files)
-        if local_thumb:
-            try:
-                sg.upload_thumbnail("Shot", int(shot["id"]), local_thumb)
-            except Exception:
-                pass
+        raw_thumb = payload.get("thumbnail_path")
+        if raw_thumb:
+            local_thumb = _resolve_staged_path(raw_thumb, staged_files)
+            if not local_thumb:
+                skipped.append("missing_thumbnail")
+            else:
+                try:
+                    sg.upload_thumbnail("Shot", int(shot["id"]), local_thumb)
+                except Exception as exc:
+                    errors.append(f"thumbnail_upload:{type(exc).__name__}: {exc}")
 
-        return self._log("modify_shot", "ok", "", {"shot_code": shot_code})
+        detail: Dict[str, Any] = {"shot_code": shot_code}
+        if errors:
+            detail["errors"] = errors
+        if skipped:
+            detail["skipped"] = skipped
+        status = "partial" if (errors or skipped) else "ok"
+        reason = "partial_failure" if errors else ("partial_skipped" if skipped else "")
+        return self._log("modify_shot", status, reason, detail)
+
+    def _dispatch_job(
+        self,
+        op: str,
+        payload: Dict[str, Any],
+        staged_files: Dict[str, str],
+    ) -> Dict[str, Any]:
+        if self._sg is None and not is_reverse_backup_enabled(state_dir=self.state_dir):
+            return self._log(op, "skipped", "disabled")
+        sg, err = self._ensure_sg(op)
+        if err is not None:
+            return err
+        if op == "push":
+            return self._handle_push(sg, payload, staged_files)
+        if op == "assign_assignee":
+            return self._handle_assign_assignee(sg, payload)
+        if op == "clear_assignees":
+            return self._handle_clear_assignees(sg, payload)
+        if op == "shot_priority":
+            return self._handle_shot_priority(sg, payload)
+        if op == "shot_media":
+            return self._handle_shot_media(sg, payload, staged_files)
+        if op == "create_shot":
+            return self._handle_create_shot(sg, payload, staged_files)
+        if op == "modify_shot":
+            return self._handle_modify_shot(sg, payload, staged_files)
+        return self._log(op, "skipped", f"unknown_op:{op}")
 
     def execute_job(self, job: Dict[str, Any]) -> Dict[str, Any]:
         op = str(job.get("op") or "unknown")
@@ -1133,26 +1357,10 @@ class ReverseFlowBackupWorker:
         staged_files = job.get("staged_files") if isinstance(job.get("staged_files"), dict) else {}
         payload = job.get("payload") if isinstance(job.get("payload"), dict) else {}
         try:
-            if self._sg is None and not is_reverse_backup_enabled(state_dir=self.state_dir):
-                return self._log(op, "skipped", "disabled")
-            sg, err = self._ensure_sg(op)
-            if err is not None:
-                return err
-            if op == "push":
-                return self._handle_push(sg, payload, staged_files)
-            if op == "assign_assignee":
-                return self._handle_assign_assignee(sg, payload)
-            if op == "clear_assignees":
-                return self._handle_clear_assignees(sg, payload)
-            if op == "shot_priority":
-                return self._handle_shot_priority(sg, payload)
-            if op == "shot_media":
-                return self._handle_shot_media(sg, payload, staged_files)
-            if op == "create_shot":
-                return self._handle_create_shot(sg, payload, staged_files)
-            if op == "modify_shot":
-                return self._handle_modify_shot(sg, payload, staged_files)
-            return self._log(op, "skipped", f"unknown_op:{op}")
+            if self._sg is None:
+                with _reverse_lock(self.state_dir, lock_name="reverse.lock", timeout_sec=15.0):
+                    return self._dispatch_job(op, payload, staged_files)
+            return self._dispatch_job(op, payload, staged_files)
         except Exception as exc:
             return self._log(op, "error", f"{type(exc).__name__}: {exc}")
         finally:
@@ -1251,8 +1459,12 @@ def enqueue_reverse_flow_backup(
             t = threading.Thread(target=run_job_file, args=(str(job_path),), daemon=True)
             t.start()
             return True
-    except Exception:
-        pass
+    except Exception as exc:
+        append_reverse_log(
+            op=op,
+            status="error",
+            reason=f"enqueue_failed: {type(exc).__name__}: {exc}",
+        )
 
     if staging_dir and os.path.isdir(staging_dir):
         shutil.rmtree(staging_dir, ignore_errors=True)

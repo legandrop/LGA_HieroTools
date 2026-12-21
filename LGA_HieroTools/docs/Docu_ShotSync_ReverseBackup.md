@@ -17,8 +17,8 @@ En `LGA_NKS_ContextProfile.py`, cuando no hay variable de entorno `LGA_HIEROTOOL
 2. **Dominio estricto de Flow**: solo escribe contra `wanka.shotgrid.autodesk.com` (salvo `SHOTSYNC_REVERSE_ALLOW_TEST_FLOW=1` en pruebas).
 3. **Cero bucles**: usa `shotgun_api3` directamente y nunca invoca `enqueue_dual_write()`.
 4. **Cero lanzamiento de Nuke/Hiero**: reutiliza `is_safe_python_executable()` y `resolve_background_python()` de `LGA_NKS_ShotSync_DualWrite.py` (incluyendo los runtimes embebidos de PipeSync y ShotSync como `ShotSync_py.exe` / `ShotSync_py`); si no hay intérprete externo seguro, ejecuta en `threading.Thread(..., daemon=True)`.
-5. **Escritura atómica y staging síncrono (`staging/<uuid>/`)**: antes de retornar, copia los archivos temporales que Hiero borra al cerrar el diálogo o en `finally:` (`ReviewPic_Cache`, capturas de thumbnail/slate) y escribe el archivo de job de forma atómica (`tempfile.mkstemp` + `os.replace`). Si el encolado retorna `False` o el JSON resulta inválido, limpia `staging/<uuid>/` y el job para no dejar temporales huérfanos; al finalizar normalmente, el worker elimina `staging/<uuid>/` en `finally:`.
-6. **Resolución por claves naturales y skip limpio**: resuelve `Project`, `Shot`, `Task`, `Version`, `Step` (buscando primero por `code` y con `short_name` como fallback) y `HumanUser` por nombre/email/login. Si un shot, versión o usuario existe solo en ShotSync, registra `status: "skipped"` o `"partial"` en `shotsync_reverse_flow_backup.jsonl` (rotado a 5 MB) sin mostrar errores al usuario.
+5. **Escritura atómica, lock inter-proceso y staging síncrono (`staging/<uuid>/`)**: antes de retornar, copia los archivos temporales que Hiero borra al cerrar el diálogo o en `finally:` (`ReviewPic_Cache`, capturas de thumbnail/slate) y escribe el archivo de job de forma atómica (`tempfile.mkstemp` + `os.replace`). Si el encolado falla o retorna `False`, registra el error y limpia `staging/<uuid>/` y el job para no dejar temporales huérfanos; al finalizar normalmente, el worker elimina `staging/<uuid>/` en `finally:`. En corridas reales (`sg=None`), `_reverse_lock()` serializa procesos concurrentes sobre `reverse.lock` y protege la rotación del JSONL (`reverse_log.lock`).
+6. **Resolución por claves naturales y reporte fiel**: resuelve `Project`, `Shot`, `Task`, `Version` (acotada al `Shot` y sin cruce ambiguo por `_vNNN`, tomando la última ocurrencia `_vN`), `Step` (priorizando `entity_type='Shot'` por `code`/`short_name` con fallback general) y `HumanUser` (filtrando cuentas deshabilitadas `dis` y evitando homónimos con email distinto). Si un shot, versión o usuario existe solo en ShotSync, o si falla parcialmente una subida/creación/borrado en `push`, `create_shot` o `modify_shot`, registra `status: "skipped"` o `"partial"` con `errors`/`skipped` en `shotsync_reverse_flow_backup.jsonl` (LF, rotado a 5 MB) sin mostrar errores al usuario.
 7. **Notificación local a PipeSync**: en `push`, tras actualizar `Task.sg_status_list`, avisa a `PipeSync_Events` (`backend="pipesync"`).
 
 ## Las 7 rutas conectadas
@@ -35,7 +35,17 @@ En `LGA_NKS_ContextProfile.py`, cuando no hay variable de entorno `LGA_HIEROTOOL
 
 ## Referencias técnicas
 
-- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_ReverseBackup.py`
-- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`
-- `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_ShotSync_Push.py`
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_ReverseBackup.py` (`from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup, is_reverse_backup_enabled, ReverseFlowBackupWorker, run_job_file, append_reverse_log`; helpers internos `_reverse_lock`, `_stage_temp_files`, `_write_json_atomic`, `_load_studio_flow_credentials`, `_extract_version_number`, `_find_version`, `_find_human_user`, `_find_step`)
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ShotSync_DualWrite.py` (`from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import is_safe_python_executable, resolve_background_python, enqueue_dual_write`)
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncEvents.py` (`from LGA_NKS_Shared.LGA_NKS_PipeSyncEvents import notify_task_status_changed, server_name`)
+- `LGA_HieroTools/LGA_NKS_Shared/SecureConfig_Reader.py` (`from LGA_NKS_Shared.SecureConfig_Reader import decrypt, get_flow_credentials`)
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py` (`from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, get_backend_mode, is_client_context, is_shotsync_backend, write_backend_mode, get_pipesync_config_dir, get_secure_config_path, get_key_path`)
+- `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py` (`Worker.run`, `Push_Task_Status`, `push_from_selected_clips`)
+- `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_ShotSync_Push.py` (`execute_shotsync_push_operation`, `_build_reverse_meta`, `_filter_versions`, `_pick_version`, `_extract_version_number`)
+- `LGA_HieroTools/LGA_NKS_Assignee_Panel_py/LGA_NKS_Flow_Assign_Assignee.py` (`ShotSyncAssignManager`, `AssignSelectedTasksWorker.run`)
+- `LGA_HieroTools/LGA_NKS_Assignee_Panel_py/LGA_NKS_Flow_Clear_Assignees.py` (`ClearSelectedTasksWorker.run`)
+- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShotPriority.py` (`ShotSyncPriorityManager`, `toggle_shot_priority_from_selected_clip`)
+- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_UpdateThumb.py` (`LoadShotWorker.run`, `UploadThumbWorker.run`)
+- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py` (`CreateShotWorker.run`) y `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_ShotSync_Shots.py` (`ShotSyncShotManager.find_shot_and_tasks`, `create_shot`, `create_task_for_shot`)
+- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ModifyShot.py` (`LoadShotInfoWorker.run`, `ModifyShotWorker.run`)
 - `LGA_HieroTools/tests/test_reverse_flow_backup.py`

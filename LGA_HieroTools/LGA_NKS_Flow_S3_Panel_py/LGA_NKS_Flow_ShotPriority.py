@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShotPriority v1.04 | Lega
+  LGA_NKS_Flow_ShotPriority v1.05 | Lega
 
   Script para cambiar la prioridad de shots en ShotGrid basado en el clip seleccionado.
   - Si la prioridad es normal (o no existe) → cambia a alta
@@ -11,6 +11,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.05: ShotSyncPriorityManager cachea resolve/inspect por proyecto en tandas
+         multi-clip y captura ShotSyncCliError por clip para seguir con los
+         demas shots y encolar ReverseBackup de los exitosos.
   v1.04: Sincroniza last_toggle_ok en ShotSyncPriorityManager y evita duplicar
          Dual-Write cuando el backend activo es ShotSync.
   v1.03: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
@@ -48,6 +51,7 @@ from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
+    normalize_shot_record,
     priority_to_shotsync_value,
     run_command as sp_run_command,
 )
@@ -82,12 +86,53 @@ class ShotSyncPriorityManager:
     def __init__(self, context_mode="studio"):
         self.context_mode = context_mode
         self._shots_by_id = {}
+        self._project_shots_cache = {}
         self.last_toggle_ok = False
+        self.last_find_error = ""
 
     def find_shot(self, project_name, shot_code):
-        _project, shot, _tasks, _inspect = sp_find_shot_and_tasks(
-            project_name, shot_code, context=self.context_mode
-        )
+        self.last_find_error = ""
+        proj_key = str(project_name or "").strip().lower()
+        code_key = str(shot_code or "").strip().lower()
+
+        cached_shots = self._project_shots_cache.get(proj_key)
+        if cached_shots is not None:
+            shot = cached_shots.get(code_key)
+            if shot:
+                self._shots_by_id[int(shot["id"])] = shot
+            return shot
+
+        try:
+            project, shot, _tasks, inspect_data = sp_find_shot_and_tasks(
+                project_name, shot_code, context=self.context_mode
+            )
+        except ShotSyncCliError as exc:
+            self.last_find_error = str(exc)
+            debug_print(
+                f"[ShotSync] Error buscando shot '{shot_code}' en '{project_name}': {exc}"
+            )
+            return None
+
+        if project and isinstance(inspect_data, dict) and "shots" in inspect_data:
+            sequences = inspect_data.get("sequences") or []
+            seq_by_id = {
+                int(sq["id"]): sq for sq in sequences if sq.get("id") is not None
+            }
+            by_code = {}
+            for row in inspect_data.get("shots") or []:
+                if not isinstance(row, dict) or row.get("id") is None:
+                    continue
+                norm_shot = normalize_shot_record(
+                    row, project=project, sequences_by_id=seq_by_id
+                )
+                norm_key = str(norm_shot.get("code") or "").strip().lower()
+                if norm_key:
+                    by_code[norm_key] = norm_shot
+                    self._shots_by_id[int(norm_shot["id"])] = norm_shot
+            self._project_shots_cache[proj_key] = by_code
+            if code_key in by_code:
+                return by_code[code_key]
+
         if shot:
             self._shots_by_id[int(shot["id"])] = shot
         return shot
@@ -311,54 +356,71 @@ def toggle_shot_priority_from_selected_clip():
         project_name = clip_info["project_name"]
         shot_code = clip_info["shot_code"]
 
-        # Buscar shot en ShotGrid
-        shot = sg_manager.find_shot(project_name, shot_code)
-        if not shot:
-            results.append(
-                {
-                    "shot_code": shot_code,
-                    "project_name": project_name,
-                    "success": False,
-                    "message": f"Shot '{shot_code}' no encontrado en proyecto '{project_name}'",
-                }
-            )
-            continue
-
-        # Cambiar prioridad
-        new_priority, message = sg_manager.toggle_shot_priority(shot["id"])
-        if sg_manager.last_toggle_ok:
-            if not is_shotsync_backend():
-                dual_items.append(
+        try:
+            # Buscar shot en ShotGrid / ShotSync
+            shot = sg_manager.find_shot(project_name, shot_code)
+            if not shot:
+                find_err = getattr(sg_manager, "last_find_error", "") or ""
+                fail_msg = (
+                    f"Error consultando '{shot_code}': {find_err}"
+                    if find_err
+                    else f"Shot '{shot_code}' no encontrado en proyecto '{project_name}'"
+                )
+                results.append(
                     {
-                        "shot_id": int(shot["id"]),
-                        "priority": 1 if new_priority == "high" else 0,
-                        "project_id": shot.get("_project_id"),
                         "shot_code": shot_code,
+                        "project_name": project_name,
+                        "success": False,
+                        "message": fail_msg,
+                    }
+                )
+                continue
+
+            # Cambiar prioridad
+            new_priority, message = sg_manager.toggle_shot_priority(shot["id"])
+            if sg_manager.last_toggle_ok:
+                if not is_shotsync_backend():
+                    dual_items.append(
+                        {
+                            "shot_id": int(shot["id"]),
+                            "priority": 1 if new_priority == "high" else 0,
+                            "project_id": shot.get("_project_id"),
+                            "shot_code": shot_code,
+                        }
+                    )
+                else:
+                    reverse_items.append(
+                        {
+                            "project_name": project_name,
+                            "shot_code": shot_code,
+                            "priority": 1 if new_priority == "high" else 0,
+                        }
+                    )
+                results.append(
+                    {
+                        "shot_code": shot_code,
+                        "project_name": project_name,
+                        "success": True,
+                        "message": message,
                     }
                 )
             else:
-                reverse_items.append(
+                results.append(
                     {
-                        "project_name": project_name,
                         "shot_code": shot_code,
-                        "priority": 1 if new_priority == "high" else 0,
+                        "project_name": project_name,
+                        "success": False,
+                        "message": message,
                     }
                 )
-            results.append(
-                {
-                    "shot_code": shot_code,
-                    "project_name": project_name,
-                    "success": True,
-                    "message": message,
-                }
-            )
-        else:
+        except Exception as exc:
+            debug_print(f"Error procesando prioridad de '{shot_code}': {exc}")
             results.append(
                 {
                     "shot_code": shot_code,
                     "project_name": project_name,
                     "success": False,
-                    "message": message,
+                    "message": f"Error al cambiar prioridad: {exc}",
                 }
             )
 

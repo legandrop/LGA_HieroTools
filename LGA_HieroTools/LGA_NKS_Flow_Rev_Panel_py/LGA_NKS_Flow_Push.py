@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.27 | Lega
+  LGA_NKS_Flow_Push v4.28 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.28: push_from_selected_clips() reutiliza el resultado de preflight al
+         llamar Push_Task_Status() en push simple y multiple, evitando
+         invocaciones repetidas de ShotSync.exe --session-info en hilo UI.
   v4.27: El QueueListener del log de la corrida anterior se detiene y se
          cierra su FileHandler: se guarda en el logger (global del
          proceso), porque el Flow Panel recarga este archivo como modulo
@@ -3391,6 +3394,7 @@ def Push_Task_Status(
     submission_prefill=None,
     submission_only=False,
     submission_expected=None,
+    preflight_state=None,
 ):
     """
     submission_expected: {"fields", "task_status", "version_id"} con lo que
@@ -3402,22 +3406,27 @@ def Push_Task_Status(
     push la escribe en la Version en vez de crear una Note.
     submission_only: con submission_prefill, guarda solo la nota y no toca el
     estado de la Task ni de la Version (shot ya en la cola de entrega).
+    preflight_state: estado ya validado por push_from_selected_clips() para no
+    repetir validate_push_preflight() por cada clip en push multiple.
     """
     global msg_manager
     debug_print(
         f"Push solicitado: estado='{button_name}', shot='{base_name}'"
     )
 
-    is_valid, error_text, state = validate_push_preflight()
-    if not is_valid:
-        debug_print(f"Preflight Push falló:\n{error_text}")
-        title = (
-            "ShotSync no configurado"
-            if isinstance(state, dict) and state.get("backend") == "shotsync"
-            else "PipeSync no configurado"
-        )
-        show_warning(None, title, error_text)
-        return False
+    if preflight_state is not None:
+        state = preflight_state
+    else:
+        is_valid, error_text, state = validate_push_preflight()
+        if not is_valid:
+            debug_print(f"Preflight Push falló:\n{error_text}")
+            title = (
+                "ShotSync no configurado"
+                if isinstance(state, dict) and state.get("backend") == "shotsync"
+                else "PipeSync no configurado"
+            )
+            show_warning(None, title, error_text)
+            return False
 
     if not (isinstance(state, dict) and state.get("backend") == "shotsync"):
         # Verificar que tengamos las credenciales disponibles
@@ -3720,10 +3729,16 @@ def push_from_selected_clips(
     debug_print(f"push_from_selected_clips iniciado: estado='{button_name}'")
     debug_print(f"[Handles] inicio Push: {_handles_log_text()}")
 
-    is_valid, error_text, _state = validate_push_preflight()
+    is_valid, error_text, preflight_state = validate_push_preflight()
     if not is_valid:
         debug_print(f"Preflight Push (entrypoint) falló:\n{error_text}")
-        show_warning(None, "PipeSync no configurado", error_text)
+        title = (
+            "ShotSync no configurado"
+            if isinstance(preflight_state, dict)
+            and preflight_state.get("backend") == "shotsync"
+            else "PipeSync no configurado"
+        )
+        show_warning(None, title, error_text)
         return False
 
     # Imports locales (lazy) para evitar problemas de inicialización Qt al cargar el módulo.
@@ -4170,7 +4185,12 @@ def push_from_selected_clips(
                 # Un solo clip: usar Push_Task_Status con callback
                 clip_callback = create_clip_callback(clip, base_name, exr_name)
                 result = Push_Task_Status(
-                    button_name, base_name, clip_callback, exr_name, file_path=file_path
+                    button_name,
+                    base_name,
+                    clip_callback,
+                    exr_name,
+                    file_path=file_path,
+                    preflight_state=preflight_state,
                 )
             else:
                 # Múltiples clips: pasar el mensaje compartido directamente
@@ -4205,7 +4225,12 @@ def push_from_selected_clips(
                     # Estados que NO necesitan mensaje: usar Push_Task_Status con callback
                     clip_callback = create_clip_callback(clip, base_name, exr_name)
                     result = Push_Task_Status(
-                        button_name, base_name, clip_callback, exr_name, file_path=file_path
+                        button_name,
+                        base_name,
+                        clip_callback,
+                        exr_name,
+                        file_path=file_path,
+                        preflight_state=preflight_state,
                     )
 
             if result:
