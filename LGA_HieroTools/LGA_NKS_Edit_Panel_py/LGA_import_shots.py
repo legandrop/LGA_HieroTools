@@ -1,13 +1,18 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots v1.52 | Lega
+  LGA_import_shots v1.53 | Lega
 
   Importa shots al proyecto de Nuke Studio.
   Analiza la carpeta _input del shot, detecta plates/editrefs/seqrefs
   y versiones en publish, y los coloca en el timeline en la posicion
   alfabeticamente correcta.
 
+  v1.53: Todo plate sale con track sugerido (LGA_import_shots_tracks): los que
+         no tienen letra van al siguiente track libre, los cortos comparten
+         track dentro del largo del aPlate y los tracks que faltan se crean en
+         su lugar al importar. Los dos imports reabren la secuencia si no esta
+         abierta: poner In/Out asi cerraba NKS. Tooltips propios.
   v1.52: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.51: TASK_FOLDERS toma el nombre de carpeta de task_folder_name()
@@ -305,6 +310,11 @@ from LGA_NKS_Shared.LGA_NKS_MessageBox import (
     ask_question,
     styled_message_box,
 )
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import (
+    set_custom_tooltip,
+    tooltip_label,
+)
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
 from LGA_NKS_Flow_Task_Config import get_task_color
 from LGA_NKS_Flow_NamingUtils import clean_base_name, extract_shot_code
@@ -432,6 +442,11 @@ if _RENAME_HELPER in sys.modules:
     del sys.modules[_RENAME_HELPER]
 rename_mod = importlib.import_module(_RENAME_HELPER)
 
+_TRACKS_HELPER = "LGA_NKS_Edit_Panel_py.LGA_import_shots_tracks"
+if _TRACKS_HELPER in sys.modules:
+    del sys.modules[_TRACKS_HELPER]
+tracks_mod = importlib.import_module(_TRACKS_HELPER)
+
 _PREVIEW_HELPER = "LGA_NKS_Edit_Panel_py.LGA_import_shots_preview"
 if _PREVIEW_HELPER in sys.modules:
     del sys.modules[_PREVIEW_HELPER]
@@ -454,18 +469,6 @@ _BULK_HELPER = "LGA_NKS_Edit_Panel_py.LGA_import_shots_bulk"
 if _BULK_HELPER in sys.modules:
     del sys.modules[_BULK_HELPER]
 bulk_mod = importlib.import_module(_BULK_HELPER)
-
-# ── tooltip helper ──────────────────────────────────────────────────────────
-_TOOLTIP_HELPER = "LGA_NKS_Shared.LGA_tooltip_helper"
-if _TOOLTIP_HELPER in sys.modules:
-    del sys.modules[_TOOLTIP_HELPER]
-try:
-    _tooltip_mod        = importlib.import_module(_TOOLTIP_HELPER)
-    set_clip_tooltip    = _tooltip_mod.set_clip_tooltip
-    apply_tooltip_ss    = _tooltip_mod.apply_tooltip_stylesheet
-except Exception as _te:
-    def set_clip_tooltip(*a, **kw): pass
-    def apply_tooltip_ss(*a, **kw): pass
 
 # La inyección de debug_print se hace después de que setup_debug_logging() corra
 # (ver final del bloque de logging más abajo → _inject_preview_logger())
@@ -728,33 +731,15 @@ _DWAA_COMPRESSION_LEVEL = 45
 # hardcodearlo: CG existe solo en contexto client y ahi es una task mas.
 _CG_EXR_TRACK = exr_track_for_task(CG_TASK_NAME)
 
-# Orden canónico de tracks de video, de ABAJO hacia arriba en el stack de
-# Hiero: el primero de la lista es el que va mas ABAJO en el panel, y a mayor
-# indice mas arriba. Lo fija `bt_order_idx()` de _create_plate_track(), que le
-# da a BurnIn el rango mas alto justamente para que quede siempre encima.
-# Se usa para ordenar el dropdown y para determinar la posición de inserción
-# cuando se crea un track nuevo desde el combo.
-# _cg_ (client) va ANTES de _comp_ para quedar justo debajo suyo: en client el
-# stack es BurnIn > _comp_ > _cg_ > plates. En studio nunca aparece un track
-# llamado "_cg_", asi que sumarlo aca no cambia nada de lo existente.
-_IMPORT_TRACK_ORDER = [
-    "aPlate", "bPlate", "cPlate", "dPlate", "ePlate",
-    "fgPlate", "bgPlate", "EditRef", "EditRefClean",
-    _CG_EXR_TRACK, "_comp_", "_roto_", "_cleanup_", "_dmp_",
-]
-
-PLATE_KEYWORDS = [
+# Items de _input que no son plates. Los plates los clasifica tracks_mod.
+REF_KEYWORDS = [
     ("seqref",       None),           # None = solo bin
     ("editrefclean", "EditRefClean"),
     ("editref",      "EditRef"),
-    ("fgplate",      "fgPlate"),
-    ("bgplate",      "bgPlate"),
-    ("aplate",       "aPlate"),
-    ("bplate",       "bPlate"),
-    ("cplate",       "cPlate"),
-    ("dplate",       "dPlate"),
-    ("eplate",       "ePlate"),
 ]
+
+# Color de un track que todavia no existe y se crea al importar.
+_NEW_TRACK_COLOR = "#7aba7a"
 
 # Carpeta con la que se crea cada task (`Comp`, `DMP`), de TaskScope. Leer
 # no depende del caso: _scan_publish_folders() resuelve contra el disco.
@@ -794,9 +779,9 @@ IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".tif", ".tiff", ".dpx"}
 # ══════════════════════════════════════════════════════════════════
 
 def _detect_track_from_name(name):
-    """Devuelve nombre de track o None (solo bin) segun keywords."""
+    """Track de un EditRef; None (solo bin) para un SeqRef o lo desconocido."""
     lower = name.lower()
-    for kw, track in PLATE_KEYWORDS:
+    for kw, track in REF_KEYWORDS:
         if kw in lower:
             return track   # puede ser None (seqref)
     return None
@@ -1096,8 +1081,7 @@ def _scan_input_folder(shot_root):
     for f in loose:
         ext = f.suffix.lower()
         if ext in MOV_EXTENSIONS:
-            # MOVs sueltos: solo detectamos seqref y editref.
-            # Nunca heredan track de plates aunque compartan nombre base con un EXR.
+            # Un MOV plate se clasifica abajo con mark_plates(), igual que un EXR.
             stem_lower = f.stem.lower()
             if "seqref" in stem_lower:
                 track = None          # bin only
@@ -1105,9 +1089,6 @@ def _scan_input_folder(shot_root):
                 track = "EditRefClean"
             elif "editref" in stem_lower:
                 track = "EditRef"
-            elif "plate" in stem_lower:
-                # Si el nombre contiene "plate", se distribuye como plate.
-                track = _detect_track_from_name(f.stem) or "aPlate"
             else:
                 track = "?"           # desconocido, usuario decide
             mw, mh, mfps, mcodec, mnb = _read_mov_metadata(str(f))
@@ -1158,6 +1139,8 @@ def _scan_input_folder(shot_root):
             entry["is_latest"] = (entry["version_num"] == max_ver or max_ver == -1)
             entry["has_multiple_versions"] = has_multiple
         items.extend(group)
+
+    tracks_mod.mark_plates(items)
 
     # Ordenar: plates por track-name luego version, movs, otros
     def _sort_key(x):
@@ -1265,9 +1248,8 @@ def _trim_render_slates(input_items, publish_items):
     Retorna la cantidad de items recortados.
     """
     plate_firsts = [
-        it.get("first_frame") for it in input_items
-        if it.get("kind") == "exr_seq" and it.get("is_latest")
-        and it.get("first_frame") is not None
+        it.get("first_frame") for it in _latest_plates(input_items)
+        if it.get("first_frame") is not None
     ]
     if not plate_firsts:
         return 0
@@ -1296,13 +1278,21 @@ def _trim_render_slates(input_items, publish_items):
     return trimmed
 
 
+def _latest_plates(input_items):
+    """Ultima version de los plates con letra (o de todo EXR si no hay).
+
+    Los extras (chrome balls, charts, witness) no cuentan: el largo del shot y
+    el primer frame los define el aPlate, no una referencia.
+    """
+    latest = [it for it in input_items
+              if it.get("kind") == "exr_seq" and it.get("is_latest")]
+    return [it for it in latest if tracks_mod.is_main_plate(it)] or latest
+
+
 def _plate_frames(input_items):
-    """Frames del plate mas largo (ultima version de cada EXR de _input)."""
-    return max(
-        (it.get("frame_count") or 0 for it in input_items
-         if it.get("kind") == "exr_seq" and it.get("is_latest")),
-        default=0,
-    )
+    """Frames del plate mas largo (ver _latest_plates)."""
+    return max((it.get("frame_count") or 0 for it in _latest_plates(input_items)),
+               default=0)
 
 
 def _shot_frames(input_items, items):
@@ -1314,7 +1304,7 @@ def _shot_frames(input_items, items):
     plate, el comp y el EditRef quedaban encima del shot siguiente.
     `items` son los dicts que se van a importar (frame_count ya sin slate).
     """
-    longest = max((it.get("frame_count") or 0 for it in items), default=0)
+    longest = max((tracks_mod.timeline_frames(it) for it in items), default=0)
     return max(_plate_frames(input_items), longest)
 
 
@@ -1396,6 +1386,70 @@ def _collect_sequence_track_entries(seq):
             "bt_index": bt_index,
         })
     return entries
+
+
+def _stack_entries_with_new(seq, new_track_names):
+    """_collect_sequence_track_entries() con los tracks a crear en su lugar."""
+    by_index = {e["bt_index"]: e for e in _collect_sequence_track_entries(seq)}
+    stack = tracks_mod.merged_stack([t.name() for t in seq.videoTracks()], new_track_names)
+    entries = []
+    for name, bt_index in reversed(stack):
+        if bt_index is None:
+            entries.append({"key": tracks_mod.new_track_key(name), "name": name,
+                            "display": "%s (new)" % name, "bt_index": -1, "is_new": True})
+        elif bt_index in by_index:  # BurnIn no figura
+            entries.append(by_index[bt_index])
+    return entries
+
+
+def _missing_track_names(seq, track_keys):
+    """Tracks que hay que crear para poder usar esas claves de track."""
+    wanted = [_parse_track_key(key)[0] for key in track_keys
+              if tracks_mod.is_new_track_key(key)]
+    return tracks_mod.tracks_to_create([t.name() for t in seq.videoTracks()], wanted)
+
+
+_SEQUENCE_GONE_TEXT = (
+    "The sequence this window was opened for is no longer available.\n"
+    "Open it in the timeline and run Import again."
+)
+
+
+def _create_missing_tracks(seq, track_keys):
+    """
+    Crea los tracks sugeridos que todavia no existen, cada uno en su lugar.
+    Se llama dentro del undo del import. Retorna {clave vieja: clave nueva}:
+    al intercalar un track cambian los indices de los que quedan arriba.
+    """
+    new_names = _missing_track_names(seq, track_keys)
+    if not new_names:
+        return {}
+    stack = tracks_mod.merged_stack([t.name() for t in seq.videoTracks()], new_names)
+    insert_video_tracks(
+        seq,
+        [hiero.core.VideoTrack(name) if old is None else old for name, old in stack],
+        log=debug_print,
+    )
+    debug_print("_create_missing_tracks: creados %s → stack %s"
+                % (new_names, [name for name, _old in stack]))
+    return tracks_mod.remap_keys(stack)
+
+
+def _master_frames(items):
+    """Largo sobre el que se centra el EditRef: los extras no cuentan."""
+    main = [it for it in items if not it.get("extra_plate")]
+    return max((tracks_mod.timeline_frames(it) for it in main or items), default=0)
+
+
+def _timeline_offsets(track_name, items, master):
+    """Offset de cada item de un track respecto del inicio del shot."""
+    track_type = classify_track_type(track_name)
+    if track_type == "plate":
+        return tracks_mod.pack_offsets(items)
+    if track_type == "editref":
+        frames = [tracks_mod.timeline_frames(it) for it in items]
+        return [max(0, master - f) // 2 if f else 0 for f in frames]
+    return [0] * len(items)
 
 
 def _get_shot_name_from_folder(folder_path):
@@ -1733,6 +1787,18 @@ class _ArrowComboBox(QtWidgets.QComboBox):
         p.end()
 
 
+class _TrackComboBox(_ArrowComboBox):
+    """Combo de la columna Track: su ancho incluye la flecha pintada encima."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        return QtCore.QSize(hint.width() + 24, hint.height())
+
+
 # ══════════════════════════════════════════════════════════════════
 #  SpinBox custom — dibuja las flechas ▲▼ con QPainter (igual patrón que
 #  _ArrowComboBox). La stylesheet oculta las flechas nativas; los botones
@@ -2018,146 +2084,37 @@ class _RenamePresetDelegate(_ResPresetDelegate):
 
 
 # ══════════════════════════════════════════════════════════════════
-#  List view y delegate para combo de track
-#  La última opción "＋ Crear track <name>" actúa como botón:
-#  al hacer click se llama al callback y el evento se consume
-#  (el combo no cambia su valor actual).  Mismo patrón que
-#  _ResPresetListView / trash icon del combo de resolución.
+#  Delegate para el combo de track
 # ══════════════════════════════════════════════════════════════════
 
-_TRACK_CREATE_PREFIX = "+ Crear track "
-
-
-class _TrackComboListView(QtWidgets.QListView):
-    """QListView para el combo de asignación de tracks.
-
-    La opción 'Crear track <name>' se comporta como botón: al hacer click
-    se llama on_create_cb(text) y el evento se consume sin cerrar el popup
-    ni cambiar el valor del combo.
-
-    El QComboBoxPrivateContainer instala un eventFilter en el listview mismo,
-    interceptando MouseButtonRelease antes de que llegue a nuestro override.
-    Por eso instalamos nuestro filtro en el viewport(), que NO está filtrado
-    por el container.  (Mismo patrón que _ResPresetListView.)
-    """
-
-    def __init__(self, on_create_cb, parent=None):
-        super(_TrackComboListView, self).__init__(parent)
-        self._on_create = on_create_cb
-        self._hovered_create_row = -1
-        self.setMouseTracking(True)
-
-    def showEvent(self, event):
-        super(_TrackComboListView, self).showEvent(event)
-        vp = self.viewport()
-        if vp:
-            vp.setMouseTracking(True)
-            vp.installEventFilter(self)
-
-    def hideEvent(self, event):
-        super(_TrackComboListView, self).hideEvent(event)
-        self._hovered_create_row = -1
-
-    @staticmethod
-    def _is_create_option(text):
-        return text.startswith(_TRACK_CREATE_PREFIX)
-
-    def _update_hover(self, pos):
-        m = self.model()
-        if not m:
-            return
-        idx = self.indexAt(pos)
-        row = idx.row() if idx.isValid() else -1
-        new_hover = -1
-        if row >= 0:
-            text = m.data(m.index(row, 0)) or ""
-            if self._is_create_option(text):
-                new_hover = row
-        if new_hover != self._hovered_create_row:
-            old = self._hovered_create_row
-            self._hovered_create_row = new_hover
-            vp = self.viewport()
-            for r in (old, new_hover):
-                if r >= 0:
-                    vp.update(self.visualRect(m.index(r, 0)))
-
-    def eventFilter(self, obj, event):
-        vp = self.viewport()
-        if obj is vp:
-            etype = event.type()
-            if etype == QtCore.QEvent.MouseMove:
-                self._update_hover(event.pos())
-            elif etype == QtCore.QEvent.Leave:
-                old = self._hovered_create_row
-                self._hovered_create_row = -1
-                m = self.model()
-                if m and old >= 0:
-                    self.viewport().update(self.visualRect(m.index(old, 0)))
-            elif etype == QtCore.QEvent.MouseButtonRelease:
-                m = self.model()
-                if m:
-                    idx = self.indexAt(event.pos())
-                    row = idx.row() if idx.isValid() else -1
-                    if row >= 0:
-                        text = m.data(m.index(row, 0)) or ""
-                        if self._is_create_option(text):
-                            self._on_create(text)
-                            return True  # consumir → no seleccionar ni cerrar popup
-        return super(_TrackComboListView, self).eventFilter(obj, event)
-
-
 class _TrackComboDelegate(QtWidgets.QStyledItemDelegate):
-    """Pinta las opciones del combo de track.
+    """Pinta las opciones del combo de track con el color de cada track.
 
-    La opción '+ Crear track <name>' se pinta con fondo verde oscuro y texto
-    verde (estilo botón), diferenciándose de las opciones de track normales.
-    En hover el fondo se aclara levemente.
+    Un track que todavia no existe va en verde: se crea al importar.
     """
 
-    _CLR_TEXT        = Color.TEXT
-    _CLR_CREATE_TEXT = "#7aba7a"   # verde suave — acción positiva
-    _CLR_CREATE_BG   = "#1a2a1a"   # fondo verde muy oscuro
-    _CLR_CREATE_HOV  = "#253525"   # hover: verde oscuro un poco más claro
-
-    def __init__(self, list_view, color_resolver=None, greyed=False, parent=None):
+    def __init__(self, color_resolver, greyed=False, parent=None):
         super(_TrackComboDelegate, self).__init__(parent)
-        self._view = list_view
         self._color_resolver = color_resolver
         self._greyed = bool(greyed)
 
-    @staticmethod
-    def _is_create_option(text):
-        return text.startswith(_TRACK_CREATE_PREFIX)
-
     def paint(self, painter, option, index):
         painter.save()
-        text = index.data() or ""
         track_key = index.data(QtCore.Qt.UserRole)
-        is_create = self._is_create_option(text)
-
-        if is_create:
-            hovered = (self._view._hovered_create_row == index.row())
-            bg = QtGui.QColor(self._CLR_CREATE_HOV if hovered
-                              else self._CLR_CREATE_BG)
-        else:
-            bg = (QtGui.QColor(Color.SURFACE_SELECTED)
-                  if (option.state & QtWidgets.QStyle.State_Selected)
-                  else QtGui.QColor(Color.SURFACE_HEADER))
-        painter.fillRect(option.rect, bg)
-
-        text_rect = option.rect.adjusted(6, 0, -4, 0)
-        if is_create:
-            clr = self._CLR_CREATE_TEXT
-        elif track_key is None:
+        selected = option.state & QtWidgets.QStyle.State_Selected
+        painter.fillRect(option.rect, QtGui.QColor(
+            Color.SURFACE_SELECTED if selected else Color.SURFACE_HEADER
+        ))
+        if track_key is None:
             clr = "#e05b5b"
-        elif self._color_resolver:
-            track_name, _bt_idx = _parse_track_key(track_key)
-            clr = self._color_resolver(track_name, self._greyed)
+        elif tracks_mod.is_new_track_key(track_key):
+            clr = _NEW_TRACK_COLOR
         else:
-            clr = self._CLR_TEXT
+            clr = self._color_resolver(_parse_track_key(track_key)[0], self._greyed)
         painter.setPen(QtGui.QColor(clr))
-        painter.drawText(text_rect,
-                         QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft, text)
+        painter.drawText(option.rect.adjusted(6, 0, -4, 0),
+                         QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft,
+                         index.data() or "")
         painter.restore()
 
     def sizeHint(self, option, index):
@@ -2365,7 +2322,6 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self.input_items     = input_items
         self.publish_items   = publish_items
 
-        self._track_overrides = {}
         self._create_v000_tasks = set()
         self._needs_refresh = set()
 
@@ -2787,7 +2743,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         self._import_now_btn = QtWidgets.QPushButton("Import Now")
         self._import_now_btn.setStyleSheet(_BTN_PRIMARY)
-        self._import_now_btn.setToolTip("Importar al bin y colocar en el timeline")
+        set_custom_tooltip(self._import_now_btn, "Importar al bin y colocar en el timeline")
         self._import_now_btn.clicked.connect(self._do_import)
         btn_row.addWidget(self._import_now_btn)
 
@@ -2795,7 +2751,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         self._import_v000_btn = QtWidgets.QPushButton("Import and Create V000")
         self._import_v000_btn.setStyleSheet(_BTN_PRIMARY)
-        self._import_v000_btn.setToolTip("Importar al timeline y abrir Create V000 al terminar")
+        set_custom_tooltip(self._import_v000_btn, "Importar al timeline y abrir Create V000 al terminar")
         self._import_v000_btn.clicked.connect(self._do_import_and_v000)
         btn_row.addWidget(self._import_v000_btn)
 
@@ -2826,6 +2782,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         self._checkboxes = {}
         self._track_combos = {}
+        self._plan_input_tracks()
 
         for i, row_data in enumerate(rows):
             if row_data["type"] == "section_header":
@@ -2852,6 +2809,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         # 300 si algun render trae la marca "· slate 1000 cut", que no entra en 210.
         has_slate = any(
             (row.get("item") or {}).get("slate_frames")
+            or (row.get("item") or {}).get("timeline_limit")
             for row in rows if row.get("type") != "section_header"
         )
         header.setSectionResizeMode(7, QtWidgets.QHeaderView.Interactive)
@@ -2933,6 +2891,11 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         elif os.name == "posix":
             subprocess.Popen(["open", path])
 
+    @staticmethod
+    def _is_plate_item(item):
+        """True si el item de _input es un plate, con o sin letra."""
+        return bool(item.get("extra_plate")) or _is_plate_track(item.get("track"))
+
     def _build_table_rows(self):
         """
         Construye la lista de filas con secciones intercaladas.
@@ -2958,7 +2921,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         # PLATES — EXR sequences + MOVs detectados como plates
         plates = [i for i in self.input_items
                   if i["kind"] == "exr_seq"
-                  or (i["kind"] == "mov" and _is_plate_track(i.get("track")))]
+                  or (i["kind"] == "mov" and self._is_plate_item(i))]
         if plates:
             rows.append({"type": "section_header", "label": "PLATES", "color": _CLR_PLATES, "text_color": "#6fc9d9"})
             for item in plates:
@@ -2977,7 +2940,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         refs = sorted(
             [i for i in self.input_items
-             if i["kind"] == "mov" and not _is_plate_track(i.get("track"))],
+             if i["kind"] == "mov" and not self._is_plate_item(i)],
             key=_ref_sort_key
         )
         if refs:
@@ -3091,14 +3054,13 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             )
             name_lbl = _cell_html_label(name_html)
             if tooltip:
-                name_lbl.setToolTip(tooltip)
+                set_custom_tooltip(name_lbl, tooltip)
             table.setCellWidget(row_i, 2, name_lbl)
         else:
-            name_item = QtWidgets.QTableWidgetItem(name)
-            name_item.setForeground(QtGui.QColor(name_color))
-            if tooltip:
-                name_item.setToolTip(tooltip)
-            table.setItem(row_i, 2, name_item)
+            name_lbl = _cell_html_label(
+                "<span style='color:%s;'>%s</span>" % (name_color, _rn_escape(name)))
+            set_custom_tooltip(name_lbl, tooltip)
+            table.setCellWidget(row_i, 2, name_lbl)
 
         # Col 3: Tipo
         if source == "publish" or item.get("kind") == "exr_seq":
@@ -3170,7 +3132,18 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 # que el render trae slate y que no entra al timeline.
                 frames_html += "  <span style='color:%s;'>· slate %d cut</span>" % (
                     _dim, ff - slate)
-            table.setCellWidget(row_i, 7, _cell_html_label(frames_html))
+            limit = item.get("timeline_limit") or 0
+            if 0 < limit < fc_val:
+                # El aPlate manda: el extra se coloca recortado a su largo.
+                frames_html += "  <span style='color:%s;'>· cut to %df</span>" % (
+                    _dim, limit)
+            frames_lbl = _cell_html_label(frames_html)
+            if 0 < limit < fc_val:
+                set_custom_tooltip(frames_lbl, (
+                    "El aPlate define el largo del shot.<br>"
+                    "Este plate se coloca recortado; el clip conserva todos sus frames."
+                ))
+            table.setCellWidget(row_i, 7, frames_lbl)
         else:
             fi = QtWidgets.QTableWidgetItem("—")
             fi.setForeground(QtGui.QColor(_dim))
@@ -3194,18 +3167,9 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
     # ── helpers de tracks del timeline ───────────────────────────────────────
 
-    _CREATE_TRACK_PREFIX = "+ Crear track "
-
     def _get_seq_track_entries(self):
         """Tracks del timeline en orden visual (top→bottom), con claves únicas."""
         return _collect_sequence_track_entries(self.seq)
-
-    def _get_seq_track_names(self):
-        """
-        Compatibilidad: lista de nombres reales de track, en el mismo orden
-        visual que el preview (top→bottom, excluyendo BurnIn).
-        """
-        return [entry["name"] for entry in self._get_seq_track_entries()]
 
     def _track_key_for_name(self, track_name, entries=None):
         """Devuelve la key del primer track (topmost) que coincide con track_name."""
@@ -3213,7 +3177,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             return None
         entries = entries if entries is not None else self._get_seq_track_entries()
         for entry in entries:
-            if entry["name"] == track_name:
+            if entry["name"].strip().lower() == track_name.strip().lower():
                 return entry["key"]
         return None
 
@@ -3233,300 +3197,96 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 return entry["display"]
         return self._track_name_from_key(track_key)
 
-    def _create_plate_track(self, track_name):
+    def _plan_input_tracks(self):
         """
-        Crea un nuevo VideoTrack con el nombre dado en self.seq, insertado en
-        la posición alfabética correcta dentro de la sección de plates.
+        Calcula el track sugerido de cada fila de _input (tracks_mod.assign_tracks).
 
-        SISTEMA DE COORDENADAS
-        ─────────────────────
-        seq.videoTracks() devuelve bt-order: índice 0 = fondo del panel,
-        índice mayor = tope.
-        _IMPORT_TRACK_ORDER está en el MISMO sentido: índice 0 = abajo,
-        rango mayor = más arriba. Por eso bt_order_idx() le da a BurnIn el
-        rango más alto, para que quede siempre encima de todo.
-
-        INSERCIÓN
-        ─────────
-        `new_bt_list` se arma metiendo el track nuevo EN la posición
-        `insert_at`, con lo cual el que estaba ahí sube uno. O sea: el track
-        nuevo queda SIEMPRE justo DEBAJO de video_tracks[insert_at].
-
-        De ahí que insert_at tenga que ser el índice del vecino de ARRIBA,
-        que es `upper_idx`: el de menor rango entre los que rankean por
-        encima del nuevo. Si no hay ninguno, el track nuevo es el más alto
-        de los conocidos y va al tope (insert_at = len(video_tracks)).
-
-        `lower_idx` (el vecino de abajo) queda solo para el log: usarlo como
-        insert_at metía el track nuevo DEBAJO de su vecino inferior, que es
-        justo al revés. Ese era el bug: un track creado desde el combo caía
-        en la posición equivocada, y con dos convenciones opuestas entre las
-        dos ramas el resultado dependía de qué tracks ya hubiera.
-
-        ALCANCE: ubica el track nuevo respecto de sus vecinos, y eso deja el
-        stack ordenado SIEMPRE QUE ya lo estuviera antes. No reordena un
-        stack que venga desordenado de otro lado —el artista arrastrando
-        filas en el panel, o un track creado con el menú nativo de Hiero, que
-        siempre cae al tope—. Arreglar eso seria un reordenamiento global, y
-        es otra funcion.
-
-        Retorna el nuevo hiero.core.VideoTrack, o None en caso de error.
+        Deja en self._planned_tracks {fila: clave de track o None}. Un track que
+        no existe lleva la clave 'dPlate||new': se crea recien al importar.
         """
-        if not self.seq:
-            return None
-        try:
-            new_track = hiero.core.VideoTrack(track_name)
-            video_tracks = list(self.seq.videoTracks())
+        rows = [i for i, row in enumerate(self._table_rows)
+                if row.get("source") == "input"
+                and row["item"].get("kind") in ("exr_seq", "mov")]
+        items = [self._table_rows[i]["item"] for i in rows]
+        entries = self._get_seq_track_entries()
+        names = tracks_mod.assign_tracks(items, [e["name"] for e in entries])
+        self._planned_tracks = {
+            row: (self._track_key_for_name(name, entries)
+                  or tracks_mod.new_track_key(name)) if name else None
+            for row, name in zip(rows, names)
+        }
+        for item, row in zip(items, rows):
+            debug_print("_plan_input_tracks: '%s' → %s" % (
+                item.get("name"), self._planned_tracks[row]))
 
-            def bt_order_idx(name):
-                if _is_burnin_track(name):
-                    return len(_IMPORT_TRACK_ORDER) + 1  # BurnIn siempre encima
-                try:
-                    return _IMPORT_TRACK_ORDER.index(name)
-                except ValueError:
-                    return len(_IMPORT_TRACK_ORDER)      # desconocido: justo bajo BurnIn
+    def _track_options(self, used_keys):
+        """[(texto, clave)] para los combos: los tracks del timeline, los
+        nuevos que ya estan sugeridos y uno mas por si hace falta."""
+        entries = self._get_seq_track_entries()
+        existing = [e["name"] for e in entries]
+        wanted = {self._track_name_from_key(k) for k in used_keys
+                  if tracks_mod.is_new_track_key(k)}
+        new = tracks_mod.tracks_to_create(existing, wanted)
+        extra = tracks_mod.next_free_track(existing, new)
+        options = [("sin track", None)]
+        options += [(e["display"], e["key"]) for e in entries]
+        options += [("%s (new)" % name, tracks_mod.new_track_key(name))
+                    for name in new + ([extra] if extra else [])]
+        return options
 
-            new_pos = bt_order_idx(track_name)
+    def _fill_track_combo(self, combo, options, selected_key):
+        """Carga las opciones y selecciona selected_key sin emitir señales."""
+        combo.blockSignals(True)
+        combo.clear()
+        for text, key in options:
+            combo.addItem(text, key)
+        index = next((i for i, (_t, key) in enumerate(options)
+                      if key == selected_key), 0)
+        combo.setCurrentIndex(index)
+        combo.blockSignals(False)
+        self._update_track_combo_warning(combo)
 
-            # Vecino inferior: track existente con mayor bt-rank que sea < new_pos.
-            # Es el que debe quedar inmediatamente debajo del nuevo en el stack.
-            lower_idx = None          # índice en video_tracks
-            lower_pos = -1
-            # Vecino superior: track existente con menor bt-rank que sea > new_pos.
-            upper_idx = None
-            upper_pos = len(_IMPORT_TRACK_ORDER) + 2
-
-            for i, t in enumerate(video_tracks):
-                tp = bt_order_idx(t.name())
-                if tp < new_pos and tp > lower_pos:
-                    lower_pos = tp
-                    lower_idx = i
-                if tp > new_pos and tp < upper_pos:
-                    upper_pos = tp
-                    upper_idx = i
-
-            # Punto de inserción en video_tracks (el resto del stack no cambia).
-            # videoTracks() es bt-order: índice 0 = fondo, índice mayor = tope.
-            # El track nuevo queda siempre JUSTO DEBAJO de video_tracks[insert_at],
-            # asi que insert_at es el indice del vecino de ARRIBA.
-            if upper_idx is not None:
-                insert_at = upper_idx       # cede su índice y sube uno
-            else:
-                insert_at = len(video_tracks)  # nada por encima → al tope
-
-            new_bt_list = (video_tracks[:insert_at]
-                           + [new_track]
-                           + video_tracks[insert_at:])
-
-            # Remover todos y reinsertar con el nuevo track intercalado
-            for t in video_tracks:
-                self.seq.removeTrack(t)
-            for t in new_bt_list:
-                self.seq.addTrack(t)
-
-            below = video_tracks[lower_idx].name() if lower_idx is not None else "—"
-            above = video_tracks[upper_idx].name() if upper_idx is not None else "—"
-            # `below`/`above` son literales: lower_idx rankea por debajo del
-            # nuevo y upper_idx por encima.
-            debug_print("_create_plate_track: '%s' creado entre '%s' (abajo) y "
-                        "'%s' (arriba)  insert_at=%d"
-                        % (track_name, below, above, insert_at))
-            return new_track
-
-        except Exception as exc:
-            debug_print("_create_plate_track: error → %s" % exc, level="error")
-            return None
-
-    def _refresh_track_combo_options(self, created_track_name=None, creator_row=None):
+    def _refresh_track_combo_options(self):
         """
-        Reconstruye las opciones de todos los combos de track tras añadir un
-        track nuevo al timeline.  Preserva la selección actual de cada combo.
-
-        created_track_name: nombre del track recién creado (o None).
-        creator_row: row_id del combo que inició la creación.  Ese combo
-            pasa a mostrar el track recién creado como selección.  Los demás
-            combos que tenían la opción "Crear track <name>" seleccionada
-            (caso de navegación por teclado) también se actualizan.
+        Reconstruye las opciones de todos los combos conservando lo elegido. Si
+        el timeline cambio (otra ventana importo), la clave vieja se resuelve
+        por nombre: un track sugerido puede existir ya.
         """
-        new_entries = self._get_seq_track_entries()
-        new_keys = {entry["key"] for entry in new_entries}
-        new_names = {entry["name"] for entry in new_entries}
-        created_track_key = (
-            self._track_key_for_name(created_track_name, new_entries)
-            if created_track_name else None
-        )
-
-        for row_id, combo in self._track_combos.items():
-            current_data = combo.currentData(QtCore.Qt.UserRole)
-
-            # Determinar la selección destino.
-            create_opt = self._CREATE_TRACK_PREFIX + (created_track_name or "")
-            if created_track_name and row_id == creator_row:
-                # Este combo inició la creación vía botón → asignar el track creado.
-                target_data = created_track_key
-            elif created_track_name and current_data == create_opt:
-                # Selección vía teclado: "Crear track X" quedó como valor actual.
-                target_data = created_track_key
-            else:
-                target_data = current_data
-
-            # Calcular la opción "Crear" para este row (si aplica)
-            row_item = {}
-            if 0 <= row_id < len(self._table_rows):
-                row_item = self._table_rows[row_id].get("item", {})
-            auto_track = row_item.get("track") if row_item else None
-            create_option = None
-            if (auto_track and _is_plate_track(auto_track)
-                    and auto_track not in new_names):
-                create_option = self._CREATE_TRACK_PREFIX + auto_track
-
-            combo.blockSignals(True)
-            combo.clear()
-            combo.addItem("sin track", None)
-            for entry in new_entries:
-                combo.addItem(entry["display"], entry["key"])
-            if create_option:
-                combo.addItem(create_option, create_option)
-
-            # Restaurar selección
-            if target_data in new_keys:
-                idx = combo.findData(target_data, QtCore.Qt.UserRole)
-                combo.setCurrentIndex(idx if idx >= 0 else 0)
-            elif target_data is None:
-                combo.setCurrentIndex(0)
-            else:
-                combo.setCurrentIndex(0)
-
-            combo.blockSignals(False)
-            self._update_track_combo_warning(combo)
+        if not is_widget_alive(self):
+            return
+        chosen = {}
+        for row, combo in self._track_combos.items():
+            key = combo.currentData(QtCore.Qt.UserRole)
+            existing = {e["key"] for e in self._get_seq_track_entries()}
+            if key and key not in existing:
+                name = self._track_name_from_key(key)
+                key = self._track_key_for_name(name) or (
+                    key if tracks_mod.is_new_track_key(key) else None)
+            chosen[row] = key
+        options = self._track_options([k for k in chosen.values() if k])
+        for row, combo in self._track_combos.items():
+            self._fill_track_combo(combo, options, chosen[row])
 
     # ── construcción de combo de track ───────────────────────────────────────
 
     def _build_track_combo(self, item: dict, row_id: int):
-        """
-        Construye el combo de track para un ítem de input (exr_seq o mov).
-
-        Opciones:
-          - "sin track"
-          - Tracks existentes en self.seq (visual top-to-bottom, sin BurnIn)
-          - "＋ Crear track <name>" al final, solo si el track auto-detectado
-            es un *plate y no existe todavía en el timeline.
-
-        Reglas de conflicto (un solo clip por track):
-          - Si el track auto-detectado ya está asignado a otro row:
-              · ítem EXR desplaza a cualquier MOV existente en ese track.
-              · ítem MOV cede ante cualquier EXR o MOV existente → "sin track".
-          - El desplazado queda en "sin track" automáticamente.
-        """
-        current_track_name = item.get("track")
-        # Tratar "?" como sin asignar
-        if current_track_name == "?":
-            current_track_name = None
-        is_exr = (item.get("kind") == "exr_seq")
-
-        track_entries = self._get_seq_track_entries()
-        existing_track_names = [entry["name"] for entry in track_entries]
-        existing_track_keys = {entry["key"] for entry in track_entries}
-        current_track_key = self._track_key_for_name(current_track_name, track_entries)
-
-        # Opción "Crear track" si el auto-detectado es plate y no existe aún
-        create_option = None
-        if (current_track_name and _is_plate_track(current_track_name)
-                and current_track_name not in existing_track_names):
-            create_option = self._CREATE_TRACK_PREFIX + current_track_name
-
-        # ── Resolución de conflictos en carga inicial ──────────────────────
-        if current_track_key:
-            for existing_row, existing_combo in list(self._track_combos.items()):
-                if existing_combo.currentData(QtCore.Qt.UserRole) == current_track_key:
-                    existing_item = self._table_rows[existing_row].get("item", {})
-                    existing_is_exr = (existing_item.get("kind") == "exr_seq")
-                    iname = item.get("name") or item.get("version_name") or "?"
-                    ename = existing_item.get("name") or "?"
-                    track_lbl = self._track_display_from_key(current_track_key, track_entries)
-
-                    if is_exr and not existing_is_exr:
-                        # EXR actual gana sobre MOV existente
-                        existing_combo.blockSignals(True)
-                        existing_combo.setCurrentIndex(0)  # "— sin track —"
-                        existing_combo.blockSignals(False)
-                        self._update_track_combo_warning(existing_combo)
-                        self._track_overrides[existing_row] = "— sin track —"
-                        debug_print(
-                            "[track_conflict] EXR '%s' desplaza MOV '%s' del track '%s'"
-                            % (iname, ename, track_lbl)
-                        )
-                    elif not is_exr and existing_is_exr:
-                        # MOV actual cede ante EXR existente
-                        debug_print(
-                            "[track_conflict] MOV '%s' cede track '%s' (EXR '%s' tiene prioridad)"
-                            % (iname, track_lbl, ename)
-                        )
-                        current_track_key = None
-                    else:
-                        # Mismo tipo (EXR vs EXR, o MOV vs MOV):
-                        # gana la versión más alta; en empate gana el existente.
-                        cur_ver = item.get("version_num", -1)
-                        ext_ver = existing_item.get("version_num", -1)
-                        if cur_ver > ext_ver:
-                            # Actual es más reciente → desplaza al existente
-                            existing_combo.blockSignals(True)
-                            existing_combo.setCurrentIndex(0)
-                            existing_combo.blockSignals(False)
-                            self._update_track_combo_warning(existing_combo)
-                            self._track_overrides[existing_row] = "— sin track —"
-                            debug_print(
-                                "[track_conflict] '%s' (v%d) desplaza '%s' (v%d) del track '%s'"
-                                % (iname, cur_ver, ename, ext_ver, track_lbl)
-                            )
-                        else:
-                            # Existente es más reciente o igual → actual cede
-                            debug_print(
-                                "[track_conflict] '%s' (v%d) cede track '%s' (ya tiene '%s' v%d)"
-                                % (iname, cur_ver, track_lbl, ename, ext_ver)
-                            )
-                            current_track_key = None
-                    break
-
-        # ── Construir combo ────────────────────────────────────────────────
-        # La opción "Crear track" actúa como botón vía _TrackComboListView:
-        # el click se consume sin cambiar el valor actual del combo.
-        def _on_create_opt(create_text, _rid=row_id):
-            self._on_track_combo_changed(_rid, create_text, create_text)
-
-        _track_list_view = _TrackComboListView(_on_create_opt)
-        _track_delegate = _TrackComboDelegate(
-            _track_list_view,
-            color_resolver=self._preview_track_label_color,
-            greyed=not item.get("is_latest", True),
-        )
-        _track_list_view.setItemDelegate(_track_delegate)
-
-        combo = _ArrowComboBox()
-        combo.setView(_track_list_view)
+        """Combo de track de una fila de _input, con el track sugerido elegido."""
+        combo = _TrackComboBox()
+        view = QtWidgets.QListView()
+        view.setItemDelegate(_TrackComboDelegate(
+            self._preview_track_label_color,
+            greyed=not item.get("is_latest", True), parent=view,
+        ))
+        combo.setView(view)
         combo.setProperty("media_row", row_id)
-        combo.addItem("sin track", None)
-        for entry in track_entries:
-            combo.addItem(entry["display"], entry["key"])
-        if create_option:
-            combo.addItem(create_option, create_option)
-
-        # Selección inicial: "— sin track —" cuando el track aún no existe.
-        # La opción "Crear track" es un botón, nunca el valor seleccionado.
-        combo.blockSignals(True)
-        if current_track_key and current_track_key in existing_track_keys:
-            idx = combo.findData(current_track_key, QtCore.Qt.UserRole)
-            combo.setCurrentIndex(idx if idx >= 0 else 0)
-        else:
-            combo.setCurrentIndex(0)  # "— sin track —"
-        combo.blockSignals(False)
-        self._update_track_combo_warning(combo)
-
+        self._fill_track_combo(
+            combo,
+            self._track_options([k for k in self._planned_tracks.values() if k]),
+            self._planned_tracks.get(row_id),
+        )
         combo.currentIndexChanged.connect(
             lambda _idx, rid=row_id, cmb=combo: self._on_track_combo_changed(
-                rid,
-                cmb.currentData(QtCore.Qt.UserRole),
-                cmb.currentText(),
+                rid, cmb.currentData(QtCore.Qt.UserRole)
             )
         )
         return combo
@@ -3537,13 +3297,18 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             return
         unassigned = (combo.currentData(QtCore.Qt.UserRole) is None)
         combo.setProperty("unassigned", "true" if unassigned else "false")
+        set_custom_tooltip(combo, (
+            "El track todavía no existe.<br>Se crea al importar, en su lugar."
+            if tracks_mod.is_new_track_key(combo.currentData(QtCore.Qt.UserRole)) else ""
+        ))
         text_color = "#e05b5b" if unassigned else Color.TEXT
         font_weight = "bold" if unassigned else "normal"
 
         if not unassigned:
             track_key = combo.currentData(QtCore.Qt.UserRole)
-            if (isinstance(track_key, str)
-                    and not track_key.startswith(self._CREATE_TRACK_PREFIX)):
+            if tracks_mod.is_new_track_key(track_key):
+                text_color = _NEW_TRACK_COLOR
+            else:
                 track_name = self._track_name_from_key(track_key)
                 row_id = combo.property("media_row")
                 greyed = False
@@ -3577,92 +3342,40 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             }
         )
 
-    def _on_track_combo_changed(self, changed_row: int, new_track_key, new_track_text=None):
+    def _on_track_combo_changed(self, changed_row: int, new_track_key):
         """
-        Registra el track elegido y desasigna cualquier otro clip que ya
-        tuviera ese track asignado.
-
-        Si la selección es "Crear track <name>", crea el track en el timeline
-        y refresca todos los combos para que usen el nombre real.
+        Aplica el track elegido a mano. Los otros plates que ya estaban ahi se
+        quedan si entran todos en el largo del aPlate; si no, se desasignan.
         """
-        combo_changed = self._track_combos.get(changed_row)
-        self._update_track_combo_warning(combo_changed)
+        self._update_track_combo_warning(self._track_combos.get(changed_row))
 
-        # ── Detectar selección "Crear track" ──────────────────────────────
-        if isinstance(new_track_key, str) and new_track_key.startswith(self._CREATE_TRACK_PREFIX):
-            track_to_create = new_track_key[len(self._CREATE_TRACK_PREFIX):]
-            debug_print("_on_track_combo_changed: creando track '%s'" % track_to_create)
-
-            project = None
-            try:
-                project = self.seq.project()
-            except Exception:
-                pass
-
-            def _do_create():
-                return self._create_plate_track(track_to_create)
-
-            if project:
-                with project.beginUndo("Crear track: %s" % track_to_create):
-                    new_t = _do_create()
-            else:
-                new_t = _do_create()
-
-            if new_t is not None:
-                # Refrescar todos los combos con el nuevo track incluido.
-                # creator_row indica qué combo inició la acción para asignarle
-                # el track recién creado (su selección estaba en "— sin track —"
-                # porque la opción "Crear" es un botón, no un valor seleccionado).
-                self._refresh_track_combo_options(
-                    created_track_name=track_to_create,
-                    creator_row=changed_row,
-                )
-                self._track_overrides[changed_row] = (
-                    self._track_key_for_name(track_to_create)
-                    or track_to_create
-                )
-            else:
-                # Falló la creación: volver a sin track
-                combo = self._track_combos.get(changed_row)
-                if combo:
+        if new_track_key:
+            others = [
+                row for row, combo in self._track_combos.items()
+                if row != changed_row
+                and combo.currentData(QtCore.Qt.UserRole) == new_track_key
+            ]
+            sharing = [self._table_rows[row]["item"] for row in others + [changed_row]]
+            if others and not tracks_mod.can_share(sharing, self._plate_capacity()):
+                for row in others:
+                    combo = self._track_combos[row]
                     combo.blockSignals(True)
-                    combo.setCurrentIndex(0)
+                    combo.setCurrentIndex(0)  # "sin track"
                     combo.blockSignals(False)
                     self._update_track_combo_warning(combo)
-                self._track_overrides[changed_row] = "— sin track —"
-
-            self._update_action_btns()
-            return
-
-        # ── Flujo normal ──────────────────────────────────────────────────
-        self._track_overrides[changed_row] = new_track_key or "— sin track —"
-
-        if not new_track_key:
-            self._update_action_btns()
-            return
-
-        # Desasignar otras filas que ya tenían el mismo track
-        for row, combo in list(self._track_combos.items()):
-            if row == changed_row:
-                continue
-            if combo.currentData(QtCore.Qt.UserRole) == new_track_key:
-                combo.blockSignals(True)
-                combo.setCurrentIndex(0)  # "— sin track —"
-                combo.blockSignals(False)
-                self._update_track_combo_warning(combo)
-                self._track_overrides[row] = "— sin track —"
+                    debug_print("_on_track_combo_changed: '%s' cede el track %s" % (
+                        self._table_rows[row]["item"].get("name"), new_track_key))
 
         self._update_action_btns()
+        # Fuera de la señal del combo: ofrece el siguiente track nuevo.
+        QtCore.QTimer.singleShot(0, self._refresh_track_combo_options)
+
+    def _plate_capacity(self):
+        return tracks_mod.plate_capacity(self.input_items)
 
     def _get_track_for_row(self, row):
         if row in self._track_combos:
-            track_key = self._track_combos[row].currentData(QtCore.Qt.UserRole)
-            if not track_key:
-                return None
-            # Si por algún motivo quedó una opción "Crear track" sin resolver, ignorar
-            if isinstance(track_key, str) and track_key.startswith(self._CREATE_TRACK_PREFIX):
-                return None
-            return str(track_key)
+            return self._track_combos[row].currentData(QtCore.Qt.UserRole) or None
         row_data = self._table_rows[row]
         if row_data.get("type") == "section_header":
             return None
@@ -3956,7 +3669,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         _sr1_swap = QtWidgets.QPushButton("⇄")
         _sr1_swap.setStyleSheet(_BTN_SMALL)
         _sr1_swap.setFixedWidth(28)
-        _sr1_swap.setToolTip("Intercambiar Search y Replace")
+        set_custom_tooltip(_sr1_swap, "Intercambiar Search y Replace")
         _sr1_swap.setFocusPolicy(QtCore.Qt.NoFocus)
         _sr1_swap.clicked.connect(lambda: self._swap_sr(self._rename_sr1_search, self._rename_sr1_replace))
         sr1_row.addWidget(self._rename_sr1_search, 1)
@@ -3982,7 +3695,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         _sr2_swap = QtWidgets.QPushButton("⇄")
         _sr2_swap.setStyleSheet(_BTN_SMALL)
         _sr2_swap.setFixedWidth(28)
-        _sr2_swap.setToolTip("Intercambiar Search y Replace")
+        set_custom_tooltip(_sr2_swap, "Intercambiar Search y Replace")
         _sr2_swap.setFocusPolicy(QtCore.Qt.NoFocus)
         _sr2_swap.clicked.connect(lambda: self._swap_sr(self._rename_sr2_search, self._rename_sr2_replace))
         sr2_row.addWidget(self._rename_sr2_search, 1)
@@ -4618,8 +4331,9 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 % (retime["name"], retime["frames"], retime["plate_frames"],
                    retime["frames"])
             )
-        for tname in sorted(info.keys()):
-            h = info[tname]
+        for tkey in sorted(info.keys()):
+            h = info[tkey]
+            tname = self._track_name_from_key(tkey)
             h_in  = h["handle_in"]
             h_out = h["handle_out"]
             if h["half_frame"]:
@@ -4678,7 +4392,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                     ready = True
                     break
         self._apply_rename_btn.setEnabled(ready)
-        self._apply_rename_btn.setToolTip("" if ready else "No hay filas válidas con cambios")
+        set_custom_tooltip(self._apply_rename_btn, "" if ready else "No hay filas válidas con cambios")
 
     def _run_rename(self):
         # Si hay un refresh debounceado pendiente, flushearlo ahora para que la
@@ -5004,7 +4718,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._save_preset_btn = QtWidgets.QPushButton("Save preset")
         self._save_preset_btn.setStyleSheet(_BTN_SMALL)
         self._save_preset_btn.setFixedHeight(24)
-        self._save_preset_btn.setToolTip("Guardar esta resolución como preset")
+        set_custom_tooltip(self._save_preset_btn, "Guardar esta resolución como preset")
         self._save_preset_btn.clicked.connect(self._on_save_preset_clicked)
         cr_row.addWidget(self._convert_custom_w)
         cr_row.addWidget(x_lbl)
@@ -5086,7 +4800,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._convert_even_dims_chk.setChecked(True)
         # Checkbox con texto: el del pack usa spacing 0 salvo esta propiedad.
         self._convert_even_dims_chk.setProperty("lgaLabeled", True)
-        self._convert_even_dims_chk.setToolTip(
+        set_custom_tooltip(
+            self._convert_even_dims_chk,
             "Si el resultado queda con ancho o alto impar, resta 1 px en esa dimensión."
         )
         self._convert_even_dims_chk.stateChanged.connect(
@@ -5136,8 +4851,9 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._delete_originals_chk.setEnabled(not Transcode_TEST_Mode)
         # Checkbox con texto: el del pack usa spacing 0 salvo esta propiedad.
         self._delete_originals_chk.setProperty("lgaLabeled", True)
-        self._delete_originals_chk.setToolTip(
-            "Los originales siempre se mueven a _input/Originals/<plate>/ antes del transcode.\n"
+        set_custom_tooltip(
+            self._delete_originals_chk,
+            "Los originales siempre se mueven a _input/Originals/<plate>/ antes del transcode.<br>"
             "Activa para borrarlos automáticamente al terminar."
         )
         layout.addWidget(self._delete_originals_chk)
@@ -5167,7 +4883,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._log_expand_btn = QtWidgets.QPushButton("▲")
         self._log_expand_btn.setFixedSize(24, 24)
         self._log_expand_btn.setStyleSheet(Style.BTN_ICON)
-        self._log_expand_btn.setToolTip("Expandir log")
+        set_custom_tooltip(self._log_expand_btn, "Expandir log")
         self._log_expand_btn.clicked.connect(self._toggle_convert_log)
         self._log_expanded = False
         log_row.addWidget(self._log_expand_btn, 0, QtCore.Qt.AlignBottom)
@@ -5182,7 +4898,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._start_transcode_btn = QtWidgets.QPushButton("Start Transcode")
         self._start_transcode_btn.setStyleSheet(_BTN_PRIMARY)
         self._start_transcode_btn.setEnabled(False)
-        self._start_transcode_btn.setToolTip("Selecciona al menos un EXR")
+        set_custom_tooltip(self._start_transcode_btn, "Selecciona al menos un EXR")
         self._start_transcode_btn.clicked.connect(self._run_transcode)
         btn_row.addWidget(self._start_transcode_btn)
         layout.addSpacing(_BTN_ROW_TOP_SPACING)
@@ -5215,9 +4931,6 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
     # ══════════════════════════════════════════════════════════════
 
     def _build_import_preview(self):
-        # Aplicar stylesheet de tooltips a la QApplication (una sola vez es suficiente)
-        apply_tooltip_ss(QtWidgets.QApplication.instance())
-
         page = QtWidgets.QWidget()
         layout = QtWidgets.QVBoxLayout(page)
         layout.setSpacing(8)
@@ -5283,7 +4996,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         self._preview_import_now_btn = QtWidgets.QPushButton("Import Now")
         self._preview_import_now_btn.setStyleSheet(_BTN_PRIMARY)
-        self._preview_import_now_btn.setToolTip("Importar al bin y colocar en el timeline")
+        set_custom_tooltip(self._preview_import_now_btn, "Importar al bin y colocar en el timeline")
         self._preview_import_now_btn.clicked.connect(self._do_import)
         btn_row.addWidget(self._preview_import_now_btn)
 
@@ -5291,7 +5004,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         self._preview_import_v000_btn = QtWidgets.QPushButton("Import and Create V000")
         self._preview_import_v000_btn.setStyleSheet(_BTN_PRIMARY)
-        self._preview_import_v000_btn.setToolTip(
+        set_custom_tooltip(
+            self._preview_import_v000_btn,
             "Importar al timeline y abrir Create V000 al terminar"
         )
         self._preview_import_v000_btn.clicked.connect(self._do_import_and_v000)
@@ -5462,6 +5176,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         duration_text: str = "",
         frames: int = 0,
         fps: float = 24.0,
+        full_name: str = "",
     ) -> QtWidgets.QLabel:
         """
         Devuelve un QLabel estilizado como bloque de clip de timeline.
@@ -5482,6 +5197,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             duration_text: Ignorado — se usa "frames" para el tooltip.
             frames:        Duración en frames (para tooltip).
             fps:           FPS del proyecto (para convertir a segundos en tooltip).
+            full_name:     Nombre para el tooltip si text va abreviado. Un chip
+                           abreviado comparte track y va con menos padding.
         """
         is_v000 = bool(re.search(
             r'[._]v0{2,}(?:\b|_|$)', str(text or ""), re.IGNORECASE
@@ -5506,8 +5223,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         lbl.setTextFormat(QtCore.Qt.PlainText)
         lbl.setStyleSheet(
             "background: %s; border: 1px solid %s; color: %s; "
-            "font-weight: %s; padding: 4px 6px; border-radius: 3px;"
-            % (bg, border, clr, weight)
+            "font-weight: %s; padding: 4px %dpx; border-radius: 3px;"
+            % (bg, border, clr, weight, 2 if full_name else 6)
         )
         # Permitir que el chip shrinkee por debajo de su sizeHint:
         # el texto se cropea naturalmente (Qt alinea a la izquierda y corta).
@@ -5518,179 +5235,51 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         )
         # Tooltip con nombre completo, frames y segundos
         if frames > 0:
-            set_clip_tooltip(lbl, text, frames, fps=fps, color=color)
+            set_custom_tooltip(lbl, "%s<sbr/>%df · %.2f s" % (
+                tooltip_label(_rn_escape(full_name or text)), frames,
+                frames / float(fps or 24.0)))
         return lbl
 
-    def _build_before_cell(
-        self, before_clip, bar_color: str,
-        shot_start: int, shot_dur: int,
-        track_type: str = "other",
-    ) -> QtWidgets.QWidget:
+    def _build_clips_cell(self, clips, total_frames, bar_color,
+                          track_type="other", is_new=False,
+                          margins=(2, 2, 2, 2), border_color=None, shot_name=""):
         """
-        Celda de Shot Anterior.
+        Celda del preview: los clips de un track dentro de un shot, cada uno con
+        ancho y posicion proporcionales a `total_frames`.
 
-        shot_start  = tl_in mínimo entre todos los before clips del timeline.
-        shot_dur    = duración total del shot anterior (max_tl_out − shot_start + 1).
-
-        El clip más largo llena el 100 % de la celda.
-        Clips más cortos o desplazados se posicionan con offset y ancho proporcionales.
-        El color del chip puede sobreescribirse para versiones v000 en tracks comp/roto/cleanup.
+        clips: [(offset, frames, nombre)] en orden de timeline. A un chip angosto
+        se le saca shot_name, para que se lea que plate es.
         """
-        K  = 1000
-        w  = QtWidgets.QWidget()
-        lo = QtWidgets.QHBoxLayout(w)
-        lo.setContentsMargins(2, 2, 0, 2)
-        lo.setSpacing(0)
-        w.setStyleSheet("background: transparent;")
-        if before_clip is None:
-            return w
-
-        clip_name     = before_clip["name"]
-        clip_dur      = before_clip["duration"]
-        chip_color    = self._chip_color(clip_name, bar_color, track_type)
-        offset_frames = max(0, before_clip["tl_in"] - shot_start)
-        offset_K = int(min(1.0, offset_frames / shot_dur) * K)
-        chip_K   = int(min(1.0, clip_dur      / shot_dur) * K)
-        total    = offset_K + chip_K
-        if total > K:
-            offset_K = int(offset_K * K // total)
-            chip_K   = K - offset_K
-        trail_K = max(0, K - offset_K - chip_K)
-
-        debug_print(
-            "[before_cell] '%s' dur=%d shot_dur=%d offset=%d color=%s "
-            "→ off_K=%d chip_K=%d trail_K=%d"
-            % (clip_name, clip_dur, shot_dur, offset_frames, chip_color,
-               offset_K, chip_K, trail_K)
-        )
-        if offset_K > 0:
-            lo.addStretch(offset_K)
-        lbl = self._make_chip_label(
-            clip_name, chip_color,
-            task_border_color=self._preview_chip_palette(bar_color)[1],
-            is_new=False,
-            greyed=True,
-            frames=clip_dur, fps=self._fps,
-        )
-        lo.addWidget(lbl, chip_K)
-        if trail_K > 0:
-            lo.addStretch(trail_K)
-        return w
-
-    def _build_new_cell(
-        self, new_items: list, bar_color: str, shot_dur: int,
-        track_type: str = "other",
-        handle_in: int = 0,
-    ) -> QtWidgets.QWidget:
-        """
-        Celda de Shot Nuevo.
-
-        shot_dur  = duración del clip nuevo más largo entre todos los tracks.
-        handle_in = frames de offset inicial para editrefs (handle automático).
-
-        Sin handle: el clip empieza en TC 0.
-        Con handle: se antepone un spacer de handle_in frames antes del chip.
-        """
-        K  = 1000
-        w  = QtWidgets.QWidget()
-        lo = QtWidgets.QHBoxLayout(w)
-        lo.setContentsMargins(0, 2, 0, 2)
-        lo.setSpacing(0)
-        w.setStyleSheet("background: transparent;")
-        if not new_items:
-            return w
-
-        item0      = new_items[0]
-        clip_dur   = item0.get("frame_count") or 0
-        new_name   = item0.get("name") or item0.get("version_name") or ""
-        chip_color = self._chip_color(new_name, bar_color, track_type)
-
-        if handle_in > 0:
-            offset_K = int(min(1.0, handle_in / shot_dur) * K)
-            chip_K   = max(1, int(min(1.0, clip_dur / shot_dur) * K)) if clip_dur > 0 else 0
-            total    = offset_K + chip_K
-            if total > K:
-                offset_K = int(offset_K * K // total)
-                chip_K   = K - offset_K
-            trail_K = max(0, K - offset_K - chip_K)
-        else:
-            offset_K = 0
-            chip_K   = max(1, int(min(1.0, clip_dur / shot_dur) * K)) if clip_dur > 0 else 0
-            trail_K  = K - chip_K
-
-        debug_print(
-            "[new_cell] '%s' dur=%d shot_dur=%d handle_in=%d color=%s "
-            "→ off_K=%d chip_K=%d trail_K=%d"
-            % (new_name, clip_dur, shot_dur, handle_in, chip_color,
-               offset_K, chip_K, trail_K)
-        )
-        if offset_K > 0:
-            lo.addStretch(offset_K)
-        if chip_K > 0:
-            lbl = self._make_chip_label(
-                new_name, chip_color,
-                task_border_color=self._preview_chip_palette(bar_color)[1],
-                is_new=True,
-                frames=clip_dur, fps=self._fps,
-            )
-            lo.addWidget(lbl, chip_K)
-        if trail_K > 0:
-            lo.addStretch(trail_K)
-        return w
-
-    def _build_after_cell(
-        self, after_clip, bar_color: str,
-        shot_start: int, shot_dur: int,
-        track_type: str = "other",
-    ) -> QtWidgets.QWidget:
-        """
-        Celda de Shot Posterior.
-
-        shot_start  = tl_in mínimo entre todos los after clips del timeline.
-        shot_dur    = duración total del shot posterior (max_tl_out − shot_start + 1).
-
-        Misma lógica que _build_before_cell pero para el shot posterior.
-        """
-        K  = 1000
-        w  = QtWidgets.QWidget()
-        lo = QtWidgets.QHBoxLayout(w)
-        lo.setContentsMargins(0, 2, 2, 2)
-        lo.setSpacing(0)
-        w.setStyleSheet("background: transparent;")
-        if after_clip is None:
-            return w
-
-        clip_name     = after_clip["name"]
-        clip_dur      = after_clip["duration"]
-        chip_color    = self._chip_color(clip_name, bar_color, track_type)
-        offset_frames = max(0, after_clip["tl_in"] - shot_start)
-        offset_K = int(min(1.0, offset_frames / shot_dur) * K)
-        chip_K   = int(min(1.0, clip_dur      / shot_dur) * K)
-        total    = offset_K + chip_K
-        if total > K:
-            offset_K = int(offset_K * K // total)
-            chip_K   = K - offset_K
-        trail_K = max(0, K - offset_K - chip_K)
-
-        debug_print(
-            "[after_cell] '%s' dur=%d shot_dur=%d offset=%d color=%s "
-            "→ off_K=%d chip_K=%d trail_K=%d"
-            % (clip_name, clip_dur, shot_dur, offset_frames, chip_color,
-               offset_K, chip_K, trail_K)
-        )
-        if offset_K > 0:
-            lo.addStretch(offset_K)
-        lbl = self._make_chip_label(
-            clip_name, chip_color,
-            task_border_color=self._preview_chip_palette(bar_color)[1],
-            is_new=False,
-            greyed=True,
-            frames=clip_dur, fps=self._fps,
-        )
-        lo.addWidget(lbl, chip_K)
-        if trail_K > 0:
-            lo.addStretch(trail_K)
-        return w
+        grouped = len(clips) > 1
+        scale = 1000.0 / max(1, total_frames)
+        widget = QtWidgets.QWidget()
+        widget.setStyleSheet("background: transparent;")
+        layout = QtWidgets.QHBoxLayout(widget)
+        layout.setContentsMargins(*margins)
+        layout.setSpacing(2 if grouped else 0)
+        cursor = 0
+        for offset, frames, name in clips:
+            start = min(1000, int(offset * scale))
+            if start > cursor:
+                layout.addStretch(start - cursor)
+                cursor = start
+            end = min(1000, int((offset + frames) * scale))
+            weight = max(1, end - cursor)
+            short = name
+            narrow = weight < 500
+            if narrow and shot_name and name.startswith(shot_name):
+                short = name[len(shot_name):].lstrip("_") or name
+            layout.addWidget(self._make_chip_label(
+                short, self._chip_color(name, bar_color, track_type),
+                task_border_color=self._preview_chip_palette(border_color or bar_color)[1],
+                is_new=is_new, greyed=not is_new,
+                frames=frames, fps=self._fps,
+                full_name=name if narrow else "",
+            ), weight)
+            cursor += weight
+        if clips and cursor < 1000:
+            layout.addStretch(1000 - cursor)
+        return widget
 
     def _update_import_page(self):
         """Recopila ítems chequeados, llama a build_import_preview_data y puebla la tabla."""
@@ -5714,14 +5303,13 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             else:
                 unassigned_raw.append((item, row_data))
 
-        # Deduplicar por track: solo la versión con mayor version_num
+        # Un track de plates puede llevar varios, uno detras del otro. En el resto
+        # va un solo clip: la version mas alta.
         items_by_track: dict[str, list[dict]] = {}
-        for tname, items in items_by_track_raw.items():
-            if len(items) > 1:
-                latest = max(items, key=lambda x: x.get("version_num", -1))
-                items_by_track[tname] = [latest]
-            else:
-                items_by_track[tname] = list(items)
+        for tkey, items in items_by_track_raw.items():
+            if classify_track_type(self._track_name_from_key(tkey)) != "plate":
+                items = [max(items, key=lambda x: x.get("version_num", -1))]
+            items_by_track[tkey] = items
 
         # Construir lista de unassigned con su color de sección
         unassigned: list[dict] = []
@@ -5731,14 +5319,11 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             unassigned.append(enriched)
 
         # ── Calcular handle automático por track editref ──────────────────────
-        # master_dur = frame_count del clip más largo de TODOS los tracks asignados.
+        # master_dur = clip más largo de los tracks asignados, sin los extras.
         # Para cada track editref: handle = (master_dur - editref_dur) / 2
         # Si la diferencia es impar: handle_in = diff//2, handle_out = diff - handle_in
-        master_dur = max(
-            (item.get("frame_count") or 0
-             for items in items_by_track.values() for item in items),
-            default=0,
-        )
+        all_items = [item for items in items_by_track.values() for item in items]
+        master_dur = _master_frames(all_items)
         # Retime: un item a importar mas largo que el plate (un comp de un plano
         # realentado). El shot reserva ese largo (_shot_frames) y el EditRef se
         # centra sobre el; aca solo se guarda para avisarlo en el pie.
@@ -5746,7 +5331,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._retime_info = None
         if master_dur > plate_dur > 0:
             longest = max(
-                (item for items in items_by_track.values() for item in items),
+                (it for it in all_items if not it.get("extra_plate")),
                 key=lambda it: it.get("frame_count") or 0,
             )
             self._retime_info = {
@@ -5791,6 +5376,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             self.next_shot_name,
             items_by_track,
             unassigned,
+            new_track_names=_missing_track_names(self.seq, items_by_track),
         )
 
         # 3. Poblar la tabla
@@ -5810,10 +5396,10 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         )
         if hasattr(self, "_preview_import_now_btn"):
             self._preview_import_now_btn.setEnabled(has_assigned)
-            self._preview_import_now_btn.setToolTip(_import_tip)
+            set_custom_tooltip(self._preview_import_now_btn, _import_tip)
         if hasattr(self, "_preview_import_v000_btn"):
             self._preview_import_v000_btn.setEnabled(has_assigned)
-            self._preview_import_v000_btn.setToolTip(_v000_tip)
+            set_custom_tooltip(self._preview_import_v000_btn, _v000_tip)
 
     def _populate_import_table(self, data: dict):
         """
@@ -5837,7 +5423,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         # ── Métricas globales de cada shot ────────────────────────────────────
         # Shot Anterior
-        all_before = [tdata["before_clip"] for tdata in tracks if tdata.get("before_clip")]
+        all_before = [clip for tdata in tracks for clip in tdata["before_clips"]]
         if all_before:
             before_shot_start = min(c["tl_in"] for c in all_before)
             before_shot_end   = max(c["tl_out"] for c in all_before)
@@ -5847,15 +5433,24 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             before_shot_dur   = 1
 
         # Shot Nuevo
+        master = _master_frames([it for tdata in tracks for it in tdata["new_items"]])
+        new_clips = {}
+        for tdata in tracks:
+            items = tdata["new_items"]
+            offsets = _timeline_offsets(tdata["track_name"], items, master)
+            new_clips[tdata["track_key"]] = [
+                (offset, tracks_mod.timeline_frames(it),
+                 it.get("name") or it.get("version_name") or "")
+                for offset, it in zip(offsets, items)
+            ]
         new_shot_dur = max(
-            (it.get("frame_count") or 0
-             for tdata in tracks for it in tdata.get("new_items", [])),
+            (offset + frames for clips in new_clips.values() for offset, frames, _n in clips),
             default=1,
         )
         new_shot_dur = max(new_shot_dur, 1)
 
         # Shot Posterior
-        all_after = [tdata["after_clip"] for tdata in tracks if tdata.get("after_clip")]
+        all_after = [clip for tdata in tracks for clip in tdata["after_clips"]]
         if all_after:
             after_shot_start = min(c["tl_in"] for c in all_after)
             after_shot_end   = max(c["tl_out"] for c in all_after)
@@ -5884,15 +5479,15 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             tname     = tdata["track_name"]
             tlabel    = tdata.get("track_label") or tname
             ttype     = tdata["track_type"]
-            before    = tdata.get("before_clip")
-            new_items = tdata.get("new_items", [])
-            after     = tdata.get("after_clip")
+            before    = tdata["before_clips"]
+            new_items = tdata["new_items"]
+            after     = tdata["after_clips"]
             bar_color = self._track_bar_color(ttype)
 
             debug_print(
                 "[populate_import_table] row=%d track='%s' "
-                "before=%s new=%d after=%s"
-                % (row_i, tlabel, bool(before), len(new_items), bool(after))
+                "before=%d new=%d after=%d"
+                % (row_i, tlabel, len(before), len(new_items), len(after))
             )
 
             # Col 0: barra de color
@@ -5906,7 +5501,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             name_lbl.setAlignment(QtCore.Qt.AlignVCenter | QtCore.Qt.AlignLeft)
             name_lbl.setStyleSheet(
                 "color: %s; font-size: 11px; padding: 0px 4px; background: transparent;"
-                % self._preview_track_label_color(tname)
+                % (_NEW_TRACK_COLOR if tdata["is_new"]
+                   else self._preview_track_label_color(tname))
             )
             table.setCellWidget(row_i, 1, name_lbl)
 
@@ -5918,29 +5514,20 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 row_i += 1
                 continue
 
-            # Col 2: Shot Anterior
-            table.setCellWidget(row_i, 2, self._build_before_cell(
-                before, bar_color, before_shot_start, before_shot_dur,
-                track_type=ttype,
-            ))
-
-            # Col 3: Shot Nuevo — editrefs reciben el handle_in como offset
-            editref_handle_in = 0
-            if ttype == "editref":
-                editref_handle_in = getattr(self, "_handle_info", {}).get(
-                    tkey, {}
-                ).get("handle_in", 0)
-            table.setCellWidget(row_i, 3, self._build_new_cell(
-                new_items, bar_color, new_shot_dur,
-                track_type=ttype,
-                handle_in=editref_handle_in,
-            ))
-
-            # Col 4: Shot Posterior
-            table.setCellWidget(row_i, 4, self._build_after_cell(
-                after, bar_color, after_shot_start, after_shot_dur,
-                track_type=ttype,
-            ))
+            # Cols 2, 3 y 4: Shot Anterior, Shot Nuevo y Shot Posterior
+            for col, clips, total, margins, shot in (
+                (2, [(c["tl_in"] - before_shot_start, c["duration"], c["name"])
+                     for c in before], before_shot_dur, (2, 2, 0, 2),
+                 self.prev_shot_name),
+                (3, new_clips[tkey], new_shot_dur, (0, 2, 0, 2), self.shot_name),
+                (4, [(c["tl_in"] - after_shot_start, c["duration"], c["name"])
+                     for c in after], after_shot_dur, (0, 2, 2, 2),
+                 self.next_shot_name),
+            ):
+                table.setCellWidget(row_i, col, self._build_clips_cell(
+                    clips, total, bar_color, track_type=ttype,
+                    is_new=(col == 3), margins=margins, shot_name=shot,
+                ))
 
             table.setRowHeight(row_i, row_h)
             row_i += 1
@@ -5968,7 +5555,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             for item in unassigned:
                 icolor  = item.get("_color", "#555555")
                 iname   = item.get("name") or item.get("version_name") or "—"
-                dur_v   = item.get("frame_count") or 0
+                dur_v   = tracks_mod.timeline_frames(item)
 
                 bar2 = QtWidgets.QTableWidgetItem()
                 bar2.setBackground(QtGui.QColor(icolor))
@@ -6005,6 +5592,10 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 table.setCellWidget(row_i, 3, chip_container)
                 table.setRowHeight(row_i, row_h)
                 row_i += 1
+
+        # Las celdas se arman despues de abrir la ventana: sin esto salen con la
+        # fuente del host.
+        apply_ui_font(table)
 
     # ── Importación real ─────────────────────────────────────────
 
@@ -6056,6 +5647,9 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         if not items_by_track:
             debug_print("_do_import: no hay items con track asignado", level="warning")
+            return
+        if not timeline_mod.ensure_sequence_open(self.seq):
+            show_warning(self, "Import Shot", _SEQUENCE_GONE_TEXT)
             return
 
         # ── Obtener proyecto desde la secuencia (no projects()[0]) ──────────────
@@ -6113,6 +5707,9 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             self.insert_frame   = _new_insert
             self.frames_to_push = _new_push
 
+            # ── PASO 0: Crear los tracks sugeridos que todavía no existen ─────
+            key_map = _create_missing_tracks(self.seq, items_by_track)
+
             # ── PASO 1: Hacer espacio ─────────────────────────────────────────
             # El nuevo shot va en insert_frame, que ya sale del rango completo
             # de los shots vecinos (_find_insert_frame). El min(tl_in) de los
@@ -6151,12 +5748,16 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
             target_bin = bin_mod.find_or_create_shot_bin(self.seq, self.shot_name)
 
-            for track_key, entries in items_by_track.items():
+            master = _master_frames(_items_to_import)
+            for old_key, entries in items_by_track.items():
+                track_key = key_map.get(old_key, old_key)
                 track_name = self._track_name_from_key(track_key)
                 track_label = self._track_display_from_key(track_key)
-                for item, clip_color in entries:
+                offsets = _timeline_offsets(
+                    track_name, [item for item, _c in entries], master)
+                for offset, (item, clip_color) in zip(offsets, entries):
                     clip_name   = item.get("name", "") or item.get("version_name", "?")
-                    frame_count = item.get("frame_count", 0) or 0
+                    frame_count = tracks_mod.timeline_frames(item)
 
                     clip, err = bin_mod.import_item_to_bin(item, target_bin)
                     if err:
@@ -6179,22 +5780,15 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                     # Preferir frame_count del item; fallback: duration que detectó Hiero
                     if frame_count == 0 and clip is not None:
                         try:
-                            frame_count = clip.mediaSource().duration()
+                            frame_count = tracks_mod.timeline_frames(
+                                item, clip.mediaSource().duration())
                             debug_print("_do_import: frame_count desde Hiero = %d"
                                         % frame_count)
                         except Exception:
                             pass
 
-                    # Aplicar handle offset para editrefs
-                    clip_tl_in = effective_insert_frame
-                    if classify_track_type(track_name) == "editref":
-                        handle_info = getattr(self, "_handle_info", {}).get(track_key)
-                        if handle_info:
-                            clip_tl_in += handle_info["handle_in"]
-                            debug_print(
-                                "_do_import: handle editref '%s' → offset +%d → tl_in=%d"
-                                % (track_label, handle_info["handle_in"], clip_tl_in)
-                            )
+                    # EditRef centrado sobre el master; plates cortos en fila.
+                    clip_tl_in = effective_insert_frame + offset
 
                     slate_frames = int(item.get("slate_frames") or 0)
                     debug_print("_do_import: colocando '%s' en track '%s' tl=%d dur=%d%s"
@@ -6835,7 +6429,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             if is_mov:
                 chk.setChecked(False)
                 chk.setEnabled(False)
-                chk.setToolTip("Transcode de MOV pendiente de implementación")
+                set_custom_tooltip(chk, "Transcode de MOV pendiente de implementación")
             else:
                 item_path = it.get("path", "")
                 chk.setChecked(saved_chk.get(item_path, True))
@@ -6862,14 +6456,14 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 )
                 tc_name_lbl = _cell_html_label(tc_name_html)
                 if is_mov:
-                    tc_name_lbl.setToolTip("Transcode de MOV pendiente de implementación")
+                    set_custom_tooltip(tc_name_lbl, "Transcode de MOV pendiente de implementación")
                 self._convert_table.setCellWidget(i, 2, tc_name_lbl)
             else:
-                name_item = QtWidgets.QTableWidgetItem(tc_name)
-                name_item.setForeground(QtGui.QColor(name_color))
+                tc_name_lbl = _cell_html_label(
+                    "<span style='color:%s;'>%s</span>" % (name_color, _rn_escape(tc_name)))
                 if is_mov:
-                    name_item.setToolTip("Transcode de MOV pendiente de implementación")
-                self._convert_table.setItem(i, 2, name_item)
+                    set_custom_tooltip(tc_name_lbl, "Transcode de MOV pendiente de implementación")
+                self._convert_table.setCellWidget(i, 2, tc_name_lbl)
 
             # Col 3: Origen "WxH [AR] · bd · Nch · comp · #f - Xs"
             sw, sh = it.get("width"), it.get("height")
@@ -6957,11 +6551,11 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         if self._log_expanded:
             self._convert_log.setMaximumHeight(16777215)
             self._log_expand_btn.setText("▼")
-            self._log_expand_btn.setToolTip("Colapsar log")
+            set_custom_tooltip(self._log_expand_btn, "Colapsar log")
         else:
             self._convert_log.setMaximumHeight(60)
             self._log_expand_btn.setText("▲")
-            self._log_expand_btn.setToolTip("Expandir log")
+            set_custom_tooltip(self._log_expand_btn, "Expandir log")
 
     # ══════════════════════════════════════════════════════════
     #  Transcode — estado del botón y ejecución
@@ -6973,14 +6567,15 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             return
         if getattr(self, "_transcode_active", False):
             self._start_transcode_btn.setEnabled(False)
-            self._start_transcode_btn.setToolTip("Transcode en curso")
+            set_custom_tooltip(self._start_transcode_btn, "Transcode en curso")
             return
         has_exr = any(
             chk.isChecked() and chk.isEnabled()
             for chk in self._convert_checkboxes.values()
         )
         self._start_transcode_btn.setEnabled(has_exr)
-        self._start_transcode_btn.setToolTip(
+        set_custom_tooltip(
+            self._start_transcode_btn,
             "" if has_exr else "Selecciona al menos un EXR"
         )
 
@@ -7392,7 +6987,6 @@ class _BulkShotPanel(ImportShotDialog):
         self.next_shot_name = entry.get("next_shot_name")
         self.input_items = entry["input_items"]
         self.publish_items = entry["publish_items"]
-        self._track_overrides = {}
         self._create_v000_tasks = set()
         try:
             self._fps = float(seq.framerate().toFloat())
@@ -7534,10 +7128,10 @@ class BulkImportDialog(QtWidgets.QDialog):
 
         footer = QtWidgets.QHBoxLayout()
         if self.skipped:
-            skipped_tooltip = "Shots omitidos:\n%s" % "\n".join(self.skipped)
+            skipped_tooltip = "Shots omitidos:<br>%s" % "<br>".join(self.skipped)
             label = QtWidgets.QLabel("%d Shots omitidos" % len(self.skipped))
             label.setStyleSheet("color:#c69a58;")
-            label.setToolTip(skipped_tooltip)
+            set_custom_tooltip(label, skipped_tooltip)
             footer.addWidget(label, 1)
         else:
             footer.addStretch(1)
@@ -7703,52 +7297,6 @@ class BulkImportDialog(QtWidgets.QDialog):
                 bounds[1] = max(bounds[1], tl_out)
         return result, shot_ranges
 
-    def _build_bulk_timeline_cell(self, clip, shot_start, shot_duration,
-                                  color, task_border_color=None,
-                                  is_new=False, offset_frames=None):
-        """Bloque grafico proporcional, equivalente a las celdas del preview original."""
-        helper = self.panels[0]
-        widget = QtWidgets.QWidget()
-        layout = QtWidgets.QHBoxLayout(widget)
-        layout.setContentsMargins(2, 3, 2, 3)
-        layout.setSpacing(0)
-        widget.setStyleSheet("background: transparent;")
-        if not clip:
-            return widget
-
-        duration = max(0, int(clip.get("duration") or clip.get("frame_count") or 0))
-        if offset_frames is None:
-            offset_frames = max(0, int(clip.get("tl_in", shot_start)) - shot_start)
-        master = max(1, int(shot_duration or 1))
-        scale = 1000
-        offset_weight = int(min(1.0, offset_frames / float(master)) * scale)
-        chip_weight = max(1, int(min(1.0, duration / float(master)) * scale))
-        total = offset_weight + chip_weight
-        if total > scale:
-            offset_weight = int(offset_weight * scale // total)
-            chip_weight = max(1, scale - offset_weight)
-        trail_weight = max(0, scale - offset_weight - chip_weight)
-
-        if offset_weight:
-            layout.addStretch(offset_weight)
-        name = clip.get("name") or clip.get("version_name") or "?"
-        label = helper._make_chip_label(
-            name, color=color,
-            task_border_color=(
-                task_border_color
-                or helper._preview_chip_palette(color)[1]
-            ),
-            is_new=is_new,
-            greyed=(not is_new),
-            frames=duration, fps=helper._fps,
-        )
-        if not is_new:
-            label.setGraphicsEffect(None)
-        layout.addWidget(label, chip_weight)
-        if trail_weight:
-            layout.addStretch(trail_weight)
-        return widget
-
     def _refresh_preview(self):
         new_data = [{"shot_name": p.shot_name, "max_frames": p.master_duration()}
                     for p in self.panels]
@@ -7758,7 +7306,12 @@ class BulkImportDialog(QtWidgets.QDialog):
         shots = self._preview_shots(layout_data)
         selected = {}
         unassigned = []
-        track_entries = _collect_sequence_track_entries(self.seq)
+        used_keys = {
+            track_key for panel in self.panels
+            for track_key, _item, _hc, _pc in panel.selected_items()
+        }
+        track_entries = _stack_entries_with_new(
+            self.seq, _missing_track_names(self.seq, used_keys))
         entries_by_key = {entry["key"]: entry for entry in track_entries}
 
         for panel in self.panels:
@@ -7807,7 +7360,8 @@ class BulkImportDialog(QtWidgets.QDialog):
             table.setItem(row, 0, bar)
             track_item = QtWidgets.QTableWidgetItem(track_label)
             track_item.setForeground(QtGui.QColor(
-                helper._preview_track_label_color(track_name)
+                _NEW_TRACK_COLOR if entry.get("is_new")
+                else helper._preview_track_label_color(track_name)
             ))
             table.setItem(row, 1, track_item)
 
@@ -7823,43 +7377,34 @@ class BulkImportDialog(QtWidgets.QDialog):
                 key = (shot["shot_name"], track_key)
                 if shot.get("is_new"):
                     entries = selected.get(key, [])
-                    item, item_color, preview_task_color = (
-                        max(entries, key=lambda pair: pair[0].get("version_num", -1))
-                        if entries else (None, bar_color, bar_color)
-                    )
-                    shot_duration = max(
-                        (candidate.get("frame_count") or 0
-                         for (shot_key, _track_key), values in selected.items()
-                         if shot_key == shot["shot_name"]
-                         for candidate, _hiero_color, _preview_task_color in values),
-                        default=max(1, shot["tl_out"] - shot["tl_in"] + 1),
-                    )
-                    offset = 0
-                    if item and track_type == "editref":
-                        offset = self._editref_offset(track_name, item, shot_duration)
-                    clip = dict(item) if item else None
-                    if clip:
-                        clip["duration"] = clip.get("frame_count") or 0
-                    cell_widget = self._build_bulk_timeline_cell(
-                        clip, shot["tl_in"], shot_duration,
-                        helper._chip_color(
-                            (clip or {}).get("name", ""), item_color, track_type
-                        ),
-                        task_border_color=helper._preview_chip_palette(
-                            preview_task_color
-                        )[1],
-                        is_new=True, offset_frames=offset,
+                    if entries and track_type != "plate":
+                        entries = [max(entries, key=lambda e: e[0].get("version_num", -1))]
+                    items = [item for item, _hc, _pc in entries]
+                    shot_items = [
+                        item for (shot_key, _tk), values in selected.items()
+                        if shot_key == shot["shot_name"] for item, _hc, _pc in values
+                    ]
+                    offsets = _timeline_offsets(
+                        track_name, items, _master_frames(shot_items))
+                    cell_widget = helper._build_clips_cell(
+                        [(offset, tracks_mod.timeline_frames(item),
+                          item.get("name") or item.get("version_name") or "?")
+                         for offset, item in zip(offsets, items)],
+                        max([tracks_mod.timeline_frames(it) for it in shot_items]
+                            or [shot["tl_out"] - shot["tl_in"] + 1]),
+                        entries[0][1] if entries else bar_color,
+                        track_type=track_type, is_new=True, margins=(2, 3, 2, 3),
+                        shot_name=shot["shot_name"],
+                        border_color=entries[0][2] if entries else bar_color,
                     )
                 else:
-                    clips = existing.get(key, [])
-                    clip = clips[0] if clips else None
                     bounds = existing_ranges.get(shot["shot_name"], [0, 0])
-                    shot_duration = max(1, bounds[1] - bounds[0] + 1)
-                    cell_widget = self._build_bulk_timeline_cell(
-                        clip, bounds[0], shot_duration,
-                        "#666666",
-                        task_border_color=helper._preview_chip_palette(bar_color)[1],
-                        is_new=False,
+                    cell_widget = helper._build_clips_cell(
+                        [(c["tl_in"] - bounds[0], c["duration"], c["name"])
+                         for c in existing.get(key, [])],
+                        bounds[1] - bounds[0] + 1, bar_color,
+                        track_type=track_type, margins=(2, 3, 2, 3),
+                        shot_name=shot["shot_name"],
                     )
                 table.setCellWidget(row, col, cell_widget)
             table.setRowHeight(row, row_h)
@@ -7892,7 +7437,7 @@ class BulkImportDialog(QtWidgets.QDialog):
                 item = unr["item"]
                 item_color = unr["color"]
                 name = item.get("name") or item.get("version_name") or "—"
-                duration = int(item.get("frame_count") or 0)
+                duration = tracks_mod.timeline_frames(item)
 
                 bar2 = QtWidgets.QTableWidgetItem()
                 bar2.setBackground(QtGui.QColor(item_color))
@@ -7933,6 +7478,7 @@ class BulkImportDialog(QtWidgets.QDialog):
                 table.setRowHeight(row, row_h)
                 row += 1
 
+        apply_ui_font(table)
         header = table.horizontalHeader()
         header.clearSectionTextColors()
         header.setMinimumSectionSize(1)
@@ -7961,13 +7507,6 @@ class BulkImportDialog(QtWidgets.QDialog):
                 )
             )
 
-    @staticmethod
-    def _editref_offset(track_name, item, master_duration):
-        if classify_track_type(track_name) != "editref":
-            return 0
-        duration = item.get("frame_count") or 0
-        return max(0, master_duration - duration) // 2
-
     def _do_bulk_import_and_v000(self):
         self._do_bulk_import(launch_create_v000=True)
 
@@ -7980,6 +7519,9 @@ class BulkImportDialog(QtWidgets.QDialog):
                 % "\n".join(empty),
             )
             return
+        if not timeline_mod.ensure_sequence_open(self.seq):
+            show_warning(self, "Bulk Import", _SEQUENCE_GONE_TEXT)
+            return
 
         project = None
         try:
@@ -7990,16 +7532,18 @@ class BulkImportDialog(QtWidgets.QDialog):
         placed_items_by_shot = {}
 
         def run():
+            key_map = _create_missing_tracks(self.seq, {
+                track_key for panel in self.panels
+                for track_key, _item, _hc, _pc in panel.selected_items()
+            })
             for panel in sorted(self.panels, key=lambda p: p.shot_name.lower()):
                 shot_placed_items = placed_items_by_shot.setdefault(panel.shot_name, [])
                 duration = panel.master_duration()
                 selected_items = panel.selected_items()
-                selected_master = max(
-                    (item.get("frame_count") or 0
-                     for _track, item, _hiero_color, _preview_task_color
-                     in selected_items),
-                    default=duration,
-                )
+                items_by_track = {}
+                for track_key, item, color, _preview_task_color in selected_items:
+                    items_by_track.setdefault(track_key, []).append((item, color))
+                master = _master_frames([item for _tk, item, _hc, _pc in selected_items])
                 insert_frame, frames_to_push, _prev, _next = _find_insert_frame(
                     self.seq, panel.shot_name, duration
                 )
@@ -8012,8 +7556,13 @@ class BulkImportDialog(QtWidgets.QDialog):
                         keep_names=_shot_names_before(self.seq, panel.shot_name),
                     )
                 target_bin = bin_mod.find_or_create_shot_bin(self.seq, panel.shot_name)
-                for track_key, item, color, _preview_task_color in selected_items:
-                    track_name, _bt_idx = _parse_track_key(track_key)
+                placements = []
+                for old_key, entries in items_by_track.items():
+                    offsets = _timeline_offsets(
+                        _parse_track_key(old_key)[0], [item for item, _c in entries], master)
+                    placements += [(key_map.get(old_key, old_key), offset, item, color)
+                                   for offset, (item, color) in zip(offsets, entries)]
+                for track_key, offset, item, color in placements:
                     track_label = panel._track_display_from_key(track_key)
                     clip_name = item.get("name") or item.get("version_name") or "?"
                     clip, error = bin_mod.import_item_to_bin(item, target_bin)
@@ -8025,15 +7574,14 @@ class BulkImportDialog(QtWidgets.QDialog):
                         clip.binItem().setColor(QtGui.QColor(color))
                     except Exception:
                         pass
-                    frame_count = item.get("frame_count") or 0
+                    frame_count = tracks_mod.timeline_frames(item)
                     if not frame_count:
                         try:
-                            frame_count = clip.mediaSource().duration()
+                            frame_count = tracks_mod.timeline_frames(
+                                item, clip.mediaSource().duration())
                         except Exception:
                             frame_count = 0
-                    clip_in = effective_frame + self._editref_offset(
-                        track_name, item, selected_master
-                    )
+                    clip_in = effective_frame + offset
                     timeline_item, error = timeline_mod.place_clip_in_timeline(
                         self.seq, clip, track_key, clip_in, frame_count, panel.shot_name,
                         source_in=int(item.get("slate_frames") or 0),

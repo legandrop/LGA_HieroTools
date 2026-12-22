@@ -24,6 +24,11 @@ ROOT = Path(__file__).resolve().parents[1]
 IMPORT_PATH = ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots.py"
 TIMELINE_PATH = ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots_timeline.py"
 
+TRACKS_PATH = ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots_tracks.py"
+_spec = importlib.util.spec_from_file_location("_tracks_for_placement", TRACKS_PATH)
+tracks_mod = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(tracks_mod)
+
 PREV, NEW, NEXT = "PROJA_1010_0200", "PROJA_1010_0300", "PROJA_1012_0100"
 
 
@@ -96,6 +101,9 @@ class _Item:
         self.tl_in, self.tl_out = tl_in, tl_out
         self.times = (tl_in, tl_out, src_in, src_out)
 
+    def setSource(self, _clip):
+        pass
+
     def setVersionLinkedToBin(self, _value):
         pass
 
@@ -145,8 +153,13 @@ class _Track:
     def subTrackItems(self):
         return [list(self._effects)] if self._effects else []
 
-    def addTrackItem(self, clip, tl_in):
-        item = _Item(clip, tl_in, tl_in)
+    def createTrackItem(self, name):
+        return _Item(name, 0, 0)
+
+    def addTrackItem(self, item):
+        # NKS recorta lo que pisa el item al agregarlo: tiene que llegar con
+        # su largo final.
+        assert item.times is not None, "agregado antes de setTimes"
         self._items.append(item)
         return item
 
@@ -258,7 +271,10 @@ class ImportShotPlacementTests(unittest.TestCase):
 
 class RenderSlateTrimTests(unittest.TestCase):
     def setUp(self):
-        ns = _load_functions({"_trim_render_slates"}, {"debug_print": lambda *a, **k: None})
+        ns = _load_functions(
+            {"_trim_render_slates", "_latest_plates"},
+            {"debug_print": lambda *a, **k: None, "tracks_mod": tracks_mod},
+        )
         self.trim = ns["_trim_render_slates"]
 
     @staticmethod
@@ -307,9 +323,13 @@ class RetimeShotLengthTests(unittest.TestCase):
 
     def setUp(self):
         ns = _load_functions(
-            {"_trim_render_slates", "_plate_frames", "_shot_frames",
-             "_default_import_items"},
-            {"debug_print": lambda *a, **k: None},
+            {"_trim_render_slates", "_latest_plates", "_plate_frames",
+             "_shot_frames", "_default_import_items", "_master_frames",
+             "_timeline_offsets"},
+            {"debug_print": lambda *a, **k: None, "tracks_mod": tracks_mod,
+             "classify_track_type": lambda name: (
+                 "plate" if name.lower().endswith("plate")
+                 else "editref" if "editref" in name.lower() else "other")},
         )
         self.ns = ns
 
@@ -349,6 +369,21 @@ class RetimeShotLengthTests(unittest.TestCase):
         inputs = [{"kind": "exr_seq", "is_latest": True, "frame_count": 150}]
         comp = {"kind": "exr_seq", "is_latest": True, "frame_count": 2}
         self.assertEqual(150, self.ns["_shot_frames"](inputs, [comp]))
+
+    def test_extra_plates_do_not_set_the_shot_length_nor_move_the_editref(self):
+        # Un gpPlate de 300 y un chart que arranca en 1 contra un aPlate de 74.
+        inputs, publish = self._shot()
+        extra = {"kind": "exr_seq", "is_latest": True, "first_frame": 1,
+                 "frame_count": 300, "name": "PROJA_1052_0200_gpPlate_v001"}
+        inputs.append(extra)
+        tracks_mod.mark_plates(inputs)
+        self.ns["_trim_render_slates"](inputs, publish)
+        self.assertEqual(1, publish[0]["slate_frames"])
+        self.assertEqual(74, self.ns["_plate_frames"](inputs))
+        items = [inputs[0], extra, publish[0]]
+        self.assertEqual(92, self.ns["_shot_frames"](inputs, items))
+        master = self.ns["_master_frames"](items)
+        self.assertEqual([8], self.ns["_timeline_offsets"]("EditRef", [inputs[2]], master))
 
 
 if __name__ == "__main__":

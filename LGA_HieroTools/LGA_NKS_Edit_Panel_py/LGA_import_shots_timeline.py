@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_timeline v1.03 | Lega
+  LGA_import_shots_timeline v1.04 | Lega
 
   Helpers de timeline para la importacion real de LGA_import_shots.
 
+  v1.04: ensure_sequence_open(). place_clip_in_timeline arma el item con su
+         largo final antes de agregarlo: agregaba el clip entero y se comia el
+         comienzo del shot siguiente.
   v1.03: push_clips_right no mueve los soft effects linkeados (se mueven
          solos con su clip; moverlos otra vez tiraba "Selected time is
          wrong") y estira, en vez de correr, un efecto suelto que cruza el
@@ -334,10 +337,14 @@ def place_clip_in_timeline(seq, clip, track_ref: str,
     target_track_name = target_track.name()
     tl_out = tl_in + frame_count - 1
     try:
-        track_item = target_track.addTrackItem(clip, tl_in)
-        track_item.setName(shot_name)
+        # Se arma con su largo final ANTES de agregarlo: addTrackItem(clip, tl_in)
+        # agrega el clip entero y recorta (o borra) lo que pisa, asi que un clip
+        # que va recortado se comia el comienzo del shot siguiente.
         source_in = max(0, int(source_in or 0))
+        track_item = target_track.createTrackItem(shot_name)
+        track_item.setSource(clip)
         track_item.setTimes(tl_in, tl_out, source_in, source_in + frame_count - 1)
+        track_item = target_track.addTrackItem(track_item)
         track_item.setVersionLinkedToBin(True)
         _log("place_clip_in_timeline: '%s' → track='%s' (ref='%s') tl=%d-%d (%df)"
              " src=%d-%d"
@@ -452,6 +459,45 @@ def stretch_burnin(seq):
 
 
 # ── vista de timeline post-import ─────────────────────────────────────────────
+
+def _has_timeline_tab(seq) -> bool:
+    """True si hay una pestaña de timeline con el nombre de la secuencia."""
+    from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
+    return any(
+        "TimelineEditor" in w.metaObject().className() and w.windowTitle() == seq.name()
+        for w in QtWidgets.QApplication.allWidgets()
+    )
+
+
+def ensure_sequence_open(seq) -> bool:
+    """
+    Deja seq abierta y activa en el timeline. False si su proyecto se cerro.
+
+    setInTime() / setOutTime() sobre una secuencia que no esta abierta tira
+    abajo NKS 16.0v4 con un access violation que Python no puede atajar. La
+    ventana de Import no es modal: alcanza con cambiar de secuencia, o cerrar
+    la pestaña del timeline, antes de apretar Import.
+
+    activeSequence() y seq.project() no alcanzan para saberlo: siguen devolviendo
+    los objetos viejos despues de cerrar la pestaña o el proyecto. Y no se puede
+    llamar siempre a openInTimeline(): abre otra pestaña y otro visor aunque la
+    secuencia ya este abierta. Medido con explore_inout_seq_cerrada.py.
+    """
+    if not _HIERO_AVAILABLE:
+        return False
+    try:
+        if seq.project() not in hiero.core.projects():
+            _log("ensure_sequence_open: el proyecto de la secuencia se cerro",
+                 level="warning")
+            return False
+        if hiero.ui.activeSequence() != seq or not _has_timeline_tab(seq):
+            _log("ensure_sequence_open: reabriendo '%s'" % seq.name())
+            hiero.ui.openInTimeline(seq.binItem())
+        return True
+    except Exception as exc:
+        _log("ensure_sequence_open: %s" % exc, level="warning")
+        return False
+
 
 def _zoom_and_restore(seq, tc_in: int, tc_out: int):
     """

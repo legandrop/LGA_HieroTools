@@ -345,26 +345,8 @@ Interfaz estilo PowerRename:
 
 ## Lógica de detección de tracks para plates
 
-El tipo de plate se extrae del **nombre de la subcarpeta** en `_input/` (case-insensitive):
-
-| Keyword en el nombre | Track asignado |
-|---------------------|----------------|
-| `seqref` | *(solo bin, no timeline)* |
-| `editrefclean` | `EditRefClean` |
-| `editref` | `EditRef` |
-| `fgplate` | `fgPlate` |
-| `bgplate` | `bgPlate` |
-| `aplate` | `aPlate` |
-| `bplate` | `bPlate` |
-| `cplate` | `cPlate` |
-| `dplate` | `dPlate` |
-
-> `seqref` y `editref` se evalúan antes que `plate` para evitar falsos positivos.
-
-**Fallback:** si ninguna keyword coincide, EXR sequences se asignan `aPlate`, `bPlate`...
-en orden alfabético. Excepción: cualquier nombre que contenga `fg` va primero.
-
-**MOV/MXF sin coincidencia:** → `EditRef`.
+La regla vigente está en [Docu_Import_Shots_Tracks.md](Docu_Import_Shots_Tracks.md). La tabla de nombres fijos
+que figuraba acá era la del plan original y ya no se usa.
 
 ---
 

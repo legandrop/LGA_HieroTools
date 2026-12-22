@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateV000 v1.24 | Lega
+  LGA_NKS_CreateV000 v1.25 | Lega
 
   Crea una secuencia EXR negra v000 para el shot activo en Hiero/Nuke Studio.
   Permite elegir frame range, resolucion, handle persistente y una o varias
@@ -16,6 +16,8 @@ ____________________________________________________________________
   crear solo los EXRs, crear/importar al bin sin insertar, o reemplazar los
   clips solapados por la nueva v000.
 
+  v1.25: El track de task nuevo entra con insert_video_tracks(): los efectos
+         ya no se despegan de sus clips.
   v1.24: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.23: La carpeta de la task se crea con la convencion del 2026-12-02
@@ -274,6 +276,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     safe_widget_call,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Style,
     Color,
@@ -1255,7 +1258,7 @@ def _insert_task_track(seq, task):
     """Creates and inserts a VideoTrack for the task at the correct timeline position.
 
     Must be called inside a project.beginUndo() block — undo is managed by the caller.
-    Uses the remove-all/re-add workaround since Hiero has no insertTrack() API.
+    insert_video_tracks() keeps the soft effects linked to their clips.
     Panel order: BurnIn > _comp_ > _roto_ > _cleanup_ > plates
     (client: BurnIn > _comp_ > _cg_ > plates).
     Returns (track, error_string). error_string is None on success.
@@ -1268,17 +1271,13 @@ def _insert_task_track(seq, task):
     above_track = _get_above_neighbor_for_task(seq, task)
     video_tracks = list(seq.videoTracks())
 
-    if above_track is not None:
-        insert_at = above_track.trackIndex()
-        new_list = video_tracks[:insert_at] + [new_track] + video_tracks[insert_at:]
-    else:
-        new_list = video_tracks + [new_track]
+    stack = list(range(len(video_tracks)))
+    stack.insert(
+        above_track.trackIndex() if above_track is not None else len(stack), new_track
+    )
 
     try:
-        for t in video_tracks:
-            seq.removeTrack(t)
-        for t in new_list:
-            seq.addTrack(t)
+        insert_video_tracks(seq, stack)
     except Exception as exc:
         return None, "Failed to create track %s: %s" % (track_name, exc)
 

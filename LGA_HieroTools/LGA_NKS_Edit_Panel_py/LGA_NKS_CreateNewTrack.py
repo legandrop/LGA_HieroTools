@@ -1,16 +1,19 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateNewTrack v1.20 | Lega
+  LGA_NKS_CreateNewTrack v1.21 | Lega
 
   Crea un nuevo track de video encima del track actualmente seleccionado
   y mantiene la posicion del scroll vertical
+
+  v1.21: Usa insert_video_tracks(): los efectos ya no se despegan de sus clips.
 ____________________________________________________________________
 
 """
 
 import hiero.core
 import hiero.ui
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
 
 DEBUG = False
@@ -227,22 +230,10 @@ def create_new_track(seq, track_index):
     # Imprimir tracks antes de la operación
     print_tracks(seq, "ANTES DE LA OPERACIÓN")
     
-    # Remover todos los tracks existentes
-    for track in video_tracks:
-        seq.removeTrack(track)
-    
-    # Insertar el nuevo track en la posicion deseada (encima del track seleccionado)
-    # Insertamos en track_index + 1 para que aparezca encima del track seleccionado
-    new_tracks = video_tracks[:track_index+1] + [new_track] + video_tracks[track_index+1:]
-    
-    # Imprimir el orden que vamos a insertar
-    debug_print("\nORDEN DE INSERCIÓN:")
-    for i, track in enumerate(new_tracks):
-        debug_print(f"{i}: {track.name()}")
-    
-    # Reinsertar todos los tracks en el orden correcto
-    for track in new_tracks:
-        seq.addTrack(track)
+    # Encima del track seleccionado, sin despegar los efectos de sus clips
+    stack = list(range(len(video_tracks)))
+    stack.insert(track_index + 1, new_track)
+    insert_video_tracks(seq, stack)
     
     # Imprimir tracks después de la operación
     print_tracks(seq, "DESPUÉS DE LA OPERACIÓN")

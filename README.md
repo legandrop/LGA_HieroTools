@@ -292,6 +292,10 @@ indicators.
   to the clip are kept; the look goes on top of them. Shortcut: `Shift+L`.
 - **Import shot**  
   Imports shots into the project: plates and references into the shot bin and onto their tracks.
+  Every plate gets a suggested track: the ones named after a track go there, and any other plate
+  (crown ball, witness, chart, ref...) goes to the next free plate track. Missing tracks are listed
+  as `(new)` and created in the right place when you import. Short plates that fit one after another
+  within the aPlate share a single track.
   The shot name preserves `SUP` and external vendor codes.
   A published render that starts before the plate (frame 1000 against 1001) carries a slate
   on that frame: it is left out, so frame 1001 of the render lines up with frame 1001 of the plate.

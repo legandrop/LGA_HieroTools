@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_preview v1.03 | Lega
+  LGA_import_shots_preview v1.04 | Lega
 
   Logica de datos para la pagina Import Preview de LGA_import_shots.
 
+  v1.04: Varios clips por track y shot (before_clips / after_clips) y tracks
+         que el import va a crear (is_new), en el lugar donde van a quedar.
   v1.03: classify_track_type reconoce tracks _cg_ como tipo "cg" (contexto
          client, familia 3D de vendors). El token de track sale de
          LGA_NKS_TaskScope.exr_track_for_task(CG_TASK_NAME) en vez de
@@ -35,6 +37,11 @@ try:
     from LGA_NKS_TaskScope import CG_TASK_NAME, exr_track_for_task
 except ImportError:
     from LGA_NKS_Shared.LGA_NKS_TaskScope import CG_TASK_NAME, exr_track_for_task
+
+try:
+    from LGA_NKS_Edit_Panel_py import LGA_import_shots_tracks as tracks_mod
+except ImportError:
+    import LGA_import_shots_tracks as tracks_mod
 
 # Token de track de CG ("_cg_"), resuelto desde TaskScope: CG existe solo en
 # contexto client. No hay track asi en studio, por eso clasificarlo aca no
@@ -171,18 +178,17 @@ def _clip_display_name(item) -> str:
 def _find_adjacent_clips(track, prev_shot_name, next_shot_name):
     """
     Dado un track de Hiero y los nombres exactos del shot anterior y siguiente,
-    devuelve el clip que pertenece a cada uno (o None si no existe en ese track).
+    devuelve los clips de cada uno (un track puede tener varios plates cortos
+    del mismo shot).
 
     Busca por item.name() — el shot name del TrackItem — en lugar de por posición
     de frames. Esto evita que clips lejanos de otros shots sean clasificados
     incorrectamente como vecinos cuando el track tiene un gap en ese slot.
 
     Retorna:
-        (before, after)  — cada uno es dict|None con keys:
-                           name, tl_in, tl_out, duration
+        (before, after)  — listas de dicts con keys: name, tl_in, tl_out, duration
     """
-    before = None
-    after  = None
+    before, after = [], []
 
     for item in track.items():
         if not _HIERO_AVAILABLE:
@@ -203,29 +209,16 @@ def _find_adjacent_clips(track, prev_shot_name, next_shot_name):
             % (disp_name, shot_name, tl_in, tl_out)
         )
 
+        clip = {"name": disp_name, "tl_in": tl_in, "tl_out": tl_out,
+                "duration": tl_out - tl_in + 1}
         if prev_shot_name and shot_name == prev_shot_name:
-            duration = tl_out - tl_in + 1
-            _log("_find_adjacent_clips: → before '%s' dur=%d" % (disp_name, duration))
-            before = {
-                "name": disp_name, "tl_in": tl_in, "tl_out": tl_out,
-                "duration": duration,
-            }
-
+            before.append(clip)
         elif next_shot_name and shot_name == next_shot_name:
-            duration = tl_out - tl_in + 1
-            _log("_find_adjacent_clips: → after '%s' dur=%d" % (disp_name, duration))
-            after = {
-                "name": disp_name, "tl_in": tl_in, "tl_out": tl_out,
-                "duration": duration,
-            }
+            after.append(clip)
 
-    _log(
-        "_find_adjacent_clips: → before=%s | after=%s"
-        % (
-            ("'%s' %df" % (before["name"], before["duration"])) if before else "None",
-            ("'%s' %df" % (after["name"],  after["duration"]))  if after  else "None",
-        )
-    )
+    _log("_find_adjacent_clips: → before=%s | after=%s" % (
+        [(c["name"], c["duration"]) for c in before],
+        [(c["name"], c["duration"]) for c in after]))
     return before, after
 
 
@@ -239,6 +232,7 @@ def build_import_preview_data(
     next_shot_name,
     items_by_track: dict[str, list[dict]],
     unassigned_items: list[dict],
+    new_track_names=(),
 ) -> dict:
     """
     Construye la estructura de datos para el preview de importación.
@@ -255,6 +249,8 @@ def build_import_preview_data(
                             - "TrackName" (legado)
         unassigned_items: ítems chequeados sin track asignado, cada uno con
                           un campo extra "_color" con su color de barra
+        new_track_names:  tracks que el import va a crear; se intercalan en el
+                          lugar donde van a quedar (is_new=True)
 
     Retorna:
         {
@@ -264,9 +260,10 @@ def build_import_preview_data(
               "track_name": str,
               "track_label": str,
               "track_type": "plate"|"editref"|"comp"|"roto"|"cleanup"|"dmp"|"cg"|"other",
-              "before_clip": {"name": str, "tl_in": int, "tl_out": int, "duration": int} | None,
+              "is_new": bool,
+              "before_clips": [{"name": str, "tl_in": int, "tl_out": int, "duration": int}],
               "new_items":   [item_dict],
-              "after_clip":  {"name": str, "tl_in": int, "tl_out": int, "duration": int} | None,
+              "after_clips":  [{"name": str, "tl_in": int, "tl_out": int, "duration": int}],
             },
             ...
           ],
@@ -318,12 +315,23 @@ def build_import_preview_data(
     # solo el primer track topmost consume esos ítems.
     assigned_legacy_names = set()
 
-    for bt_index in range(len(tracks_bt) - 1, -1, -1):  # top→bottom
-        track = tracks_bt[bt_index]
-        try:
-            tname = track.name()
-        except Exception:
+    stack = tracks_mod.merged_stack([t.name() for t in tracks_bt], new_track_names)
+    for tname, bt_index in reversed(stack):  # top→bottom
+        if bt_index is None:
+            track_key = tracks_mod.new_track_key(tname)
+            seen_track_keys.add(track_key)
+            tracks_result.append({
+                "track_key": track_key,
+                "track_name": tname,
+                "track_label": "%s (new)" % tname,
+                "track_type": classify_track_type(tname),
+                "is_new": True,
+                "before_clips": [],
+                "new_items": list(items_by_track.get(track_key, [])),
+                "after_clips": [],
+            })
             continue
+        track = tracks_bt[bt_index]
 
         if tname.strip().lower() in {"burnin", "burn in", "burn_in"}:
             continue
@@ -347,13 +355,8 @@ def build_import_preview_data(
             new_items = []
 
         _log(
-            "  track='%s' | before=%s | new_items=%d | after=%s"
-            % (
-                track_label,
-                ("'%s' %df" % (before["name"], before["duration"])) if before else "None",
-                len(new_items),
-                ("'%s' %df" % (after["name"], after["duration"])) if after else "None",
-            )
+            "  track='%s' | before=%d | new_items=%d | after=%d"
+            % (track_label, len(before), len(new_items), len(after))
         )
 
         tracks_result.append({
@@ -361,15 +364,18 @@ def build_import_preview_data(
             "track_name": tname,
             "track_label": track_label,
             "track_type": classify_track_type(tname),
-            "before_clip": before,
+            "is_new": False,
+            "before_clips": before,
             "new_items": list(new_items),
-            "after_clip": after,
+            "after_clips": after,
         })
 
     # Tracks asignados a ítems nuevos que NO existen en el timeline
     for track_ref, items in items_by_track.items():
         track_name, bt_index = _parse_track_key(track_ref)
         explicit_key = _make_track_key(track_name, bt_index) if bt_index is not None else None
+        if track_ref in seen_track_keys:
+            continue
         if explicit_key and explicit_key in seen_track_keys:
             continue
         if bt_index is None and track_name in seen_track_names:
@@ -380,9 +386,10 @@ def build_import_preview_data(
             "track_name": track_name,
             "track_label": track_name,
             "track_type": classify_track_type(track_name),
-            "before_clip": None,
+            "is_new": False,
+            "before_clips": [],
             "new_items": list(items),
-            "after_clip": None,
+            "after_clips": [],
         })
 
     return {
