@@ -413,6 +413,37 @@ class PanelS3(TwoAppsTest):
         free = dialog_for("PROJA")
         self.assertTrue(free.shot_status_combo.enabled and not free.locked_note.visible)
 
+    def test_un_reviewer_que_el_usuario_no_ve_sale_apagado_con_el_motivo(self):
+        # En client el servidor no le muestra a un editor quien es el owner.
+        module = self.load("LGA_NKS_Flow_CreateShot")
+        said = {}
+
+        class Box:
+            def __init__(self, label):
+                self.label, self.enabled, self.checked = label, True, True
+
+            def text(self):
+                return self.label
+
+            def setEnabled(self, value):
+                self.enabled = value
+
+            def setChecked(self, value):
+                self.checked = value
+
+        boxes = {"a": Box("Ana"), "b": Box("Bruno")}
+        dialog = types.SimpleNamespace(task_widgets={"Comp": {"reviewer_checkboxes": boxes}})
+        with mock.patch.object(
+            module, "set_custom_tooltip", lambda w, text: said.update({w.label: text})
+        ):
+            module.ShotConfigDialog.disable_missing_reviewers(dialog, None)
+            self.assertTrue(boxes["a"].enabled and boxes["b"].enabled)
+            module.ShotConfigDialog.disable_missing_reviewers(dialog, ["a"])
+        self.assertFalse(boxes["a"].enabled or boxes["a"].checked)
+        self.assertTrue(boxes["b"].enabled and boxes["b"].checked)
+        self.assertEqual(list(said), ["Ana"])
+        self.assertIn("Ana", said["Ana"])
+
     def test_modificar_reconoce_la_task_aunque_este_en_minusculas(self):
         # Sin esto Modify Shot la daba por inexistente y creaba otra "Comp" al lado.
         module = self.load("LGA_NKS_Flow_ModifyShot")
@@ -455,6 +486,7 @@ class PanelS3(TwoAppsTest):
             "people": [{"id": 9, "name": "Otra Persona"}],
         }
         key = shots.REVIEWERS[0]["key"]
+        self.assertEqual(manager.missing_reviewer_keys(10, [key]), [key])
         sent = []
 
         def run(action, payload, **_kw):

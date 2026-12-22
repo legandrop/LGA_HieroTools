@@ -10,7 +10,8 @@ ____________________________________________________________________
   - Reutiliza los componentes de Create Shot sin compartir su versionado interno.
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
-  v1.45: Si un reviewer tildado no esta en el proyecto, lo dice.
+  v1.45: Los reviewers que el usuario no ve en el proyecto salen apagados, y si
+         uno no se puede asignar lo dice.
   v1.44: Trabaja con la app que tiene el proyecto y apaga, diciendo por que,
          lo que ahi no se puede cambiar. tasks_by_name(): una task "comp" es
          la misma "Comp" del dialogo; antes se creaba otra al lado.
@@ -94,6 +95,7 @@ from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     run_command as sp_run_command,
 )
 from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS, get_available_task_names
+from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import REVIEWER_KEY_TO_NAME
 from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 
@@ -213,6 +215,9 @@ class LoadShotInfoWorker(QRunnable):
                             except OSError:
                                 pass
                 shot["_local_thumb_path"] = local_thumb
+                shot["_missing_reviewers"] = sg_manager.missing_reviewer_keys(
+                    project_id, list(REVIEWER_KEY_TO_NAME)
+                )
                 self.signals.loaded.emit(shot, tasks or [], project_id)
                 self.signals.debug_output.emit()
                 return
@@ -778,6 +783,7 @@ def _launch_config_dialog(
         shot_data, existing_tasks_map, lock_existing_task_fields=False
     )
     dialog.disable_not_allowed(clip_info.get("project_backend"))
+    dialog.disable_missing_reviewers(shot_data.get("_missing_reviewers"))
 
     _config_dialog = dialog
     dialog.finished.connect(

@@ -7,8 +7,9 @@ ____________________________________________________________________
   para operar contra ShotSync CLI (`ShotSync.exe --cmd` / `--upload-file`)
   sin `shotgun_api3`.
 
-  v1.03: Un reviewer tildado que no esta en el proyecto se informa: antes se
-         salteaba y la operacion figuraba como completa.
+  v1.03: Un reviewer que el servidor no le muestra al usuario se informa: antes
+         se salteaba y la operacion figuraba como completa.
+         missing_reviewer_keys() le dice a Modify Shot a quienes apagar.
   v1.02: update_task_reviewers() conserva los reviewers que el dialogo no
          ofrece: guardar Modify Shot los borraba.
   v1.01: Verifica resultado de carpetas (y shot_base_path None), separa
@@ -206,15 +207,16 @@ class ShotSyncShotManager:
                     ids.append(pid)
         return ids
 
+    def missing_reviewer_keys(self, project_id: int, keys) -> List[str]:
+        """Los reviewers que este usuario no ve en el proyecto: no los puede poner ni sacar."""
+        return [k for k in keys if not self._resolve_reviewer_ids(project_id, {k: True})]
+
     def _reviewers_not_found(self, project_id: int, reviewers_config: Dict[str, Any]) -> str:
-        """Texto para el usuario con los reviewers tildados que el proyecto no tiene ("" si estan todos)."""
+        """Texto para el usuario con los reviewers tildados que no ve ("" si estan todos)."""
         labels = {r["key"]: r["label"] for r in REVIEWERS}
-        missing = [
-            labels.get(key, key)
-            for key, enabled in (reviewers_config or {}).items()
-            if enabled and not self._resolve_reviewer_ids(project_id, {key: True})
-        ]
-        return f"{', '.join(missing)} no está en este proyecto" if missing else ""
+        ticked = [key for key, enabled in (reviewers_config or {}).items() if enabled]
+        missing = [labels.get(k, k) for k in self.missing_reviewer_keys(project_id, ticked)]
+        return f"tu usuario no ve a {', '.join(missing)} en este proyecto" if missing else ""
 
     def _resolve_vendor_id(self, project_id: int, vendor_token: str) -> Optional[int]:
         tok = _norm_text(vendor_token).upper()

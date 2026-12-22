@@ -85,7 +85,7 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 | Botones de estado (Push) | Estado de la task, estado de la versión, nota e imágenes a ShotSync. Con clips de dos apps, cada clip va a la suya |
 | Shot Info | Lee la base de ShotSync Client y pide ahí los adjuntos de las notas |
 | Create Shot | No se puede: los planos entran por la importación del BID en ShotSync. Si el plano ya existe, abre Modify Shot |
-| Modify Shot | Estado y reviewers de las tasks, prioridad y miniatura. Apagados, con el motivo a la vista: estado del plano, descripción y lista de tasks |
+| Modify Shot | Estado y reviewers de las tasks (los que el usuario ve en el proyecto), prioridad y miniatura. Apagados, con el motivo a la vista: estado del plano, descripción y lista de tasks |
 | Shot Priority, Thumbnail, Reveal in Flow | Igual que siempre, contra ShotSync |
 | Slate Frame, Submission Note | Sólo existen en studio |
 | Triple Check | Un chequeo por app: cada proyecto se compara con su servidor y con las claves de Wasabi de esa app |
@@ -107,8 +107,9 @@ de `project.inspect`.
 
 - **Los reviewers se conservan.** `task.set_people` reemplaza la lista entera, y en client
   el diálogo sólo ofrece a Lega: aceptar borraba a los demás reviewers.
-  `update_task_reviewers()` deja a los que el diálogo no ofrece. Si un reviewer tildado no está
-  entre las personas del proyecto, no se escribe nada y la ventana dice quién falta.
+  `update_task_reviewers()` deja a los que el diálogo no ofrece. En client,
+  `project.inspect` le manda a un editor sólo las personas del proyecto y nunca al owner: a esos
+  reviewers `disable_missing_reviewers()` los muestra apagados, con el motivo en el tooltip.
 - **Un estado que el pack no conoce se muestra tal cual** en Create y Modify Shot. Si el
   dropdown se quedaba en su primer valor, aceptar escribía ese estado encima del real.
 - **Las fechas de ShotSync vienen en UTC** (`2026-12-01T13:00:00Z`) y las de PipeSync en

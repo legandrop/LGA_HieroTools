@@ -29,7 +29,7 @@ platforms: [win, mac]
 - [fixed] Una nota mandada desde el Flow Panel ya no aparece dos veces en ShotSync y en Shot Info después de sincronizar.
 - [fixed] Modify Shot ya no crea una segunda task Comp cuando la del shot está escrita en minúsculas.
 - [fixed] Modify Shot conserva los reviewers que la ventana no muestra. Antes, al aceptar, los quitaba.
-- [fixed] Modify Shot te avisa si el reviewer que elegiste no está en el proyecto. Antes parecía guardado y no lo estaba.
+- [fixed] Modify Shot muestra apagado, con el motivo, al reviewer que tu usuario no puede asignar en ese proyecto. Antes lo podías tildar y parecía guardado.
 - [fixed] Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
 - [fixed] Si abrís un segundo Bulk Import con otro abierto, quedan los dos. Antes se cerraban ambos.
 - [fixed] Después de importar dos shots seguidos, Ctrl+Z deshace los dos, uno por vez. Antes, tras deshacer el segundo, había que apretarlo varias veces más para llegar al primero.

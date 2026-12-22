@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.65 | Lega
+  LGA_NKS_Flow_CreateShot v1.66 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.66: disable_missing_reviewers() apaga a los reviewers que el usuario no ve
+         en el proyecto. El tooltip del assignee de SUP pasa al del pack.
   v1.65: Trabaja con la app que tiene el proyecto y avisa antes de empezar si
          ahi no se pueden crear shots. disable_not_allowed() apaga en Modify
          lo que no se puede cambiar. Un estado que no esta en la lista se
@@ -151,6 +153,7 @@ from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import ask_question, show_warning
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Style,
     Color,
@@ -1406,8 +1409,8 @@ class ShotConfigDialog(QDialog):
             flow_assignee_checkbox.setChecked(True)
             flow_assignee_checkbox.setProperty("lgaLabeled", True)
             flow_assignee_checkbox.setEnabled(False)
-            flow_assignee_checkbox.setToolTip(
-                TASK_ROLE_UI["sup_assignee_tooltip"]
+            set_custom_tooltip(
+                flow_assignee_checkbox, TASK_ROLE_UI["sup_assignee_tooltip"]
             )
             assignee_layout.addWidget(flow_assignee_checkbox)
             roles_layout.addLayout(assignee_layout)
@@ -1487,6 +1490,20 @@ class ShotConfigDialog(QDialog):
             widgets["enabled"].setEnabled(False)
         self.locked_note.setText(reason)
         self.locked_note.show()
+
+    def disable_missing_reviewers(self, missing_keys):
+        """Apaga a los reviewers que el servidor no le muestra a este usuario."""
+        for widgets in self.task_widgets.values():
+            for key, checkbox in widgets.get("reviewer_checkboxes", {}).items():
+                if key not in (missing_keys or ()):
+                    continue
+                checkbox.setChecked(False)
+                checkbox.setEnabled(False)
+                set_custom_tooltip(
+                    checkbox,
+                    f"Tu usuario no ve a {checkbox.text()} en este proyecto: "
+                    "desde acá no lo podés poner ni sacar.",
+                )
 
     def set_shot_fields_editable(self, editable):
         """Habilita o deshabilita los campos generales del shot."""
