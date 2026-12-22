@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Thumbs v1.04 | Lega
+  LGA_NKS_Flow_Thumbs v1.05 | Lega
 
   Crea un snapshot del viewer actual con zoom to fill y lo guarda en <drive>/<proyecto>/Thumbs.
   Organiza por nombre de proyecto extraído del archivo.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.05: El disco de trabajo sale de la app que tiene el proyecto. En client,
+         sin AltTPath, es N: y no T:.
   v1.04: Fuera force_viewer_refresh_conservative(): no la llamaba nadie y
          usaba Viewer.flushCache(), que deja el viewer congelado. Medido
          en NKS 17.0v4: la captura no deja el cacheo pausado.
@@ -43,6 +45,8 @@ from LGA_NKS_Flow_NamingUtils import (
     clean_base_name,
 )
 from SecureConfig_Reader import read_secure_config
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope
 from LGA_NKS_Shared.LGA_NKS_ThumbnailCapture import (
     BurnInTrackError,
     capture_viewer_image_without_burnin,
@@ -83,7 +87,7 @@ def debug_print(*message):
 def get_work_root_drive():
     """
     Obtiene el root de trabajo desde App.AltTPath en config.secure.
-    Fallback: T:
+    Fallback: N: en client, T: en studio.
     """
     try:
         config = read_secure_config() or {}
@@ -97,7 +101,7 @@ def get_work_root_drive():
                 return normalized
     except Exception as exc:
         debug_print(f"No se pudo leer AltTPath desde config.secure: {exc}")
-    return "T:"
+    return "N:" if is_client_context() else "T:"
 
 
 def get_project_name_from_clip():
@@ -314,7 +318,8 @@ def main():
         return
 
     # Resolver drive de trabajo por perfil (studio/project) desde config.secure.
-    work_root = get_work_root_drive()
+    with project_scope(project_name):
+        work_root = get_work_root_drive()
     if re.match(r"^[A-Za-z]:$", work_root):
         thumbs_dir = f"{work_root}/{project_name}/Thumbs"
     else:

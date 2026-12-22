@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPreflight v1.02 | Lega
+  LGA_NKS_PipeSyncPreflight v1.03 | Lega
 
   Preflight checks para integración HieroTools <-> PipeSync / ShotSync.
   Centraliza validaciones visibles para Pull/Push y utilidades de identidad
   del usuario en el perfil normal de PipeSync.
 
+  v1.03: En client valida la ShotSync client y la misma base con la que se
+         eligio la app del proyecto.
   v1.02: El chequeo de un Pull en ShotSync usa get_session_snapshot(): ya no
          espera ~0,9 s al CLI cada vez que vencia la cache de 30 s (medido:
          0,87 s de los 1,86 s de un Pull). El de un Push sigue consultando la
@@ -25,6 +27,7 @@ import sys
 from pathlib import Path
 
 from LGA_NKS_ContextProfile import (
+    MODE_CLIENT,
     get_backend_mode,
     get_context_mode,
     get_secure_config_path,
@@ -85,7 +88,8 @@ def _build_shotsync_state(require_remote_session=False):
         )
 
     context_mode = get_context_mode()
-    exe_path = find_shotsync_binary()
+    is_client = context_mode == MODE_CLIENT
+    exe_path = find_shotsync_binary(context=context_mode)
     session_info = None
     session_error = ""
     if exe_path:
@@ -112,6 +116,12 @@ def _build_shotsync_state(require_remote_session=False):
         return primary
 
     def _db_paths(info):
+        if is_client:
+            # La misma base con la que se eligio la app del proyecto.
+            return (
+                Path(get_pipesync_db_path("pipesync.db")),
+                Path(get_pipesync_db_path("pipesync_stats.db")),
+            )
         if info is None:
             return _default_shotsync_db("pipesync.db"), _default_shotsync_db("pipesync_stats.db")
         if info.db_path:
@@ -133,7 +143,7 @@ def _build_shotsync_state(require_remote_session=False):
 
     db_path, stats_db_path = _db_paths(session_info)
     has_db = db_path.exists()
-    if not has_db and session_info is not None and not require_remote_session:
+    if not has_db and session_info is not None and not require_remote_session and not is_client:
         # Pull, y la base no esta donde decia lo ultimo que se supo de la
         # sesion. Puede ser un dato viejo (ShotSync cambio de carpeta): se
         # pregunta de nuevo, esperando, antes de dar el error.

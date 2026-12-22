@@ -1,0 +1,412 @@
+"""Los paneles con PipeSync Client y ShotSync Client en la misma PC.
+
+PROJA es de PipeSync Client (Flow) y PROJB de ShotSync Client. Se simula lo de mas
+abajo, el proceso que se lanza, y se mira a que servidor salio cada cosa. Los ids se
+repiten en las dos bases a proposito: un cambio que tome el id de una base y el
+servidor de la otra le cae a un plano ajeno.
+"""
+
+import json
+import os
+import platform
+import sys
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from client_pc import PIPESYNC, SHOTSYNC, ClientPC
+import test_shotsync_flows as flows
+
+import LGA_NKS_PipeSyncEvents as events_plain
+import LGA_NKS_Shared.LGA_NKS_ContextProfile as ctx
+import LGA_NKS_Shared.LGA_NKS_PipeSyncEvents as events
+import LGA_NKS_Shared.LGA_NKS_ProjectBackend as pb
+import LGA_NKS_Shared.LGA_NKS_ShotSyncCli as cli
+
+sys.modules.setdefault("nuke", types.ModuleType("nuke"))
+platform.system()  # la primera vez lanza un proceso, y aca subprocess.run se reemplaza
+
+
+class Anything:
+    """Sirve de cualquier cosa de Qt que un modulo use al cargarse."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def __getattr__(self, _name):
+        return Anything()
+
+    def __call__(self, *_args, **_kwargs):
+        return Anything()
+
+
+def load_with_loose_qt(name, path):
+    """Carga un modulo que usa mas Qt que el que traen los stubs de los otros tests."""
+    adapter = sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"]
+    with mock.patch.object(adapter.QtGui, "QColor", Anything), \
+         mock.patch.dict(vars(adapter), {
+             "__getattr__": lambda _name: Anything, "iter_live_widgets": lambda **_kw: [],
+         }):
+        return flows._load_module(name, path)
+
+FLOW_CONFIG = {
+    "Flow": {"FlowUrl": "https://flow.test", "FlowLogin": "x@y.z", "FlowPassword": "p"}
+}
+
+
+def clip(project, version="v005"):
+    shot = project + "_010_020"
+    name = "%s_comp_%s" % (shot, version)
+    path = "N:/VFX-%s/010/%s/Comp/4_publish/%s/%s_%%04d.exr" % (project, shot, name, name)
+    return {"base_name": name, "original_file_name": name + "_%04d.exr", "file_path": path}
+
+
+class FakeProcesses:
+    """Reemplaza subprocess.run: anota que se lanzo y contesta que todo salio bien."""
+
+    def __init__(self):
+        self.calls = []  # (servidor, accion, lado, exe)
+        self.only_side = ""  # una ShotSync que trabaja siempre del mismo lado
+        self.old_shotsync = False  # hasta la 1.10 solo --session-info dice su lado
+
+    def _side(self, cmd, env):
+        """El lado con el que trabaja una ShotSync instalada: hasta la 1.10 no mira `--context`."""
+        by_name = "client" if "client" in Path(cmd[0]).name.lower() else "studio"
+        return self.only_side or (env or os.environ).get("SHOTSYNC_CONTEXT") or by_name
+
+    def __call__(self, cmd, **kwargs):
+        if str(cmd[1]).endswith("LGA_NKS_Flow_Push_connector.py"):
+            self.calls.append(("flow", cmd[2], "", cmd[0]))
+            answer = {
+                "success": True,
+                "applied": {"task_status": True, "version_status": True},
+                "flow_ids": {"task_id": 400},
+            }
+            return types.SimpleNamespace(returncode=0, stdout=json.dumps(answer), stderr="")
+        action = cmd[cmd.index("--cmd") + 1] if "--cmd" in cmd else "session_info"
+        side = self._side(cmd, kwargs.get("env"))
+        self.calls.append(("shotsync", action, side, cmd[0]))
+        answer = {"ok": True, "action": action, "context": side, "data": self._data(action)}
+        if self.old_shotsync and action != "session_info":
+            del answer["context"]
+        return types.SimpleNamespace(
+            returncode=0, stdout=json.dumps(answer).encode("utf-8"), stderr=b""
+        )
+
+    @staticmethod
+    def _data(action):
+        if action == "project.list":
+            return {"projects": [{"id": 10, "name": "PROJB", "code": "PROJB"}]}
+        if action == "project.inspect":
+            return {
+                "project": {"id": 10, "name": "PROJB", "code": "PROJB"},
+                "sequences": [{"id": 20, "code": "010"}],
+                "shots": [{"id": 300, "sequence_id": 20, "code": "PROJB_010_020"}],
+                "tasks": [{"id": 400, "shot_id": 300, "content": "Comp", "status": "revleg"}],
+                "task_people": [{"task_id": 400, "person_id": 55, "relation": "responsible"}],
+                "people": [{"id": 55, "name": "Ana Artista", "login": "ana@test"}],
+            }
+        if action == "version.list_for_task":
+            return {"versions": [{"id": 900, "code": "PROJB_010_020_comp_v005"}]}
+        return {"id": 777}
+
+    def servers(self):
+        return {call[0] for call in self.calls}
+
+
+class TwoAppsTest(unittest.TestCase):
+    def setUp(self):
+        self.pc = ClientPC()
+        self.pc.__enter__()
+        self.addCleanup(self.pc.__exit__, None, None, None)
+        self.pc.install(PIPESYNC, projects=["PROJA"], config=dict(FLOW_CONFIG))
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        for app, shot in ((PIPESYNC, "PROJA_010_020"), (SHOTSYNC, "PROJB_010_020")):
+            self.pc.add_shot(app, shot, versions=[(5, shot + "_comp_v005", "2026-12-01")])
+        self.processes = FakeProcesses()
+        self.channels = []
+        cli.invalidate_session_cache()
+
+        def send(name, data):
+            self.channels.append((name, json.loads(data)["context"]))
+            return True, ""
+
+        for patch in (
+            mock.patch("subprocess.run", self.processes),
+            mock.patch.object(events, "_send_windows", send),
+            mock.patch.object(events_plain, "_send_windows", send),
+            mock.patch.object(events, "_send_unix", send),
+            mock.patch.object(events_plain, "_send_unix", send),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+
+class Push(TwoAppsTest):
+    def setUp(self):
+        super().setUp()
+        self.push = flows._load_module("push_client", flows.REV_DIR / "LGA_NKS_Flow_Push.py")
+        self.warnings = []
+        for patch in (
+            mock.patch.object(self.push.Worker, "apply_xyplorer_tag"),
+            mock.patch.object(
+                self.push, "show_warning", lambda _p, title, text: self.warnings.append(text)
+            ),
+            mock.patch.object(self.push, "enqueue_dual_write"),
+            mock.patch.object(self.push, "enqueue_reverse_flow_backup"),
+        ):
+            patch.start()
+            self.addCleanup(patch.stop)
+
+    def run_worker(self, project):
+        worker = self.push.Worker("Corrections", message="nota", **clip(project))
+        errors = []
+        worker.signals.error.connect(errors.append)
+        worker.run()
+        self.assertEqual(errors, [])
+
+    def test_un_proyecto_de_shotsync_va_entero_a_shotsync_client(self):
+        self.run_worker("PROJB")
+        self.assertEqual(self.processes.servers(), {"shotsync"})
+        actions = [call[1] for call in self.processes.calls]
+        for action in ("task.set_status", "version.update", "note.create"):
+            self.assertIn(action, actions)
+        for _server, action, side, exe in self.processes.calls:
+            self.assertEqual(side, "client", action)
+            self.assertEqual(Path(exe), self.pc.folder(SHOTSYNC) / "ShotSync.exe")
+        self.assertEqual(self.pc.task_status(SHOTSYNC, "PROJB_010_020"), "corr")
+        self.assertEqual(self.pc.task_status(PIPESYNC, "PROJA_010_020"), "old")
+        self.assertEqual(self.channels, [("ShotSync_Events_Client", "client")])
+
+    def test_un_proyecto_de_pipesync_va_entero_a_flow(self):
+        self.run_worker("PROJA")
+        self.assertEqual(self.processes.servers(), {"flow"})
+        self.assertEqual(self.pc.task_status(PIPESYNC, "PROJA_010_020"), "corr")
+        self.assertEqual(self.pc.task_status(SHOTSYNC, "PROJB_010_020"), "old")
+        self.assertEqual(self.channels, [("PipeSync_Events_Client", "client")])
+
+    def test_si_no_se_sabe_de_quien_es_no_sale_nada(self):
+        self.assertFalse(self.push.Push_Task_Status("Corrections", **clip("PROJZ")))
+        self.assertIn("Nothing was changed", self.warnings[0])
+        worker = self.push.Worker("Corrections", message="nota", **clip("PROJZ"))
+        errors = []
+        worker.signals.error.connect(errors.append)
+        worker.run()
+        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync Client", errors[0])
+        self.assertEqual(self.processes.calls, [])
+
+    def test_una_escritura_que_se_olvido_del_proyecto_no_sale(self):
+        answer = self.push.call_flow_connector("execute_full_push", **clip("PROJB"))
+        self.assertFalse(answer["success"])
+        with self.assertRaises(cli.ShotSyncCliError):
+            cli.run_command("task.set_status", {"task_id": 400}, context="client")
+        self.assertEqual(self.processes.calls, [])
+
+    def test_el_lado_no_lo_decide_quien_abrio_nuke_studio(self):
+        # Abierto desde la ShotSync del estudio, NKS hereda su SHOTSYNC_CONTEXT.
+        with mock.patch.dict(os.environ, {"SHOTSYNC_CONTEXT": "studio"}):
+            self.run_worker("PROJB")
+        self.assertEqual({call[2] for call in self.processes.calls}, {"client"})
+
+    def test_si_contesta_la_shotsync_del_estudio_no_se_escribe(self):
+        self.processes.only_side = "studio"
+        with pb.project_scope("PROJB"), self.assertRaises(cli.ShotSyncCliError) as caught:
+            cli.run_command("task.set_status", {"task_id": 400}, context="client")
+        self.assertEqual(caught.exception.error_code, "wrong_side")
+        self.assertEqual([call[1] for call in self.processes.calls], ["session_info"])
+
+    def test_una_lectura_que_contesta_el_otro_lado_cuenta_como_fallo(self):
+        self.processes.only_side = "studio"
+        with self.assertRaises(cli.ShotSyncCliError) as caught:
+            cli.run_command("project.list", {}, context="client")
+        self.assertEqual(caught.exception.error_code, "wrong_side")
+
+    def test_anda_con_una_shotsync_que_no_dice_de_que_lado_contesta(self):
+        self.processes.old_shotsync = True
+        self.run_worker("PROJB")
+        self.assertIn("task.set_status", [call[1] for call in self.processes.calls])
+
+    def test_cambiar_de_lado_con_un_push_en_curso_no_escribe_en_el_otro(self):
+        # El mismo proyecto puede estar en el estudio y en client.
+        for project in ("PROJA", "PROJB"):
+            worker = self.push.Worker("Corrections", message="nota", **clip(project))
+            errors = []
+            worker.signals.error.connect(errors.append)
+            # Sin DBManager: en studio abriria la base real de la maquina.
+            with mock.patch.object(self.push, "DBManager"):
+                self.pc.set_mode("studio", backend="PipeSync")
+                worker.run()
+                self.pc.set_mode("client")
+            self.assertIn("context changed during the operation", errors[0])
+        self.assertEqual(self.processes.calls, [])
+
+    def test_nada_de_un_proyecto_ajeno_entra_a_shotsync(self):
+        with pb.project_scope("PROJA"), self.assertRaises(cli.ShotSyncCliError) as caught:
+            cli.run_command("note.create", {"task_id": 400}, context="client")
+        self.assertEqual(caught.exception.error_code, "wrong_project")
+        with pb.project_scope("PROJB"), self.assertRaises(cli.ShotSyncCliError):
+            cli.upload_file("x.jpg", "attachment", context="studio")
+        self.assertEqual(self.processes.calls, [])
+
+
+class Pull(TwoAppsTest):
+    def run_pull(self, project):
+        import hiero.ui
+
+        pull = load_with_loose_qt("pull_client", flows.REV_DIR / "LGA_NKS_Flow_Pull.py")
+        media = types.SimpleNamespace(
+            fileinfos=lambda: [types.SimpleNamespace(filename=lambda: clip(project)["file_path"])]
+        )
+        item = types.SimpleNamespace(source=lambda: types.SimpleNamespace(mediaSource=lambda: media))
+        track = types.SimpleNamespace(items=lambda: [item])
+        sequence = types.SimpleNamespace(videoTracks=lambda: [track])
+        seen, warnings = [], []
+        with mock.patch.object(hiero.ui, "activeSequence", lambda: sequence, create=True), \
+             mock.patch.object(pull, "show_warning", lambda _p, _t, text: warnings.append(text)), \
+             mock.patch.object(
+                 pull, "_run_pull",
+                 lambda force: seen.append((ctx.get_backend_mode(), pull.get_pipesync_db_path())),
+             ):
+            pull.FPT_Hiero()
+        return seen, warnings
+
+    def test_lee_la_base_de_la_app_del_timeline(self):
+        for project, app in (("PROJA", PIPESYNC), ("PROJB", SHOTSYNC)):
+            seen, warnings = self.run_pull(project)
+            self.assertEqual(warnings, [])
+            self.assertEqual(seen[0][0], app)
+            self.assertEqual(Path(seen[0][1]), self.pc.db_path(app))
+
+    def test_un_timeline_que_no_es_de_nadie_lo_dice(self):
+        seen, warnings = self.run_pull("PROJZ")
+        self.assertEqual(seen, [])
+        self.assertIn("PROJZ is not in", warnings[0])
+
+
+class PanelS3(TwoAppsTest):
+    def load(self, name):
+        return flows._load_module("client_" + name, flows.S3_DIR / (name + ".py"))
+
+    def test_abrir_el_shot_usa_la_app_client_de_cada_proyecto(self):
+        module = self.load("LGA_NKS_PipeSync_OpenPath")
+        for project, app, exe in (
+            ("PROJA", PIPESYNC, "PipeSync_Client.exe"), ("PROJB", SHOTSYNC, "ShotSync.exe"),
+        ):
+            with pb.project_scope(project):
+                command = module.build_pipesync_cmd("N:/VFX-%s/010/x" % project)
+            self.assertEqual(Path(command[0]), self.pc.folder(app) / exe)
+
+    def test_triple_check_compara_cada_proyecto_con_su_servidor(self):
+        module = self.load("LGA_NKS_Flow_TripleCheck")
+        seen = []
+
+        class Worker(module.TripleCheckWorker):
+            def __init__(self, entries):
+                self.entries = entries
+
+            def _run(self, entries):
+                seen.append((ctx.get_backend_mode(), [entry["project"] for entry in entries]))
+                return {"rows": list(entries), "notes": [], "seconds": 0}
+
+        entries = [{"project": name} for name in ("PROJA", "PROJB", "PROJA", "PROJZ")]
+        result = Worker(entries)._run_by_app()
+        self.assertEqual(
+            sorted(seen), [("pipesync", ["PROJA", "PROJA"]), ("shotsync", ["PROJB"])]
+        )
+        self.assertEqual(len(result["rows"]), 3)
+        self.assertIn("PROJZ", result["notes"][0])
+        with self.assertRaises(RuntimeError):
+            Worker([{"project": "PROJZ"}])._run_by_app()
+
+    def test_crear_un_shot_donde_no_se_puede_lo_dice_antes_de_pedir_los_datos(self):
+        module = self.load("LGA_NKS_Flow_CreateShot")
+        said, opened = [], []
+        with mock.patch.object(module, "handle_shot_existence_error", said.append), \
+             mock.patch.object(
+                 module, "show_shot_config_dialog", lambda clips, *_a: opened.append(clips)
+             ):
+            for project in ("PROJB", "PROJA"):
+                info = {"project": project, "project_backend": pb.resolve_project_backend(project)}
+                module.handle_shot_existence_result([], [info], "010", "client")
+        self.assertEqual([clips[0]["project"] for clips in opened], ["PROJA"])
+        self.assertEqual(len(said), 1)
+        self.assertIn("BID import in ShotSync", said[0])
+
+    def test_modificar_apaga_lo_que_no_se_puede_y_no_pide_tasks_nuevas(self):
+        module = self.load("LGA_NKS_Flow_CreateShot")
+
+        class Control:
+            enabled, checked, text, visible = True, True, "", False
+
+            def setEnabled(self, value):
+                self.enabled = value
+
+            def setChecked(self, value):
+                self.checked = value
+
+            def setText(self, value):
+                self.text = value
+
+            def show(self):
+                self.visible = True
+
+        def dialog_for(project):
+            dialog = types.SimpleNamespace(
+                shot_status_combo=Control(), description_text=Control(), locked_note=Control(),
+                task_widgets={"Comp": {"enabled": Control()}, "Roto": {"enabled": Control()}},
+                existing_tasks={"Comp": {}},
+            )
+            module.ShotConfigDialog.disable_not_allowed(
+                dialog, pb.resolve_project_backend(project)
+            )
+            return dialog
+
+        locked = dialog_for("PROJB")
+        self.assertFalse(locked.shot_status_combo.enabled or locked.description_text.enabled)
+        self.assertTrue(locked.locked_note.visible and locked.locked_note.text)
+        self.assertTrue(locked.task_widgets["Comp"]["enabled"].checked)
+        self.assertFalse(locked.task_widgets["Roto"]["enabled"].checked)
+        free = dialog_for("PROJA")
+        self.assertTrue(free.shot_status_combo.enabled and not free.locked_note.visible)
+
+    def test_los_reviewers_que_el_dialogo_no_ofrece_se_conservan(self):
+        import LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots as shots
+
+        manager = shots.ShotSyncShotManager(context_mode="client")
+        manager._inspect_cache[10] = {
+            "tasks": [{"id": 400}],
+            "task_people": [
+                {"task_id": 400, "person_id": 7, "relation": "reviewer"},
+                {"task_id": 400, "person_id": 9, "relation": "reviewer"},
+            ],
+        }
+        sent = []
+        with mock.patch.object(
+            manager, "_resolve_reviewer_ids",
+            lambda _pid, config: [7] if (config or {}).get("Lega") else [],
+        ), mock.patch.object(
+            shots, "sp_run_command", lambda action, payload, **_kw: sent.append((action, payload))
+        ):
+            manager.update_task_reviewers(400, {"Lega": False})
+        self.assertEqual(sent[0][1]["reviewer_ids"], [9])
+
+
+class ImportShot(TwoAppsTest):
+    def test_la_ultima_version_de_cg_sale_de_la_base_del_proyecto(self):
+        module = load_with_loose_qt(
+            "import_client", flows.REPO_ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots.py"
+        )
+        for app, shot in ((PIPESYNC, "PROJA_010_030"), (SHOTSYNC, "PROJB_010_030")):
+            self.pc.add_shot(app, shot, task="CG", versions=[
+                (13, shot + "_animation_v013", "2026-12-01 10:00:00-03:00"),
+                (4, shot + "_lighting_v004", "2026-12-02 10:00:00-03:00"),
+            ])
+            root = "N:/VFX-%s/010/%s" % (shot.split("_")[0], shot)
+            self.assertEqual(module._ultima_version_cg_del_shot(root), shot + "_lighting_v004")
+
+
+if __name__ == "__main__":
+    unittest.main()

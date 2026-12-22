@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncEvents v1.00 | Lega
+  LGA_NKS_PipeSyncEvents v1.01 | Lega
 
   Avisa a PipeSync abierto de un cambio que HieroTools ya hizo en Flow,
   para que se vea al instante en todos sus tabs (Shots, Review, Prod,
@@ -23,6 +23,7 @@ ____________________________________________________________________
   no pasa por el firewall. Contrato del lado de PipeSync:
   include/pipesync/ExternalEventProtocol.h (repo LGA_PipeSync_2).
 
+  v1.01: Canal ShotSync_Events_Client para los proyectos de ShotSync Client.
   v1.00: Primera version. Evento task_status.
 ____________________________________________________________________
 """
@@ -82,12 +83,10 @@ def _backend_mode():
 
 def server_name(context_mode, backend=None):
     is_client = str(context_mode or "").strip().lower() == "client"
-    if is_client:
-        return _SERVER_CLIENT
     resolved_backend = str(backend if backend is not None else _backend_mode()).strip().lower()
     if resolved_backend == "shotsync":
-        return _SHOTSYNC_SERVER_STUDIO
-    return _SERVER_STUDIO
+        return _SHOTSYNC_SERVER_CLIENT if is_client else _SHOTSYNC_SERVER_STUDIO
+    return _SERVER_CLIENT if is_client else _SERVER_STUDIO
 
 
 def _send_windows(name, data):

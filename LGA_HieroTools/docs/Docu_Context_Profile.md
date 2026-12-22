@@ -68,8 +68,11 @@ sólo lee `ShotSync.json` si ninguna la tiene.
 ## Qué cambia por contexto
 
 - Lectura de `config.secure` y `.key` desde:
-  - `%APPDATA%/LGA/PipeSync` (studio)
-  - `%APPDATA%/LGA/PipeSyncClient` (client)
+  - `%APPDATA%/LGA/PipeSync` o `%APPDATA%/LGA/ShotSync` (studio, según el backend)
+  - `%APPDATA%/LGA/PipeSyncClient` o `%APPDATA%/LGA/ShotSyncClient` (client, según el
+    proyecto)
+- Backend: en studio es uno solo, el elegido en el Projects Panel. En client no se
+  elige: cada proyecto usa la app que lo tiene. Ver `Docu_Backend_por_Proyecto.md`.
 - Resolución de `pipesync.db` mediante helper compartido
   (`LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`) sin hardcodes fijos por script.
 - Fallback de escaneo base en panel de proyectos:
@@ -77,7 +80,7 @@ sólo lee `ShotSync.json` si ninguna la tiene.
   - `N:\` en client (si no hay `AltTPath`)
 - Scope de tasks en herramientas de edición:
   - `studio`: `comp`, `roto`, `cleanup`
-  - `client`: solo `comp` (aplica a Create v000 y su flujo post-import desde Import Shot)
+  - `client`: `comp` y `cg` (aplica a Create v000 y su flujo post-import desde Import Shot)
 
 ## Módulos clave
 
@@ -96,7 +99,10 @@ sólo lee `ShotSync.json` si ninguna la tiene.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPreflight.py`:
   `validate_pull_preflight()`, `validate_push_preflight()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight`.
-- Pruebas: `LGA_HieroTools/tests/test_context_profile.py`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py`: la app de cada proyecto en
+  client. Import: `from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_project_backend`.
+- Pruebas: `LGA_HieroTools/tests/test_context_profile.py` y
+  `LGA_HieroTools/tests/test_project_backend.py`.
 
 ## Documentación complementaria
 

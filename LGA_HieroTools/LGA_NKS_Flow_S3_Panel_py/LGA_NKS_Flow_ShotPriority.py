@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShotPriority v1.05 | Lega
+  LGA_NKS_Flow_ShotPriority v1.06 | Lega
 
   Script para cambiar la prioridad de shots en ShotGrid basado en el clip seleccionado.
   - Si la prioridad es normal (o no existe) → cambia a alta
@@ -11,6 +11,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.06: Trabaja con la app que tiene el proyecto de los clips.
   v1.05: ShotSyncPriorityManager cachea resolve/inspect por proyecto en tandas
          multi-clip y captura ShotSyncCliError por clip para seguir con los
          demas shots y encolar ReverseBackup de los exitosos.
@@ -48,6 +49,11 @@ except ImportError:
 sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    not_written_message,
+    project_scope,
+    resolve_clips_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
@@ -285,6 +291,7 @@ class HieroOperations:
                         "base_name": base_name,
                         "project_name": project_name,
                         "shot_code": shot_code,
+                        "file_path": file_path,
                     }
                 )
             except Exception as e:
@@ -327,6 +334,16 @@ def toggle_shot_priority_from_selected_clip():
         )
         return
 
+    target = resolve_clips_backend([(c["file_path"], c["base_name"]) for c in clips_info])
+    if not target.certain:
+        show_warning(None, "Shot Priority", not_written_message(target))
+        return
+    with project_scope(target):
+        _toggle_priority(clips_info)
+
+
+def _toggle_priority(clips_info):
+    """Cambia la prioridad de los shots con la app del proyecto y muestra el resultado."""
     if is_shotsync_backend():
         sg_manager = ShotSyncPriorityManager(context_mode=get_context_mode())
     else:

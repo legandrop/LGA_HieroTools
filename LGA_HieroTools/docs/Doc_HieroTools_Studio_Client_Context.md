@@ -14,8 +14,10 @@ HieroTools, qué scripts quedaron adaptados y cuáles requieren revisión adicio
 - Contexto `studio` por defecto, sin ningún archivo. El paquete client lleva una
   marca adentro del pack; el switch escribe un INI suelto local. Ver
   `Docu_Context_Profile.md`.
-- Resolución de `config.secure/.key` por contexto activo.
-- Resolución de cache/DB por contexto activo (con fallback portable histórico).
+- Resolución de `config.secure/.key` y de cache/DB por contexto activo y, en client,
+  por la app que tiene el proyecto (PipeSync Client o ShotSync Client): la regla, los
+  frenos y qué hace cada tool están en
+  [Docu_Backend_por_Proyecto.md](Docu_Backend_por_Proyecto.md).
 - Preflight bloqueante en Pull/Push con mensajes UI cuando faltan prerequisitos.
 - Projects Panel con switch Studio/Client visible solo para `lega@wanka.tv`
   (leyendo PipeSync normal).
@@ -25,7 +27,8 @@ HieroTools, qué scripts quedaron adaptados y cuáles requieren revisión adicio
 ## Reglas operativas
 
 - Si falta `config.secure` o `pipesync.db`, Pull y Push muestran error claro.
-- Push además valida `Flow.Url`, `Flow.Login`, `Flow.Password`.
+- Push además valida `Flow.Url`, `Flow.Login`, `Flow.Password`, o la sesión y la
+  aprobación del equipo si el proyecto es de ShotSync.
 - En client no se debe caer en DB studio como fallback funcional.
 - El switch Studio/Client actualiza INI, fuerza recarga del Projects Panel y
   avisa por el bus a los paneles suscriptos.
@@ -98,6 +101,7 @@ cree automáticamente `task_assignees` para los usuarios prevalidos del vendor.
   `OperationalError` y devolvia lista vacia.
 - Las policies de Wasabi por shot no aplican: en client el acceso se resuelve con
   Vendor Groups y permission rules de Flow.
+- En los proyectos de ShotSync sí hay asignados, y se cambian en ShotSync.
 
 La guarda existe también en runtime: incluso si se invoca el wrapper compartido
 fuera del panel, contexto Client devuelve un no-op antes de resolver o ejecutar
@@ -241,6 +245,7 @@ nada arma la ruta con un literal:
 - `LGA_HieroTools_context.ini` (suelto: switch local; adentro del pack: marca del paquete client)
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextSwitch.py`
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py`
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_Status_Config.py`
 - `LGA_HieroTools/LGA_NKS_Shared/SecureConfig_Reader.py`
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_BucketResolver.py`
@@ -288,8 +293,6 @@ nada arma la ruta con un literal:
 
 ## Archivos revisados que siguen parciales o con deuda
 
-- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_PipeSync_OpenPath.py`
-  - usa rutas hardcodeadas de instalación (no completamente context-aware).
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_PipeSync_CreatePsync.py`
   - requiere confirmar matriz Studio/Client en entorno deploy.
 - `LGA_HieroTools/+Building_Blocks/PipeSync_Usuario_Actual.md`

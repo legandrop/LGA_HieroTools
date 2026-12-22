@@ -19,10 +19,12 @@ platforms: [win, mac]
 - [new] En Import Shot, lo que no va al timeline (el SeqRef, el MOV de un plate que ya está en EXR, un turntable) sale como `Bin only` en vez de en rojo, y se importa al bin del shot. También lo podés elegir a mano.
 - [improved] Al importar varios shots juntos, uno que no tiene nada para el timeline se saltea con un aviso. Antes frenaba el import de todos.
 - [new] En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z.
+- [new][client] El Flow Panel y el panel Flow | S3 trabajan también con los proyectos que están en ShotSync: Flow Pull, los estados con su nota, Shot Info, Modify Shot, Shot Priority, Thumbnail, Reveal in Flow y Triple Check. Si en tu computadora tenés PipeSync y ShotSync, cada proyecto usa la app que lo tiene.
 - [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar.
 - [improved] Flow Pull termina antes: en un timeline de 100 clips, casi 3 segundos menos.
 - [fixed] Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`.
 - [fixed] Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel.
+- [fixed] Modify Shot conserva los reviewers que la ventana no muestra. Antes, al aceptar, los quitaba.
 - [fixed] Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
 - [fixed] Si abrís un segundo Bulk Import con otro abierto, quedan los dos. Antes se cerraban ambos.
 - [fixed] Después de importar dos shots seguidos, Ctrl+Z deshace los dos, uno por vez. Antes, tras deshacer el segundo, había que apretarlo varias veces más para llegar al primero.

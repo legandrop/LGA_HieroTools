@@ -1,18 +1,19 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BucketResolver v1.02 | Lega
+  LGA_NKS_BucketResolver v1.03 | Lega
 
-  v1.02 (2026-07-21)
-  - Aísla cache runtime por ruta/perfil/contexto para evitar fugas Studio↔Client.
-  - Valida project keys como segmento local seguro en snapshot y resolución.
+  Resolver central de mapeo Proyecto <-> Bucket Wasabi para HieroTools.
 
-  v1.01 (2026-07-21)
-  - Endurece ProjectBucketOverrides con contrato fail-closed, detección
-    de colisiones en buckets efectivos y cache de último snapshot válido.
-
-  v1.00:
-  - Resolver central de mapeo Proyecto <-> Bucket Wasabi para HieroTools.
+  v1.03: En ShotSync Client solo vale el bucket cargado para el proyecto: el
+         nombre deducido, vfx-<proyecto>, es el del estudio. En client, sin
+         AltTPath, los proyectos se buscan en N: y no en T:.
+  v1.02: Aísla cache runtime por ruta/perfil/contexto para evitar fugas
+         Studio↔Client. Valida project keys como segmento local seguro en
+         snapshot y resolución.
+  v1.01: Endurece ProjectBucketOverrides con contrato fail-closed, detección
+         de colisiones en buckets efectivos y cache de último snapshot válido.
+  v1.00: Version inicial.
 ____________________________________________________________________
 """
 
@@ -20,6 +21,7 @@ import copy
 import os
 import re
 
+from LGA_NKS_ContextProfile import is_client_context
 from SecureConfig_Reader import read_secure_config_with_runtime_metadata
 
 
@@ -45,6 +47,7 @@ def _new_snapshot():
         "schema_error": "",
         "overrides_field_present": False,
         "overrides_schema_valid": True,
+        "requires_own_bucket": False,
     }
 
 
@@ -398,7 +401,7 @@ def _discover_known_projects_from_local_root(config_dict):
     if isinstance(app_cfg, dict):
         local_root = str(app_cfg.get("AltTPath", "")).strip()
     if not local_root:
-        local_root = "T:/"
+        local_root = "N:/" if is_client_context() else "T:/"
 
     normalized_root = os.path.normpath(local_root)
     if not os.path.isdir(normalized_root):
@@ -484,6 +487,11 @@ def load_snapshot(config_dict=None, known_projects=None):
     snapshot = build_snapshot_from_raw_value(
         raw_overrides_value, overrides_field_present, discovered_known_projects
     )
+    # Un proyecto puede llamarse igual en el estudio, y `vfx-<proyecto>` es el
+    # bucket del estudio: en ShotSync Client solo vale el que tiene cargado.
+    snapshot["requires_own_bucket"] = (
+        runtime_metadata.get("profile_folder") == "ShotSyncClient"
+    )
     snapshot["runtime_metadata"] = {
         "cache_key": runtime_cache_key,
         "context_identity": runtime_metadata.get("context_identity", ""),
@@ -530,6 +538,14 @@ def resolve_bucket_for_project(project_name, snapshot=None):
     explicit_bucket = snapshot.get("project_to_bucket", {}).get(project_key)
     if explicit_bucket:
         return {"ok": True, "project": project_key, "bucket": explicit_bucket, "warning": ""}
+
+    if snapshot.get("requires_own_bucket"):
+        return {
+            "ok": False,
+            "project": project_key,
+            "bucket": "",
+            "warning": f"Project '{project_key}' has no bucket set in ShotSync Client.",
+        }
 
     effective_bucket = snapshot.get("effective_project_to_bucket", {}).get(project_key)
     if effective_bucket:

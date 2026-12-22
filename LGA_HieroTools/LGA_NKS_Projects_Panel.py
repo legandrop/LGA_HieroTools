@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.58 | Lega
+  LGA_NKS_Projects_Panel v2.59 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.59: Los textos de colores nombran la app de cada proyecto y no siempre
+         PipeSync.
   v2.58: duplicate_sequence() y rename_sequence(), desde el menu contextual de
          un timeline. finish_sequence_copy() repone lo que Sequence.copy()
          pierde (links de efectos, anotaciones). El nombre se cambia en el
@@ -164,6 +166,7 @@ from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     BACKEND_PIPESYNC,
     BACKEND_SHOTSYNC,
+    get_backend_label,
     get_backend_mode,
     get_context_mode,
     find_context_ini,
@@ -177,6 +180,7 @@ from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
     notify as notify_context_change,
     notify_backend_change,
 )
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_project_backend
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import invalidate_session_cache
 from LGA_NKS_Shared.LGA_NKS_ColorManagement_Config import (
     refresh_cache as refresh_color_management_cache,
@@ -257,11 +261,11 @@ _DROP_IMAGE_EXTENSIONS = {".jpg", ".png", ".exr"}
 
 # Textos de tooltip del panel en castellano (preparados para i18n).
 TOOLTIPS = {
-    "ctx_client": "Contexto Client (PipeSyncClient)",
-    "ctx_studio": "Contexto Studio (PipeSync normal)",
+    "ctx_client": "Contexto Client. Cada proyecto usa la app que lo tiene",
+    "ctx_studio": "Contexto Studio",
     "backend_pipesync": "Usar PipeSync (Flow / ShotGrid)",
     "backend_shotsync": "Usar ShotSync (ShotReview)",
-    "project_color": "Color de {name} en PipeSync: {color}",
+    "project_color": "Color de {name} en {app}: {color}",
 }
 
 # Opciones de intervalo de auto-refresh (minutos)
@@ -1411,10 +1415,9 @@ class ProjectsPanel(QtWidgets.QWidget):
     def set_backend_mode(self, backend):
         """Cambia el backend entre PipeSync y ShotSync si el contexto lo permite."""
         target_backend = normalize_backend_mode(backend)
-        current_mode = get_context_mode()
-        if current_mode == "client" and target_backend == BACKEND_SHOTSYNC:
+        if get_context_mode() == "client":
             self._refresh_backend_toggle()
-            debug_print("Bloqueado cambio a ShotSync en contexto client (se fuerza PipeSync)")
+            debug_print("En client no se elige: cada proyecto usa la app que lo tiene")
             return
 
         current_backend = get_backend_mode()
@@ -2576,7 +2579,9 @@ class ProjectsPanel(QtWidgets.QWidget):
         colors_label.setStyleSheet("font-weight: bold; font-size: 14px; color: #d8d8d8;")
         layout.addWidget(colors_label)
 
-        colors_hint = QtWidgets.QLabel("Read-only. Se editan en PipeSync > Project Settings.")
+        colors_hint = QtWidgets.QLabel(
+            "Read-only. Edit them in PipeSync or ShotSync > Project Settings."
+        )
         colors_hint.setStyleSheet("color: #888888; font-size: 11px;")
         layout.addWidget(colors_hint)
 
@@ -2673,8 +2678,10 @@ class ProjectsPanel(QtWidgets.QWidget):
             return
 
         # Sin esto el vacio se leeria como "no hay proyectos con color asignado",
-        # cuando en realidad lo que falta es el sync de PipeSync de este contexto.
-        empty_label = QtWidgets.QLabel("Sin colores: PipeSync todavía no sincronizó este contexto.")
+        # cuando en realidad lo que falta es el sync de la app.
+        empty_label = QtWidgets.QLabel(
+            f"No colors yet: {get_backend_label()} has not synced on this computer."
+        )
         empty_label.setStyleSheet("color: #888888; font-style: italic; font-size: 12px;")
         empty_label.setWordWrap(True)
         self.settings_list_layout.addWidget(empty_label)
@@ -2698,7 +2705,11 @@ class ProjectsPanel(QtWidgets.QWidget):
         )
         set_custom_tooltip(
             swatch,
-            TOOLTIPS["project_color"].format(name=name, color=color),
+            TOOLTIPS["project_color"].format(
+                name=name,
+                color=color,
+                app=get_backend_label(resolve_project_backend(name).backend),
+            ),
         )
 
         hex_label = QtWidgets.QLabel(color)

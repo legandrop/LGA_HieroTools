@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShowInFlow v1.32 | Lega
+  LGA_NKS_Flow_ShowInFlow v1.33 | Lega
 
   Abre la URL de la task del shot que corresponde al contexto (Comp en studio;
   Comp o, si no existe, CG en client), tomando información del clip en
@@ -10,6 +10,8 @@ ____________________________________________________________________
   Verifica si existe más de un shot con el mismo nombre y te pide que selecciones uno.
   Usa el módulo utilitario LGA_NKS_GetClip para obtener clips.
 
+  v1.33: Abre el shot en la app que tiene el proyecto. Con un solo clip, el
+         error se muestra: antes quedaba solo en el log.
   v1.32: La task a abrir sale de _task_preferida() y no del literal "Comp"
          repetido en cuatro lugares. En client, un shot que solo tiene la
          task CG abria la URL del shot pelado como si no tuviera ninguna
@@ -44,6 +46,7 @@ import base64  # Importar base64
 import binascii  # Importar binascii para la excepcion
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
+from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
 QMessageBox = QtWidgets.QMessageBox
 QDialog = QtWidgets.QDialog
 QVBoxLayout = QtWidgets.QVBoxLayout
@@ -105,6 +108,11 @@ except ImportError:
 sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    in_project_scope,
+    project_scope,
+    resolve_clip_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     build_shotreview_url,
@@ -417,12 +425,18 @@ class ShowInFlowWorker(QRunnable):
     def __init__(self, clip_info):
         super(ShowInFlowWorker, self).__init__()
         self.clip_info = clip_info
+        self.project_backend = resolve_clip_backend(*clip_info)
         self.signals = ShowInFlowWorkerSignals()
     
     @Slot()
+    @in_project_scope
     def run(self):
         """Procesa el clip en un hilo secundario."""
         file_path, exr_name = self.clip_info
+
+        if not self.project_backend.certain:
+            self.signals.error.emit(self.project_backend.reason, self.clip_info)
+            return
 
         if is_shotsync_backend():
             try:
@@ -540,6 +554,23 @@ class ShowInFlowWorker(QRunnable):
             self.signals.error.emit(error_message, self.clip_info)
 
 
+def _open_chosen_shot(clip_info, shot, tasks):
+    """Abre el shot elegido (o su task preferida, si se pasan) con la app del clip."""
+    with project_scope(resolve_clip_backend(*clip_info)):
+        if is_shotsync_backend():
+            manager = ShotSyncManager(context_mode=get_context_mode())
+        else:
+            url, login, password = get_flow_credentials()
+            if not (url and login and password):
+                return
+            manager = ShotGridManager(url, login, password)
+        task = _task_preferida(tasks)
+        target_url = (
+            manager.get_task_url(task["id"]) if task else manager.get_shot_url(shot["id"])
+        )
+    webbrowser.open(target_url)
+
+
 def show_in_flow_from_selected_clip():
     """
     Funcion principal que puede ser llamada desde el panel.
@@ -574,38 +605,7 @@ def show_in_flow_from_selected_clip():
                 selected_shot, selected_tasks = shots_with_tasks[dialog.result_value]
                 debug_print(f"Shot seleccionado: {selected_shot['id']}")
 
-                if is_shotsync_backend():
-                    sp_manager = ShotSyncManager(context_mode=get_context_mode())
-                    comp_task = _task_preferida(selected_tasks)
-                    target_url = (
-                        sp_manager.get_task_url(comp_task["id"])
-                        if comp_task
-                        else sp_manager.get_shot_url(selected_shot["id"])
-                    )
-                    webbrowser.open(target_url)
-                    return
-
-                # Buscar task Comp y abrir URL
-                url, login, password = get_flow_credentials()
-                if url and login and password:
-                    sg_manager = ShotGridManager(url, login, password)
-
-                    # Intentar encontrar task Comp
-                    comp_task = _task_preferida(selected_tasks)
-
-                    if comp_task:
-                        # Si hay task Comp, abrir la URL de la task
-                        task_url = sg_manager.get_task_url(comp_task["id"])
-                        debug_print(f"Abriendo URL de la task Comp: {task_url}")
-                        target_url = task_url
-                    else:
-                        # Si no hay task Comp, abrir la URL del shot
-                        shot_url = sg_manager.get_shot_url(selected_shot["id"])
-                        debug_print(f"No hay task Comp. Abriendo URL del shot: {shot_url}")
-                        target_url = shot_url
-
-                    # Abrir URL con el navegador por defecto
-                    webbrowser.open(target_url)
+                _open_chosen_shot(clip_info, selected_shot, selected_tasks)
 
         elif isinstance(result, tuple) and result[0] == "OPEN_URL":
             # Abrir URL directamente
@@ -616,7 +616,9 @@ def show_in_flow_from_selected_clip():
         """Maneja errores del procesamiento de un clip"""
         file_path, exr_name = clip_info
         debug_print(f"Error procesando clip {os.path.basename(file_path)}: {error_msg}")
-        # No mostrar mensaje de error para cada clip, solo loguear
+        # Con varios clips no se abre un cartel por cada uno: solo se loguea
+        if len(clips) == 1:
+            show_warning(None, "Reveal in Flow", error_msg)
     
     # Procesar todos los clips en paralelo sin bloquear el hilo principal
     for clip in clips:
@@ -683,23 +685,8 @@ def show_shot_in_flow_from_selected_clip():
                 selected_shot, selected_tasks = shots_with_tasks[dialog.result_value]
                 debug_print(f"Shot seleccionado: {selected_shot['id']}")
 
-                if is_shotsync_backend():
-                    sp_manager = ShotSyncManager(context_mode=get_context_mode())
-                    webbrowser.open(sp_manager.get_shot_url(selected_shot["id"]))
-                    return
-
-                # Abrir URL del shot directamente (no buscar task Comp)
-                url, login, password = get_flow_credentials()
-                if url and login and password:
-                    sg_manager = ShotGridManager(url, login, password)
-
-                    # Abrir la URL del shot directamente
-                    shot_url = sg_manager.get_shot_url(selected_shot["id"])
-                    debug_print(f"Abriendo URL del shot: {shot_url}")
-                    target_url = shot_url
-
-                    # Abrir URL con el navegador por defecto
-                    webbrowser.open(target_url)
+                # El shot directamente, sin buscar su task
+                _open_chosen_shot(clip_info, selected_shot, None)
 
         elif isinstance(result, tuple) and result[0] == "OPEN_URL":
             # Abrir URL directamente
@@ -710,7 +697,9 @@ def show_shot_in_flow_from_selected_clip():
         """Maneja errores del procesamiento de un clip"""
         file_path, exr_name = clip_info
         debug_print(f"Error procesando clip {os.path.basename(file_path)}: {error_msg}")
-        # No mostrar mensaje de error para cada clip, solo loguear
+        # Con varios clips no se abre un cartel por cada uno: solo se loguea
+        if len(clips) == 1:
+            show_warning(None, "Reveal in Flow", error_msg)
 
     # Procesar todos los clips en paralelo sin bloquear el hilo principal
     for clip in clips:
@@ -753,12 +742,18 @@ class ShowShotInFlowWorker(QRunnable):
     def __init__(self, clip_info):
         super(ShowShotInFlowWorker, self).__init__()
         self.clip_info = clip_info
+        self.project_backend = resolve_clip_backend(*clip_info)
         self.signals = ShowShotInFlowWorkerSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         """Procesa el clip en un hilo secundario."""
         file_path, exr_name = self.clip_info
+
+        if not self.project_backend.certain:
+            self.signals.error.emit(self.project_backend.reason, self.clip_info)
+            return
 
         if is_shotsync_backend():
             try:

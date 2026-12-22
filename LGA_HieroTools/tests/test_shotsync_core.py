@@ -17,6 +17,9 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 if str(SHARED_DIR) not in sys.path:
     sys.path.insert(0, str(SHARED_DIR))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from client_pc import PIPESYNC, ClientPC
 
 import LGA_NKS_Shared.LGA_NKS_ContextProfile as ctx_profile
 import LGA_NKS_Shared.LGA_NKS_PipeSyncEvents as ps_events
@@ -309,21 +312,23 @@ class ContextAndBackendProfileTests(unittest.TestCase):
         with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
             self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
 
-    def test_client_context_forces_pipesync_and_blocks_shotsync_write(self):
-        self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
-        self.assertEqual(ctx_profile.get_context_mode(), "client")
-        # Aunque el INI diga ShotSync, en client fuerza pipesync
-        self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
-        self.assertFalse(ctx_profile.is_shotsync_backend())
-        self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "PipeSyncClient")
-        with self.assertRaises(ValueError):
-            ctx_profile.write_backend_mode("shotsync", ini_path=self.ini_path)
+    def test_client_context_ignores_ini_backend_and_blocks_shotsync_write(self):
+        # En client no se elige a mano: manda la app instalada (test_project_backend.py).
+        with ClientPC() as pc:
+            pc.install(PIPESYNC, projects=["PROJA"])
+            pc.ini.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
+            self.assertEqual(ctx_profile.get_context_mode(), "client")
+            self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
+            self.assertFalse(ctx_profile.is_shotsync_backend())
+            self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "PipeSyncClient")
+            with self.assertRaises(ValueError):
+                ctx_profile.write_backend_mode("shotsync", ini_path=pc.ini)
 
     def test_ipc_event_channel_routing(self):
         self.assertEqual(ps_events.server_name("studio", backend="pipesync"), "PipeSync_Events")
         self.assertEqual(ps_events.server_name("studio", backend="shotsync"), "ShotSync_Events")
         self.assertEqual(ps_events.server_name("client", backend="pipesync"), "PipeSync_Events_Client")
-        self.assertEqual(ps_events.server_name("client", backend="shotsync"), "PipeSync_Events_Client")
+        self.assertEqual(ps_events.server_name("client", backend="shotsync"), "ShotSync_Events_Client")
 
 
 class PathsPreflightAndCachesTests(unittest.TestCase):

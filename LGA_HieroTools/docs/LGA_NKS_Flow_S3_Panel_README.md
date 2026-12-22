@@ -14,6 +14,10 @@ layouts guardados.
 
 La carpeta privada del panel es `LGA_NKS_Flow_S3_Panel_py/`, igual que el módulo.
 
+«Flow» en este doc es el servidor de cada proyecto: Flow Production Tracking o ShotSync.
+Cómo se elige, y qué botones quedan limitados en un proyecto client de ShotSync, está en
+[Docu_Backend_por_Proyecto.md](Docu_Backend_por_Proyecto.md).
+
 ## Funcionalidades Principales
 
 ### 1. Create Shot

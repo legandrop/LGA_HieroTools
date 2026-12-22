@@ -1,12 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.93 | Lega
+  LGA_NKS_Flow_Pull v3.94 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.94: En client el Pull corre con la app que tiene el proyecto del
+         timeline (LGA_NKS_ProjectBackend); si no se sabe, avisa. Los avisos
+         nombran la app de donde salen los datos.
   v3.93: En ShotSync, el login de quien esta sentado sale de
          get_session_snapshot(): el Pull ya no espera al CLI de ShotSync
          (~0,9 s con la interfaz frenada) cuando su cache de 30 s vencio.
@@ -458,7 +461,7 @@ def _current_flow_user():
             from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import get_session_snapshot
 
             # Lo ultimo que se supo de la sesion: no espera al CLI.
-            info = get_session_snapshot(context="studio")
+            info = get_session_snapshot(context=get_context_mode())
             login = (info.email or info.login or "").strip() or None
     except Exception as e:
         debug_print(f"No se pudo leer el login de ShotSync: {e}")
@@ -740,7 +743,8 @@ from LGA_NKS_Shared.LGA_NKS_TaskMismatchDialog import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope, resolve_timeline_backend
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     PERSONAL_REVIEW_CODES,
     get_personal_review_colors,
@@ -1222,6 +1226,8 @@ class ShotGridManager:
 
     def __init__(self, db_path):
         self.db_path = db_path
+        # La app de donde salen los datos, para los avisos.
+        self.app_label = get_backend_label()
         self.conn = sqlite3.connect(self.db_path)
         self.conn.row_factory = sqlite3.Row
         # Catalogo de estados desde la fuente unica compartida con Push y con el
@@ -1827,12 +1833,12 @@ def _shots_not_found_message(not_found, sg_manager, max_names=8):
 
     text = (
         f"None of the {len(not_found)} timeline shot(s) were found in the "
-        "PipeSync database.\n\n"
+        f"{sg_manager.app_label} database.\n\n"
     )
     if missing:
         return text + (
             f"Project {', '.join(missing)} is not in the database for this "
-            "context. Open PipeSync, set up Flow and sync."
+            f"context. Open {sg_manager.app_label} and sync."
         )
     if missing is None:
         return text + (
@@ -2138,8 +2144,10 @@ class GUI_Table(QtWidgets.QDialog):
             c for c in self._filter_codes if c in self._my_review_codes
         }
         self._status_filter = self._load_status_filter()
-        # Keyshots de PipeSync, leidos al agregar la primera fila.
+        # Keyshots, leidos al agregar la primera fila. La base se elige aca: la
+        # ventana sigue abierta despues del Pull.
         self._keyshot_set = None
+        self._stats_db_path = get_pipesync_db_path("pipesync_stats.db")
         self.initUI()
         register_flow_pull_window(self)
         self.last_selected_index = (
@@ -2201,7 +2209,7 @@ class GUI_Table(QtWidgets.QDialog):
                 try:
                     show_warning(
                         self,
-                        "Shots not found in PipeSync",
+                        f"Shots not found in {self.sg_manager.app_label}",
                         _shots_not_found_message(
                             self.hiero_ops.shots_not_found_names, self.sg_manager
                         ),
@@ -2733,9 +2741,7 @@ class GUI_Table(QtWidgets.QDialog):
             try:
                 import LGA_NKS_Shared.LGA_NKS_KeyshotMarkers as keyshot_markers
 
-                found = keyshot_markers.load_keyshot_shots(
-                    get_pipesync_db_path("pipesync_stats.db")
-                )
+                found = keyshot_markers.load_keyshot_shots(self._stats_db_path)
                 self._keyshot_set = found or set()
                 debug_print(f"[Keyshot] {len(self._keyshot_set)} shots keyshot en la DB")
             except Exception as e:
@@ -4898,7 +4904,18 @@ def FPT_Hiero(force_all_clips=False):
     Args:
         force_all_clips (bool): Si es True, procesa todos los clips independientemente
                                de la selección actual.
+
+    Todo el Pull corre con la app que tiene el proyecto del timeline.
     """
+    target = resolve_timeline_backend()
+    if not target.certain:
+        show_warning(None, "Pull", target.reason)
+        return
+    with project_scope(target):
+        _run_pull(force_all_clips)
+
+
+def _run_pull(force_all_clips):
     global app, window, hiero_ops, script_start_time
     # Reiniciar el tiempo de inicio para cada ejecución del pull
     script_start_time = time.time()
@@ -4908,7 +4925,7 @@ def FPT_Hiero(force_all_clips=False):
     is_valid, error_text, _state = validate_pull_preflight()
     if not is_valid:
         debug_print(f"Preflight Pull falló:\n{error_text}")
-        show_warning(None, "PipeSync no configurado", error_text)
+        show_warning(None, f"{get_backend_label()} no configurado", error_text)
         return
 
     db_path = get_pipesync_db_path("pipesync.db")
@@ -4916,8 +4933,8 @@ def FPT_Hiero(force_all_clips=False):
         debug_print(f"DB file not found at path: {db_path}")
         show_warning(
             None,
-            "PipeSync DB no encontrada",
-            f"No se encontró la base de datos de PipeSync:\n{db_path}",
+            f"{get_backend_label()} DB no encontrada",
+            f"No se encontró la base de datos de {get_backend_label()}:\n{db_path}",
         )
         return
     sg_manager = ShotGridManager(db_path)
@@ -4932,13 +4949,12 @@ def FPT_Hiero(force_all_clips=False):
         sg_manager.close()
         show_warning(
             None,
-            "PipeSync sin datos",
+            f"{get_backend_label()} sin datos",
             (
-                f"La base de datos de PipeSync (modo '{context_mode}') esta vacia:\n"
+                f"La base de datos de {get_backend_label()} (modo '{context_mode}') esta vacia:\n"
                 f"{db_path}\n\n"
                 "No hay proyectos ni shots sincronizados, por eso el Pull no encuentra nada.\n\n"
-                "Abri PipeSync en este contexto, configura Flow y sincroniza para generar "
-                "la cache/DB local."
+                f"Abri {get_backend_label()} y sincroniza para generar la cache/DB local."
             ),
         )
         return

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ColorManagement_Config v1.02 | Lega
+  LGA_NKS_ColorManagement_Config v1.03 | Lega
 
   Config de color management por proyecto para HieroTools.
 
@@ -40,6 +40,7 @@ ____________________________________________________________________
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel_py/LGA_NKS_FixColorspaces.py
 
+  v1.03: En client junta las dos apps, cada proyecto de la suya (by_project).
   v1.02: Aplica el debounce de 2s por (contexto, backend) en memoria antes de
          llamar get_pipesync_db_path() y evita devolver cache del backend
          anterior si falla la lectura de la DB nueva.
@@ -65,6 +66,11 @@ try:
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+
+try:
+    from LGA_NKS_ProjectBackend import by_project
+except ImportError:
+    from LGA_NKS_Shared.LGA_NKS_ProjectBackend import by_project
 
 _DEFAULT_GET_PIPESYNC_DB_PATH = get_pipesync_db_path
 
@@ -217,6 +223,11 @@ def load_project_color_management():
     `color_management` configurado (o vino invalido). Un proyecto ausente de
     la DB directamente no aparece en el dict.
     """
+    return by_project(_load_active_color_management)
+
+
+def _load_active_color_management():
+    """load_project_color_management() de una sola base, la activa, cacheada."""
     global _cache_color_management, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
 
     backend_key = (get_context_mode(), get_backend_mode())

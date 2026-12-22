@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Shot_info v2.08 | Lega
+  LGA_NKS_Flow_Shot_info v2.09 | Lega
 
   Imprime informacion del shot y las versiones de la task seleccionada
   (comp, roto o cleanup) en el playhead.
 
+  v2.09: En client lee la app que tiene el proyecto del timeline, y los
+         adjuntos de las notas se piden a esa misma. Si la app todavia no
+         sincronizo lo dice, en vez de no abrir nada.
   v2.08: ShotSyncRefreshNoteAttachmentsWorker con cancelacion y autoDelete=False,
          guard de doble Shift+Click por nota y limpieza en closeEvent; reporta
          errores reales de refresh_passes/mkdir/descarga vacia, mantiene
@@ -128,7 +131,17 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import primary_screen_geometry
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color as UIColor
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import apply_ui_font
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+    get_backend_label,
+    get_context_mode,
+    is_client_context,
+)
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    current_target,
+    in_project_scope,
+    project_scope,
+    resolve_timeline_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe_backend_change
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
 from LGA_NKS_Shared.LGA_NKS_Flow_Users_Config import load_flow_users
@@ -1247,6 +1260,7 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
         self.note_db_id = note_db_id
         self.db_path = db_path
         self.cache_dir = cache_dir
+        self.context_mode = get_context_mode()
         self.signals = RefreshNoteAttachmentsSignals()
 
     def cancel(self):
@@ -1332,7 +1346,7 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
             refreshed = run_command(
                 "media.refresh_passes",
                 {"note_ids": [int(note_sg_id)]},
-                context="studio",
+                context=self.context_mode,
             )
             note_passes = (refreshed.data.get("note_attachments") or {}).get(
                 str(note_sg_id)
@@ -1398,7 +1412,7 @@ class ShotSyncRefreshNoteAttachmentsWorker(QRunnable):
             dest_path = attach_dir / f"note_{note_sg_id}_{idx}_{safe_name}"
             if url:
                 try:
-                    download_media(url, str(dest_path), context="studio")
+                    download_media(url, str(dest_path), context=self.context_mode)
                     if dest_path.exists() and dest_path.stat().st_size > 0:
                         downloaded_paths.append(str(dest_path))
                         updated_info.append(item)
@@ -1852,6 +1866,9 @@ class GUIWindow(QWidget):
         self.setAttribute(Qt.WA_DeleteOnClose, True)
         self._closing = False
         self.hiero_ops = hiero_ops
+        # La ventana queda abierta despues de main(): lo que se le pida mas
+        # tarde tiene que ir a la misma app de la que salieron sus datos.
+        self.project_backend = current_target()
         self._wrapping_labels = []
         self._assignment_spans = []
         # Alto automatico: vigente hasta que el usuario redimensiona la
@@ -2580,6 +2597,7 @@ class GUIWindow(QWidget):
 
         return thumbs_w
 
+    @in_project_scope
     def _on_thumbnail_shift_click(self, note_db_id):
         """Dispara el refresh de attachments de una nota desde Flow o ShotSync (Shift+Click)."""
         if not note_db_id:
@@ -2847,11 +2865,28 @@ def main(task_name=None, align_left=False, previous_placement=None, activate=Tru
     previous_placement: (QPoint, ancho) de la ventana a la que reemplaza.
     activate: False la muestra sin sacarle el foco a la ventana que la pidio.
     """
+    target = resolve_timeline_backend()
+    if not target.certain:
+        show_warning(None, "Shot Info", target.reason)
+        return
+    with project_scope(target):
+        if is_client_context():
+            _refresh_user_colors()
+        _open_window(task_name, align_left, previous_placement, activate)
+
+
+def _open_window(task_name, align_left, previous_placement, activate):
     global app, window
     db_path = get_pipesync_db_path("pipesync.db")
 
     if not os.path.exists(db_path):
         debug_print(f"DB file not found at path: {db_path}")
+        show_warning(
+            None,
+            "Shot Info",
+            f"{get_backend_label()} has not synced on this computer yet.\n\n"
+            "Open it, sync and try again.",
+        )
         return
     sg_manager = ShotGridManager(db_path)
     hiero_ops = HieroOperations(sg_manager)

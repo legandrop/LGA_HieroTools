@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.28 | Lega
+  LGA_NKS_Flow_Push v4.29 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,10 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.29: En client cada clip se pushea con la app que tiene su proyecto: la
+         base local, el servidor y el aviso salen de la misma eleccion
+         (LGA_NKS_ProjectBackend). Si no se sabe, no escribe nada y avisa.
+         El conector de Flow anda tambien con PipeSync Client sola.
   v4.28: push_from_selected_clips() reutiliza el resultado de preflight al
          llamar Push_Task_Status() en push simple y multiple, evitando
          invocaciones repetidas de ShotSync.exe --session-info en hilo UI.
@@ -227,7 +231,14 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_push_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    in_project_scope,
+    not_written_message,
+    project_scope,
+    resolve_clip_backend,
+    write_blocker,
+)
 from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
@@ -455,6 +466,10 @@ def call_flow_connector(operation, **kwargs):
     Llama al conector de Flow usando el Python personalizado, o al ejecutor de
     ShotSync cuando el backend activo es ShotSync.
     """
+    blocked = write_blocker()
+    if blocked:
+        return {"success": False, "error": blocked}
+
     try:
         from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
             get_context_mode,
@@ -479,10 +494,15 @@ def call_flow_connector(operation, **kwargs):
     import shutil
     
     try:
-        # Configuración del Python personalizado para Windows
+        # Configuración del Python personalizado para Windows. El de PipeSync
+        # Client es el mismo, para la PC que solo tiene esa.
         WINDOWS_PYTHON_PATH = (
             r"C:\Portable\LGA\PipeSync\python_runtime\windows\python.exe"
         )
+        if not os.path.exists(WINDOWS_PYTHON_PATH):
+            WINDOWS_PYTHON_PATH = (
+                r"C:\Portable\LGA\PipeSync_Client\python_runtime\windows\python.exe"
+            )
         
         # Configuración del Python personalizado para macOS
         # Ruta principal: Python dentro de PipeSync.app
@@ -2295,12 +2315,14 @@ class LoadSubmissionWorker(QRunnable):
 
     def __init__(self, base_name, original_file_name=None, file_path=None):
         super(LoadSubmissionWorker, self).__init__()
+        self.project_backend = resolve_clip_backend(file_path, base_name)
         self.base_name = base_name
         self.original_file_name = original_file_name
         self.file_path = file_path
         self.signals = SubmissionLoadSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         try:
             result = call_flow_connector(
@@ -2322,12 +2344,14 @@ class LoadFlowVersionsWorker(QRunnable):
 
     def __init__(self, base_name, original_file_name=None, file_path=None):
         super(LoadFlowVersionsWorker, self).__init__()
+        self.project_backend = resolve_clip_backend(file_path, base_name)
         self.base_name = base_name
         self.original_file_name = original_file_name
         self.file_path = file_path
         self.signals = FlowVersionListSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         try:
             result = call_flow_connector(
@@ -2363,6 +2387,9 @@ class Worker(QRunnable):
         submission_expected=None,
     ):
         super(Worker, self).__init__()
+        # Con que app se trabaja el proyecto del clip: la base local, el
+        # servidor y el aviso de este push salen todos de aca.
+        self.project_backend = resolve_clip_backend(file_path, base_name)
         self.button_name = button_name
         self.base_name = base_name
         self.message = message
@@ -2445,6 +2472,7 @@ class Worker(QRunnable):
         )
 
     @Slot()
+    @in_project_scope
     def run(self):
         db_manager = DBManager()  # Crear la conexión en el hilo correcto
         success = False
@@ -2653,6 +2681,7 @@ class Worker(QRunnable):
 
         # Marcar que debe saltar la verificación de versiones
         new_worker.skip_version_check = True
+        new_worker.project_backend = self.project_backend
 
         # Ejecutar el nuevo Worker
         QThreadPool.globalInstance().start(new_worker)
@@ -2670,6 +2699,7 @@ class Worker(QRunnable):
             target_version_number=self.target_version_number,
             allow_task_only=True,
         )
+        new_worker.project_backend = self.project_backend
         new_worker.signals.result_ready.connect(self.signals.result_ready)
         new_worker.signals.task_finished.connect(self.signals.task_finished)
         new_worker.signals.debug_output.connect(self.signals.debug_output)
@@ -3384,7 +3414,39 @@ def handle_version_check_result(version_check_result, worker, update_callback):
             worker.signals.debug_output.emit()
 
 
-def Push_Task_Status(
+def _validated_push_preflight():
+    """Estado del preflight de Push, o None si falta algo (ya avisado)."""
+    is_valid, error_text, state = validate_push_preflight()
+    if is_valid:
+        return state
+    debug_print(f"Preflight Push falló:\n{error_text}")
+    is_shotsync = isinstance(state, dict) and state.get("backend") == "shotsync"
+    show_warning(
+        None,
+        "ShotSync no configurado" if is_shotsync else "PipeSync no configurado",
+        error_text,
+    )
+    return None
+
+
+def Push_Task_Status(button_name, base_name, update_callback=None,
+                     original_file_name=None, file_path=None, **options):
+    """Pushea un clip con la app que tiene su proyecto. Opciones: ver _push_task_status().
+
+    Si no se sabe de que app es el proyecto, avisa y no escribe nada.
+    """
+    target = resolve_clip_backend(file_path, base_name)
+    if not target.certain:
+        show_warning(None, "Push", not_written_message(target))
+        return False
+    with project_scope(target):
+        return _push_task_status(
+            button_name, base_name, update_callback, original_file_name,
+            file_path, **options
+        )
+
+
+def _push_task_status(
     button_name,
     base_name,
     update_callback=None,
@@ -3414,19 +3476,9 @@ def Push_Task_Status(
         f"Push solicitado: estado='{button_name}', shot='{base_name}'"
     )
 
-    if preflight_state is not None:
-        state = preflight_state
-    else:
-        is_valid, error_text, state = validate_push_preflight()
-        if not is_valid:
-            debug_print(f"Preflight Push falló:\n{error_text}")
-            title = (
-                "ShotSync no configurado"
-                if isinstance(state, dict) and state.get("backend") == "shotsync"
-                else "PipeSync no configurado"
-            )
-            show_warning(None, title, error_text)
-            return False
+    state = preflight_state if preflight_state is not None else _validated_push_preflight()
+    if state is None:
+        return False
 
     if not (isinstance(state, dict) and state.get("backend") == "shotsync"):
         # Verificar que tengamos las credenciales disponibles
@@ -3729,17 +3781,14 @@ def push_from_selected_clips(
     debug_print(f"push_from_selected_clips iniciado: estado='{button_name}'")
     debug_print(f"[Handles] inicio Push: {_handles_log_text()}")
 
-    is_valid, error_text, preflight_state = validate_push_preflight()
-    if not is_valid:
-        debug_print(f"Preflight Push (entrypoint) falló:\n{error_text}")
-        title = (
-            "ShotSync no configurado"
-            if isinstance(preflight_state, dict)
-            and preflight_state.get("backend") == "shotsync"
-            else "PipeSync no configurado"
-        )
-        show_warning(None, title, error_text)
-        return False
+    # En client la app depende del proyecto de cada clip, asi que se chequea mas
+    # abajo, cuando ya se sabe que clips son.
+    preflight_by_app = {}
+    if not is_client_context():
+        state = _validated_push_preflight()
+        if state is None:
+            return False
+        preflight_by_app[state["backend"]] = state
 
     # Imports locales (lazy) para evitar problemas de inicialización Qt al cargar el módulo.
     from LGA_NKS_Shared.LGA_NKS_TaskSelectionDialog import (
@@ -3897,6 +3946,22 @@ def push_from_selected_clips(
         )
         return False
 
+    targets = [
+        resolve_clip_backend(file_path, clean_base_name(exr_name.replace(".%", "_%")))
+        for _clip, file_path, exr_name in valid_clips
+    ]
+    for target in targets:
+        if not target.certain:
+            debug_print(f"Push cancelado: {target.reason}")
+            show_warning(None, "Push", not_written_message(target))
+            return False
+        if target.backend not in preflight_by_app:
+            with project_scope(target):
+                state = _validated_push_preflight()
+            if state is None:
+                return False
+            preflight_by_app[target.backend] = state
+
     debug_print(f"Task resuelta '{resolved_task}': clips finales a procesar: {len(valid_clips)}")
     for idx, (clip, _fp, _en) in enumerate(valid_clips, start=1):
         debug_print(f"  [final {idx}] {_describe_clip_for_log(clip)}")
@@ -3997,7 +4062,8 @@ def push_from_selected_clips(
         # Primero la base de PipeSync: el sync de Reviewer/Coordinator ya baja los
         # tres campos y el estado de la task, asi que la ventana abre al instante.
         version_code = submission_version_code(base_name, exr_name)
-        db_reader = DBManager()
+        with project_scope(targets[0]):
+            db_reader = DBManager()
         try:
             db_result = db_reader.read_submission(version_code)
         finally:
@@ -4167,7 +4233,7 @@ def push_from_selected_clips(
     success_count = 0
     failed_count = 0
 
-    for clip, file_path, exr_name in valid_clips:
+    for (clip, file_path, exr_name), target in zip(valid_clips, targets):
         try:
             # Extraer base_name del clip
             # Reemplazar patrón .% por _% para análisis
@@ -4190,7 +4256,7 @@ def push_from_selected_clips(
                     clip_callback,
                     exr_name,
                     file_path=file_path,
-                    preflight_state=preflight_state,
+                    preflight_state=preflight_by_app[target.backend],
                 )
             else:
                 # Múltiples clips: pasar el mensaje compartido directamente
@@ -4230,7 +4296,7 @@ def push_from_selected_clips(
                         clip_callback,
                         exr_name,
                         file_path=file_path,
-                        preflight_state=preflight_state,
+                        preflight_state=preflight_by_app[target.backend],
                     )
 
             if result:

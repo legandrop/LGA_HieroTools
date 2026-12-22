@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.65 | Lega
+  LGA_NKS_Flow_Panel v2.66 | Lega
 
   Panel Flow Review con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.66: Los prerequisitos de Pull y Push los chequea cada uno, que sabe de
+         que app es cada clip. El panel los chequeaba antes, de mas.
   v2.65: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v2.64: Shot Info (y Shift+T) abre la ventana unica de
@@ -76,10 +78,6 @@ import time
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore
-from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import (
-    validate_pull_preflight,
-    validate_push_preflight,
-)
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import get_push_buttons, is_note_capable
@@ -568,10 +566,6 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
         """Version del FPT Pull que procesa todos los clips"""
         debug_print("Ejecutando Flow Pull forzando procesamiento de todos los clips...")
-        is_valid, error_text, _state = validate_pull_preflight()
-        if not is_valid:
-            show_warning(self, "PipeSync no configurado", error_text)
-            return
 
         # Obtener el proyecto actual
         project = hiero.core.projects()[0] if hiero.core.projects() else None
@@ -602,11 +596,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
     #### Pull
     def run_FPT_pull(self):
-        is_valid, error_text, _state = validate_pull_preflight()
-        if not is_valid:
-            show_warning(self, "PipeSync no configurado", error_text)
-            return
-
+        # Los prerequisitos los chequea el Pull, que sabe de que app es el timeline.
         # Obtener el proyecto actual
         project = hiero.core.projects()[0] if hiero.core.projects() else None
         if project:
@@ -883,12 +873,8 @@ class ColorChangeWidget(QtWidgets.QWidget):
         El color del clip se cambia SOLO si el push es exitoso (vía callback).
         """
         try:
-            is_valid, error_text, _state = validate_push_preflight()
-            if not is_valid:
-                show_warning(self, "PipeSync no configurado", error_text)
-                return
-
-            # Importar el módulo Push para usar el método centralizado
+            # Importar el módulo Push para usar el método centralizado. El chequeo
+            # de prerequisitos lo hace Push, que sabe de que app es cada clip.
             script_path = os.path.join(
                 os.path.dirname(__file__), "LGA_NKS_Flow_Rev_Panel_py", "LGA_NKS_Flow_Push.py"
             )

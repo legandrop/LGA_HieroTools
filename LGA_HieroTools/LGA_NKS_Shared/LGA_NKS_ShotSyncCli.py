@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.03 | Lega
+  LGA_NKS_ShotSyncCli v1.04 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,10 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.04: En client usa la ShotSync registrada como client. Toda escritura pasa
+         por _check_can_write(): si el proyecto no es de esa ShotSync, o si la
+         que contesta es la del estudio, no sale. El lado se manda tambien en
+         SHOTSYNC_CONTEXT, porque hasta la 1.10 ShotSync no mira `--context`.
   v1.03: get_session_snapshot() y get_session_paths(): lo que se lee de la sesion
          sin escribir nada (rutas de las bases, login) se consulta al CLI una sola
          vez en espera; despues se devuelve lo ultimo que se supo y se renueva en
@@ -42,6 +46,17 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 DEFAULT_SHOTREVIEW_URL = "https://shotsync.wanka.tv"
 ENV_SHOTSYNC_EXE = "SHOTSYNC_EXE"
 VALID_UPLOAD_KINDS = ("thumb", "slate_frame", "attachment")
+# Acciones que solo leen. Cualquier otra escribe, y pasa por _check_can_write().
+_READ_ONLY_ACTIONS = frozenset(
+    (
+        "media.refresh_passes",
+        "people.list",
+        "project.inspect",
+        "project.list",
+        "project.triple_check_snapshot",
+        "version.list_for_task",
+    )
+)
 _CMDLINE_PAYLOAD_LIMIT = 6000
 _SESSION_CACHE_TTL_SEC = 30.0
 _SESSION_ERROR_TTL_SEC = 5.0
@@ -182,11 +197,45 @@ def _normalize_context(context: Optional[str]) -> str:
     return "client" if value == "client" else "studio"
 
 
+def _check_can_write(
+    context: str,
+    action: str,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+) -> None:
+    """Frena una escritura si el proyecto no es de ShotSync en ese contexto.
+
+    En client conviven dos servidores con ids repetidos: sin saber de que app es
+    el proyecto (LGA_NKS_ProjectBackend) no se manda nada. Tampoco si la ShotSync
+    que contesta trabaja del lado del estudio.
+    """
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ProjectBackend import current_target, write_blocker
+    except ImportError:
+        from LGA_NKS_ProjectBackend import current_target, write_blocker
+
+    target = current_target()
+    reason = write_blocker()
+    if not reason and target is not None:
+        if target.mode != context or target.backend != "shotsync":
+            reason = f"{target.project or 'This project'} does not belong to this ShotSync."
+    if reason:
+        raise ShotSyncCliError(
+            f"{reason} Nothing was changed.", action=action, error_code="wrong_project"
+        )
+    if context == "client":
+        # Hasta la 1.10 es la unica respuesta que dice de que lado trabaja: si es
+        # del otro, levanta el error antes de escribir.
+        get_session_info(context=context, exe_path=exe_path, run_fn=run_fn)
+
+
 def get_shotsync_registry_path(
     environ: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
+    context: Optional[str] = "studio",
 ) -> Optional[str]:
-    """Devuelve la ruta esperada de `ShotSync.json` segun plataforma."""
+    """Ruta esperada de `ShotSync.json` (`ShotSyncClient.json` en client) segun plataforma."""
+    file_name = "ShotSyncClient.json" if _normalize_context(context) == "client" else "ShotSync.json"
     plat = str(sys.platform if platform_name is None else platform_name)
     use_host_fallback = environ is None
     env = os.environ if environ is None else environ
@@ -197,7 +246,7 @@ def get_shotsync_registry_path(
             app_data = ntpath.join(os.path.expanduser("~"), "AppData", "Roaming")
         if not app_data:
             return None
-        return ntpath.join(app_data, "LGA", "ShotSync.json")
+        return ntpath.join(app_data, "LGA", file_name)
 
     if plat == "darwin":
         home = str(env.get("HOME", "") or "").strip()
@@ -205,26 +254,29 @@ def get_shotsync_registry_path(
             home = os.path.expanduser("~")
         if not home:
             return None
-        return os.path.join(home, "Library", "Application Support", "LGA", "ShotSync.json")
+        return os.path.join(home, "Library", "Application Support", "LGA", file_name)
 
     xdg_cfg = str(env.get("XDG_CONFIG_HOME", "") or "").strip()
     if xdg_cfg:
-        return os.path.join(xdg_cfg, "LGA", "ShotSync.json")
+        return os.path.join(xdg_cfg, "LGA", file_name)
     home = str(env.get("HOME", "") or "").strip()
     if not home and use_host_fallback:
         home = os.path.expanduser("~")
     if not home:
         return None
-    return os.path.join(home, ".config", "LGA", "ShotSync.json")
+    return os.path.join(home, ".config", "LGA", file_name)
 
 
 def read_shotsync_registry_executable(
     environ: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
     read_text_fn: Optional[Callable[[str], str]] = None,
+    context: Optional[str] = "studio",
 ) -> Optional[str]:
-    """Lee el campo `executable` desde `ShotSync.json` si existe y es valido."""
-    reg_path = get_shotsync_registry_path(environ=environ, platform_name=platform_name)
+    """Lee el campo `executable` desde el registro de ShotSync si existe y es valido."""
+    reg_path = get_shotsync_registry_path(
+        environ=environ, platform_name=platform_name, context=context
+    )
     if not reg_path:
         return None
     try:
@@ -248,8 +300,15 @@ def get_shotsync_binary_candidates(
     environ: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
     registry_executable: Optional[str] = None,
+    context: Optional[str] = "studio",
 ) -> List[str]:
-    """Devuelve candidatos al binario `ShotSync.exe` / `LGA ShotSync` en orden."""
+    """Devuelve candidatos al binario `ShotSync.exe` / `LGA ShotSync` en orden.
+
+    En client va primero la ShotSync registrada como client y su carpeta de
+    instalacion: en Windows la base local vive al lado del ejecutable. Si no
+    hay, sirve la de studio, porque el lado lo decide `--context`.
+    """
+    is_client = _normalize_context(context) == "client"
     env = os.environ if environ is None else environ
     plat = str(sys.platform if platform_name is None else platform_name)
     is_win = plat.startswith("win")
@@ -262,10 +321,23 @@ def get_shotsync_binary_candidates(
     reg_exe = (
         str(registry_executable).strip()
         if registry_executable is not None
-        else read_shotsync_registry_executable(environ=environ, platform_name=plat)
+        else read_shotsync_registry_executable(
+            environ=environ, platform_name=plat, context=context
+        )
     )
     if reg_exe:
         candidates.append(reg_exe)
+
+    if is_client:
+        if is_win:
+            candidates.append(r"C:\Portable\LGA\ShotSync_Client\ShotSync.exe")
+        elif plat == "darwin":
+            candidates.append(
+                "/Applications/LGA ShotSync Client.app/Contents/MacOS/LGA ShotSync Client"
+            )
+        studio_exe = read_shotsync_registry_executable(environ=environ, platform_name=plat)
+        if studio_exe:
+            candidates.append(studio_exe)
 
     if is_win:
         candidates.append(r"C:\Portable\LGA\ShotSync\ShotSync.exe")
@@ -300,12 +372,14 @@ def find_shotsync_binary(
     environ: Optional[Dict[str, str]] = None,
     platform_name: Optional[str] = None,
     registry_executable: Optional[str] = None,
+    context: Optional[str] = "studio",
 ) -> Optional[str]:
     """Busca el ejecutable de ShotSync respetando el orden canonico."""
     for candidate in get_shotsync_binary_candidates(
         environ=environ,
         platform_name=platform_name,
         registry_executable=registry_executable,
+        context=context,
     ):
         if candidate and exists(candidate):
             return candidate
@@ -377,10 +451,11 @@ def _run_shotsync_process(
     exe_path: Optional[str] = None,
     run_fn: Optional[Callable[..., Any]] = None,
     action: str = "",
+    context: Optional[str] = "studio",
 ) -> Tuple[int, Dict[str, Any]]:
-    exe = exe_path or find_shotsync_binary()
+    exe = exe_path or find_shotsync_binary(context=context)
     if not exe:
-        checked = ", ".join(get_shotsync_binary_candidates())
+        checked = ", ".join(get_shotsync_binary_candidates(context=context))
         raise ShotSyncCliError(
             f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
             action=action,
@@ -392,6 +467,9 @@ def _run_shotsync_process(
     kwargs: Dict[str, Any] = {
         "capture_output": True,
         "timeout": max(1.0, float(timeout_sec)),
+        # Hasta la 1.10 ShotSync decide el lado antes de leer `--context`: sin esto,
+        # un pedido client lo atiende la del estudio, o la que haya abierto a NKS.
+        "env": dict(os.environ, SHOTSYNC_CONTEXT=_normalize_context(context)),
     }
     if sys.platform.startswith("win"):
         creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
@@ -427,6 +505,15 @@ def _run_shotsync_process(
     )
     parsed = _parse_json_stdout(stdout_text, stderr_text=stderr_text, action=action)
     returncode = int(getattr(completed, "returncode", 0) or 0)
+    # Desde la 1.11 toda respuesta dice de que lado es; hasta la 1.10, solo --session-info.
+    side = str(parsed.get("context") or "").strip()
+    if side and _normalize_context(side) != _normalize_context(context):
+        raise ShotSyncCliError(
+            "The ShotSync on this computer is not the one for this project. Nothing was changed.",
+            action=action,
+            error_code="wrong_side",
+            raw=parsed,
+        )
     return returncode, parsed
 
 
@@ -440,9 +527,9 @@ def get_session_info(
 ) -> Any:
     """Consulta `ShotSync.exe --session-info` (cache breve salvo force_refresh)."""
     norm_ctx = _normalize_context(context)
-    resolved_exe = exe_path or find_shotsync_binary()
+    resolved_exe = exe_path or find_shotsync_binary(context=norm_ctx)
     if not resolved_exe:
-        checked = ", ".join(get_shotsync_binary_candidates())
+        checked = ", ".join(get_shotsync_binary_candidates(context=norm_ctx))
         raise ShotSyncCliError(
             f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
             action="session_info",
@@ -468,6 +555,7 @@ def get_session_info(
             exe_path=resolved_exe,
             run_fn=run_fn,
             action="session_info",
+            context=norm_ctx,
         )
     except ShotSyncCliError as exc:
         if run_fn is None:
@@ -630,6 +718,8 @@ def run_command(
         raise ShotSyncCliError("Se requiere el nombre de accion para --cmd.", error_code="invalid")
 
     norm_ctx = _normalize_context(context)
+    if action_name not in _READ_ONLY_ACTIONS:
+        _check_can_write(norm_ctx, action_name, exe_path, run_fn)
     payload_obj = dict(payload) if payload is not None else {}
     payload_str = json.dumps(payload_obj, ensure_ascii=False)
 
@@ -661,6 +751,7 @@ def run_command(
             exe_path=exe_path,
             run_fn=run_fn,
             action=action_name,
+            context=norm_ctx,
         )
     finally:
         if temp_payload_path and os.path.exists(temp_payload_path):
@@ -708,6 +799,7 @@ def upload_file(
         )
 
     norm_ctx = _normalize_context(context)
+    _check_can_write(norm_ctx, f"upload:{kind}", exe_path, run_fn)
     payload_obj = dict(payload) if payload is not None else {}
     if kind in ("thumb", "slate_frame") and "kind" not in payload_obj:
         payload_obj["kind"] = kind
@@ -729,6 +821,7 @@ def upload_file(
         exe_path=exe_path,
         run_fn=run_fn,
         action=f"upload:{kind}",
+        context=norm_ctx,
     )
     if (not bool(raw.get("ok")) or returncode != 0) and raise_on_error:
         raise ShotSyncCliError(
@@ -780,6 +873,7 @@ def download_media(
         exe_path=exe_path,
         run_fn=run_fn,
         action="download_media",
+        context=norm_ctx,
     )
     if (not bool(raw.get("ok")) or returncode != 0) and raise_on_error:
         raise ShotSyncCliError(

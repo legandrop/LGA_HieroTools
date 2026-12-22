@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Vendors_Config v1.01 | Lega
+  LGA_NKS_Vendors_Config v1.02 | Lega
 
   Vendor codes por proyecto para HieroTools.
 
@@ -25,6 +25,7 @@ ____________________________________________________________________
   Usado por runtime activo:
   - LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py
 
+  v1.02: En client junta las dos apps, cada proyecto de la suya (by_project).
   v1.01: Aplica el debounce de 2s por (contexto, backend) en memoria antes de
          llamar get_pipesync_db_path() y evita devolver cache del backend
          anterior si falla la lectura de la DB nueva.
@@ -47,6 +48,11 @@ try:
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 except ImportError:  # importado como paquete desde afuera de LGA_NKS_Shared
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+
+try:
+    from LGA_NKS_ProjectBackend import by_project
+except ImportError:
+    from LGA_NKS_Shared.LGA_NKS_ProjectBackend import by_project
 
 _DEFAULT_GET_PIPESYNC_DB_PATH = get_pipesync_db_path
 
@@ -185,6 +191,11 @@ def load_project_vendors():
     Un proyecto sin vendors configurados aparece con lista vacia; un proyecto que
     no esta en la DB no aparece. Esa diferencia importa: ver get_vendor_codes().
     """
+    return by_project(_load_active_vendors)
+
+
+def _load_active_vendors():
+    """load_project_vendors() de una sola base, la activa, cacheada."""
     global _cache_vendors, _cache_stamp, _cache_db_path, _cache_backend_key, _cache_checked_at
 
     backend_key = (get_context_mode(), get_backend_mode())

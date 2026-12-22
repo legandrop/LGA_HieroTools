@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Shots v1.01 | Lega
+  LGA_NKS_ShotSync_Shots v1.02 | Lega
 
   Manager equivalente a `ShotGridManager` (Create Shot y Modify Shot)
   para operar contra ShotSync CLI (`ShotSync.exe --cmd` / `--upload-file`)
   sin `shotgun_api3`.
 
+  v1.02: update_task_reviewers() conserva los reviewers que el dialogo no
+         ofrece: guardar Modify Shot los borraba.
   v1.01: Verifica resultado de carpetas (y shot_base_path None), separa
          errores de task.create y task.set_people, protege sequence.ensure,
          sp_find_shot_and_tasks e _inspect post-creacion, y usa status='error'
@@ -364,7 +366,18 @@ class ShotSyncShotManager:
                 break
         if pid is None:
             return False
+        # El dialogo ofrece una lista fija de reviewers y el comando reemplaza a
+        # todos: los que la task tenga por afuera de esa lista se conservan.
+        offered = self._resolve_reviewer_ids(pid, dict.fromkeys(reviewers_config or {}, True))
         reviewer_ids = self._resolve_reviewer_ids(pid, reviewers_config)
+        for row in self._inspect_cache[pid].get("task_people") or []:
+            person_id = int(row.get("person_id") or 0)
+            if (
+                int(row.get("task_id") or 0) == tid
+                and _norm_text(row.get("relation") or row.get("role")) == "reviewer"
+                and person_id not in offered + reviewer_ids
+            ):
+                reviewer_ids.append(person_id)
         self.last_resolved_reviewer_ids = list(reviewer_ids)
         try:
             sp_run_command(

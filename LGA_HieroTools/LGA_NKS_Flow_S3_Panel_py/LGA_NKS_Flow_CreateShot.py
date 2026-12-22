@@ -1,11 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.64 | Lega
+  LGA_NKS_Flow_CreateShot v1.65 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.65: Trabaja con la app que tiene el proyecto y avisa antes de empezar si
+         ahi no se pueden crear shots. disable_not_allowed() apaga en Modify
+         lo que no se puede cambiar. Un estado que no esta en la lista se
+         muestra tal cual en vez de quedar en el primero.
   v1.64: Bucle de CreateShotWorker aislado por clip para tandas resilientes;
          ReverseBackup solo replica tasks realmente creadas en ShotSync y
          thumbnail solo si su subida no reporto error.
@@ -228,6 +232,12 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     get_available_reviewers,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    in_project_scope,
+    not_allowed_reason,
+    not_written_message,
+    resolve_clips_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
@@ -806,7 +816,7 @@ class ColoredStatusComboBox(QComboBox):
     def __init__(self, states, parent=None):
         super(ColoredStatusComboBox, self).__init__(parent)
         self._code_to_index = {}
-        self._states = list(states)  # (name, code, color)
+        self._states = []  # (name, code, color)
         self.setFixedWidth(140)  # ancho fijo para shot y task
 
         # Popup con delegate coloreado
@@ -822,14 +832,8 @@ class ColoredStatusComboBox(QComboBox):
                 str(ICONS_DIR / "dropdown_arrow_white.svg")
             )
 
-        for idx, (name, code, color) in enumerate(states):
-            self.addItem(name)
-            self.setItemData(idx, code, Qt.UserRole)
-            self.setItemData(idx, QBrush(QColor(color)), Qt.BackgroundRole)
-            self.setItemData(
-                idx, QBrush(QColor(_contrast_text_color(color))), Qt.ForegroundRole
-            )
-            self._code_to_index[code] = idx
+        for name, code, color in states:
+            self._add_state(name, code, color)
 
         # Ocultar frame/arrow nativos: el combo cerrado lo pintamos en paintEvent.
         # El fondo y el borde del popup salen de los tokens del pack.
@@ -854,6 +858,8 @@ class ColoredStatusComboBox(QComboBox):
 
         painter = QtGui.QPainter(self)
         painter.setRenderHint(QtGui.QPainter.Antialiasing)
+        if not self.isEnabled():
+            painter.setOpacity(0.4)
         r = self.rect()
 
         # Fondo redondeado con el color del estado (data) + borde sutil del pack
@@ -883,16 +889,33 @@ class ColoredStatusComboBox(QComboBox):
             painter.drawPixmap(ax, ay, aw, ah, arrow)
         painter.end()
 
+    def _add_state(self, name, code, color):
+        idx = self.count()
+        self._states.append((name, code, color))
+        self.addItem(name)
+        self.setItemData(idx, code, Qt.UserRole)
+        self.setItemData(idx, QBrush(QColor(color)), Qt.BackgroundRole)
+        self.setItemData(
+            idx, QBrush(QColor(_contrast_text_color(color))), Qt.ForegroundRole
+        )
+        self._code_to_index[code] = idx
+
     def current_code(self):
         return self.itemData(self.currentIndex(), Qt.UserRole)
 
     def set_code(self, code):
-        """Selecciona el item por codigo SG. Si no existe, no cambia nada."""
-        idx = self._code_to_index.get(code)
-        if idx is not None:
-            self.setCurrentIndex(idx)
-            return True
-        return False
+        """Selecciona el estado por codigo.
+
+        Uno que no esta en la lista se agrega y se muestra con su codigo: si el
+        combo se quedara en su valor por defecto, al aceptar el dialogo se
+        escribiria ese estado encima del real.
+        """
+        if not code:
+            return False
+        if code not in self._code_to_index:
+            self._add_state(code, code, "#888888")
+        self.setCurrentIndex(self._code_to_index[code])
+        return True
 
 
 class ShotConfigDialog(QDialog):
@@ -1170,6 +1193,13 @@ class ShotConfigDialog(QDialog):
         else:
             debug_print("[INFO] No se crea thumbnail (multiples clips en create)")
 
+        # Que campos estan apagados y por que (disable_not_allowed)
+        self.locked_note = QLabel()
+        self.locked_note.setWordWrap(True)
+        self.locked_note.setStyleSheet(f"color: {Color.TEXT_DIM}; padding: 5px;")
+        self.locked_note.hide()
+        layout.addWidget(self.locked_note)
+
         # Espaciador
         layout.addStretch()
 
@@ -1441,6 +1471,21 @@ class ShotConfigDialog(QDialog):
                 widget.setEnabled(editable)
         for reviewer_cb in widgets.get("reviewer_checkboxes", {}).values():
             reviewer_cb.setEnabled(editable)
+
+    def disable_not_allowed(self, target):
+        """Apaga lo que el servidor del proyecto no deja cambiar y dice por que."""
+        reason = not_allowed_reason(target, "edit_shot")
+        if not reason:
+            return
+        self.shot_status_combo.setEnabled(False)
+        self.description_text.setEnabled(False)
+        for task_name, widgets in self.task_widgets.items():
+            # Una task que el plano no tiene viene tildada por defecto: se destilda
+            # para no pedir que se cree.
+            widgets["enabled"].setChecked(task_name in self.existing_tasks)
+            widgets["enabled"].setEnabled(False)
+        self.locked_note.setText(reason)
+        self.locked_note.show()
 
     def set_shot_fields_editable(self, editable):
         """Habilita o deshabilita los campos generales del shot."""
@@ -2786,6 +2831,7 @@ class CreateShotWorker(QRunnable):
         self.clips_info = clips_info  # Clips obtenidos en el hilo principal
         self.thumbnail_path = thumbnail_path
         self.context_mode = context_mode
+        self.project_backend = clips_info[0].get("project_backend") if clips_info else None
         self.approved_sequences = list(approved_sequences or [])
         self.signals = WorkerSignals()
 
@@ -2915,6 +2961,7 @@ class CreateShotWorker(QRunnable):
             return "failed", [err_label]
 
     @Slot()
+    @in_project_scope
     def run(self):
         try:
             debug_print("=== Iniciando creacion de shots ===")
@@ -3072,9 +3119,11 @@ class ShotExistenceCheckWorker(QRunnable):
         super(ShotExistenceCheckWorker, self).__init__()
         self.clips_info = clips_info
         self.context_mode = context_mode
+        self.project_backend = clips_info[0].get("project_backend") if clips_info else None
         self.signals = ShotExistenceSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         try:
             debug_print("=== Iniciando chequeo de existencia de shots ===")
@@ -3263,6 +3312,14 @@ def create_shots_from_selected_clips():
         )
         return
 
+    # Con que app se trabajan estos clips. Se elige una vez y viaja en clips_info.
+    target = resolve_clips_backend([(c["file_path"], c["base_name"]) for c in clips_info])
+    if not target.certain:
+        show_warning(None, "Create Shot", not_written_message(target))
+        return
+    for clip_info in clips_info:
+        clip_info["project_backend"] = target
+
     # Obtener nombre de la secuencia: primario desde la ruta del primer clip
     # (segmento despues de VFX-NOMBRE), fallback al nombre del timeline de Hiero.
     first_file_path = clips_info[0].get("file_path") if clips_info else None
@@ -3351,6 +3408,11 @@ def handle_shot_existence_result(existing_shots, clips_info, sequence_name, oper
                     "Ya existen en Flow:\n" + "\n".join(sorted(shot_names)),
                 )
             return
+
+    reason = not_allowed_reason(clips_info[0].get("project_backend"), "create_shot")
+    if reason:
+        handle_shot_existence_error(reason)
+        return
 
     # Ningún shot existe: cerrar ventana y continuar con el flujo normal
     debug_print("Ningun shot existe, continuando con Create Shot")

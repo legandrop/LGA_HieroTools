@@ -3,10 +3,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectHandler v1.09 | Lega
+  LGA_NKS_ProjectHandler v1.10 | Lega
 
   Gestor de manejo de proyectos para el panel de proyectos LGA.
 
+  v1.10: La lista vacia dice que carpeta se miro: decia T: tambien en client.
   v1.09: Solo el boton izquierdo abre o colapsa un proyecto: el clic derecho
          sobre el nombre lo colapsaba ademas de abrir el menu.
   v1.08: Los iconos Save incremental y Upload to Wasabi de la fila delegan en
@@ -61,6 +62,7 @@ class ProjectHandler:
         debug_print(f"   📂 Proyectos abiertos: {len(panel.proyectos_abiertos)} grupos")
 
         from LGA_Projects_Panel_ScanProjects import (
+            get_base_scan_path,
             obtener_clave_proyecto,
             obtener_nombre_display_proyecto,
         )
@@ -79,7 +81,10 @@ class ProjectHandler:
         panel.project_items.clear()
 
         if not panel.proyectos_encontrados:
-            no_projects_label = QtWidgets.QLabel("No se encontraron proyectos en T:\\")
+            no_projects_label = QtWidgets.QLabel(
+                f"No projects found in {get_base_scan_path()}"
+            )
+            no_projects_label.setWordWrap(True)
             no_projects_label.setStyleSheet("color: #666; font-style: italic;")
             no_projects_label.setAlignment(QtCore.Qt.AlignCenter)
             panel.projects_layout.addWidget(no_projects_label)

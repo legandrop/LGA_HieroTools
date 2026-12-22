@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ModifyShot v1.43 | Lega
+  LGA_NKS_Flow_ModifyShot v1.44 | Lega
 
   Script para modificar shots existentes en ShotGrid sin afectar estados.
   - Carga información actual del shot (descripción, tasks) desde Flow.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Reutiliza los componentes de Create Shot sin compartir su versionado interno.
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
+  v1.44: Trabaja con la app que tiene el proyecto y apaga, diciendo por que,
+         lo que ahi no se puede cambiar.
   v1.43: Limpia temporales LGA_ModifyThumb_*.jpg al fallar o quedar vacios;
          acumula failed_ops en todos los mutadores, valida retorno de
          descripcion antes de reportar/replicar y respeta success en show_error.
@@ -80,6 +82,11 @@ from LGA_NKS_Flow_CreateShot_Folders import (
     create_folders_for_shot_tasks,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    in_project_scope,
+    not_written_message,
+    resolve_clip_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     download_media as sp_download_media,
     run_command as sp_run_command,
@@ -116,13 +123,15 @@ class ShotDataSignals(QObject):
 
 
 class LoadShotInfoWorker(QRunnable):
-    def __init__(self, project_name, shot_code):
+    def __init__(self, project_name, shot_code, project_backend=None):
         super(LoadShotInfoWorker, self).__init__()
         self.project_name = project_name
         self.shot_code = shot_code
+        self.project_backend = project_backend
         self.signals = ShotDataSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         try:
             debug_print(
@@ -260,6 +269,7 @@ class ModifyShotWorker(QRunnable):
         super(ModifyShotWorker, self).__init__()
         self.shot_config = shot_config
         self.clip_info = clip_info
+        self.project_backend = clip_info.get("project_backend")
         self.shot_data = shot_data
         self.existing_tasks = existing_tasks or []
         self.project_id = project_id
@@ -325,6 +335,7 @@ class ModifyShotWorker(QRunnable):
             return f"crear carpetas ({exc})"
 
     @Slot()
+    @in_project_scope
     def run(self):
         try:
             debug_print(
@@ -749,6 +760,7 @@ def _launch_config_dialog(
     dialog.prefill_from_existing_shot(
         shot_data, existing_tasks_map, lock_existing_task_fields=False
     )
+    dialog.disable_not_allowed(clip_info.get("project_backend"))
 
     _config_dialog = dialog
     dialog.finished.connect(
@@ -861,6 +873,13 @@ def modify_shot_from_selected_clip():
         _show_error("No se pudo extraer el proyecto o shot del clip seleccionado.")
         return
 
+    # Con que app se trabaja este plano. Se elige una vez y viaja en clip_info.
+    target = resolve_clip_backend(clip_info["file_path"], clip_info["base_name"])
+    if not target.certain:
+        _show_error(not_written_message(target))
+        return
+    clip_info["project_backend"] = target
+
     # Secuencia: primario desde la ruta del clip (segmento despues de VFX-NOMBRE),
     # fallback al nombre del timeline de Hiero. Ver docs/Docu_ProjectName_Extraction.md.
     sequence_name = get_active_sequence_name(clip_info.get("file_path"))
@@ -879,6 +898,7 @@ def modify_shot_from_selected_clip():
     loader = LoadShotInfoWorker(
         clip_info["project_name"],
         clip_info["shot_code"],
+        target,
     )
 
     loader.signals.loaded.connect(

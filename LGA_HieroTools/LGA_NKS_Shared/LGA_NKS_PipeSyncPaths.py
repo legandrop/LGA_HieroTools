@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPaths v1.05 | Lega
+  LGA_NKS_PipeSyncPaths v1.06 | Lega
 
   Helpers de rutas de PipeSync para LGA_HieroTools.
   Centraliza resolución de DB/cache por contexto (studio/client).
@@ -13,6 +13,8 @@ ____________________________________________________________________
   desarrollo (C:/Portable/LGA_PipeSync_2/...) cuando se corrió el PipeSync de
   dev, y no queremos que HieroTools lea/escriba ahí.
 
+  v1.06: En client la base es la de la app que tiene el proyecto
+         (LGA_NKS_ProjectBackend.client_db_path).
   v1.05: En ShotSync las rutas de las bases salen de get_session_paths(), que no
          frena la interfaz: antes cada resolución podía esperar ~0,8 s al CLI.
   v1.04: Suma C:/Portable/LGA/ShotSync y C:/Portable/LGA_PipeSync en las rutas
@@ -41,13 +43,11 @@ from LGA_NKS_ContextProfile import (
     is_client_context,
     normalize_backend_mode,
 )
+from LGA_NKS_ProjectBackend import client_backend, client_db_path
 from SecureConfig_Reader import read_secure_config
 
 
-def _is_shotsync_active(mode=None, backend=None):
-    resolved_mode = (mode or get_context_mode() or "studio").strip().lower()
-    if resolved_mode == MODE_CLIENT:
-        return False
+def _is_shotsync_active(backend=None):
     resolved_backend = (
         normalize_backend_mode(backend) if backend is not None else get_backend_mode()
     )
@@ -90,28 +90,28 @@ def _shotsync_db_path(filename="pipesync.db", exists=os.path.exists):
     return os.path.normpath(str(primary_candidate))
 
 
-def _installed_cache_dir(mode=None):
-    """Directorio de cache INSTALADO estándar de PipeSync, por plataforma y contexto."""
-    client = (mode or ("client" if is_client_context() else "studio")) == "client"
+def _installed_cache_dir():
+    """Directorio de cache INSTALADO estándar de PipeSync Studio, por plataforma."""
     if sys.platform == "win32":
-        cache_name = "cacheClient" if client else "cache"
-        if client:
-            return Path("C:/Portable/LGA/PipeSync_Client") / cache_name
-        return Path("C:/Portable/LGA/PipeSync") / cache_name
-
+        return Path("C:/Portable/LGA/PipeSync/cache")
     if sys.platform == "darwin":
-        profile_name = "PipeSyncClient" if client else "PipeSync"
-        return Path.home() / "Library" / "Caches" / "LGA" / profile_name
-
-    profile_name = "PipeSyncClient" if client else "PipeSync"
-    return Path.home() / ".cache" / "LGA" / profile_name
+        return Path.home() / "Library" / "Caches" / "LGA" / "PipeSync"
+    return Path.home() / ".cache" / "LGA" / "PipeSync"
 
 
 def get_pipesync_db_path(filename="pipesync.db", mode=None, backend=None):
-    """Devuelve la ruta de la DB para PipeSync o ShotSync segun el backend activo."""
-    if _is_shotsync_active(mode=mode, backend=backend):
+    """Devuelve la ruta de la DB para PipeSync o ShotSync segun el backend activo.
+
+    En client la app sale del proyecto con el que se esta trabajando, igual que
+    las claves y el servidor (LGA_NKS_ProjectBackend).
+    """
+    resolved_mode = (mode or get_context_mode() or "studio").strip().lower()
+    if resolved_mode == MODE_CLIENT:
+        app_backend = normalize_backend_mode(backend) if backend is not None else client_backend()
+        return os.path.normpath(client_db_path(app_backend, filename))
+    if _is_shotsync_active(backend=backend):
         return _shotsync_db_path(filename=filename)
-    return os.path.normpath(str(_installed_cache_dir(mode=mode) / filename))
+    return os.path.normpath(str(_installed_cache_dir() / filename))
 
 
 def _get_shotsync_runtime_paths(script_name, exists=os.path.isfile):

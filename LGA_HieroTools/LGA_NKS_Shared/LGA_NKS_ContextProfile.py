@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ContextProfile v1.03 | Lega
+  LGA_NKS_ContextProfile v1.04 | Lega
 
   Resolver de contexto Studio/Client para LGA_HieroTools: decide qué perfil
   de PipeSync se usa al resolver config.secure y bases locales.
@@ -18,6 +18,8 @@ ____________________________________________________________________
        viaja en el paquete client, donde lo pone el generador de release.
     4. Nada de lo anterior: studio.
 
+  v1.04: En client el backend no se fuerza mas a PipeSync: lo da el proyecto
+         (LGA_NKS_ProjectBackend). Suma el perfil ShotSyncClient.
   v1.03: Consultar el contexto o el backend ya no relee los INI en cada
          llamada: se vuelven a leer solo si el archivo cambio (_read_ini).
          Un Pull de 95 clips preguntaba el backend 867 veces y se le iban
@@ -309,10 +311,26 @@ def get_configured_backend_mode():
     return BACKEND_PIPESYNC
 
 
-def get_backend_mode():
-    """Devuelve 'pipesync' o 'shotsync'. En contexto `client`, fuerza 'pipesync'."""
-    if is_client_context():
+def _client_backend():
+    """Backend en `client`: depende del proyecto, ver LGA_NKS_ProjectBackend."""
+    try:
+        try:
+            from LGA_NKS_ProjectBackend import client_backend
+        except ImportError:
+            from LGA_NKS_Shared.LGA_NKS_ProjectBackend import client_backend
+    except ImportError:
         return BACKEND_PIPESYNC
+    return client_backend()
+
+
+def get_backend_mode():
+    """Devuelve 'pipesync' o 'shotsync'.
+
+    En `studio` es el backend configurado. En `client` no se configura: cada
+    proyecto usa la app que lo tiene (LGA_NKS_ProjectBackend).
+    """
+    if is_client_context():
+        return _client_backend()
     return get_configured_backend_mode()
 
 
@@ -325,7 +343,7 @@ def write_backend_mode(backend_mode, ini_path=None):
     normalized = normalize_backend_mode(backend_mode)
     in_client = is_client_context()
     if in_client and normalized == BACKEND_SHOTSYNC:
-        raise ValueError("ShotSync is not available in this profile.")
+        raise ValueError("Here each project uses the app that has it.")
 
     target_path = Path(ini_path) if ini_path else get_override_ini_path()
     parser = configparser.ConfigParser()
@@ -371,7 +389,10 @@ def write_backend_mode(backend_mode, ini_path=None):
 def get_pipesync_profile_folder(mode=None, backend=None):
     resolved_mode = _normalize_mode(mode) if mode is not None else get_context_mode()
     if resolved_mode == MODE_CLIENT:
-        return "PipeSyncClient"
+        resolved_backend = (
+            normalize_backend_mode(backend) if backend is not None else _client_backend()
+        )
+        return "ShotSyncClient" if resolved_backend == BACKEND_SHOTSYNC else "PipeSyncClient"
     resolved_backend = (
         normalize_backend_mode(backend) if backend is not None else get_backend_mode()
     )

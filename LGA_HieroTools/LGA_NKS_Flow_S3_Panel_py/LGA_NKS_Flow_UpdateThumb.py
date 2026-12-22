@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_UpdateThumb v1.07 | Lega
+  LGA_NKS_Flow_UpdateThumb v1.08 | Lega
 
   Reemplaza una imagen de un shot existente en Flow (ShotGrid) con un snapshot
   del viewer actual de Hiero. Dos destinos (TARGETS):
@@ -12,6 +12,7 @@ ____________________________________________________________________
     Es otra imagen a proposito: el thumbnail se pisa seguido y el slate frame
     lo elige el coordinador una vez.
 
+  v1.08: Trabaja con la app que tiene el proyecto del clip.
   v1.07: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio (thumb o slate_frame) con staging síncrono de la captura
          temporal antes del timer de auto-cierre de la ventana.
@@ -136,6 +137,11 @@ except ImportError:
     shotgun_api3 = None
 from SecureConfig_Reader import get_flow_credentials  # noqa: E402
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend  # noqa: E402
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (  # noqa: E402
+    in_project_scope,
+    not_written_message,
+    resolve_project_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (  # noqa: E402
     ShotSyncCliError,
     download_media as sp_download_media,
@@ -427,14 +433,18 @@ class LoadSignals(QObject):
 class LoadShotWorker(QRunnable):
     """Conecta a Flow, busca el shot y baja su thumbnail actual (si tiene)."""
 
-    def __init__(self, project_name, shot_code, target=TARGET_THUMBNAIL):
+    def __init__(
+        self, project_name, shot_code, target=TARGET_THUMBNAIL, project_backend=None
+    ):
         super(LoadShotWorker, self).__init__()
         self.project_name = project_name
         self.shot_code = shot_code
         self.target = target
+        self.project_backend = project_backend
         self.signals = LoadSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         is_slate = self.target == TARGET_SLATE_FRAME
         if is_shotsync_backend():
@@ -565,6 +575,7 @@ class UploadThumbWorker(QRunnable):
         target=TARGET_THUMBNAIL,
         shot_code="",
         project_name="",
+        project_backend=None,
     ):
         super(UploadThumbWorker, self).__init__()
         self.shot_id = shot_id
@@ -572,9 +583,11 @@ class UploadThumbWorker(QRunnable):
         self.target = target
         self.shot_code = shot_code
         self.project_name = project_name
+        self.project_backend = project_backend
         self.signals = UploadSignals()
 
     @Slot()
+    @in_project_scope
     def run(self):
         config = TARGETS[self.target]
         if is_shotsync_backend():
@@ -877,6 +890,7 @@ _shot_id = None
 _target = TARGET_THUMBNAIL
 _shot_code = ""
 _project_name = ""
+_project_backend = None
 
 
 def _warn(message):
@@ -912,6 +926,7 @@ def update_thumbnail_in_flow(target=TARGET_THUMBNAIL):
 
     global _dialog, _load_worker, _upload_worker
     global _temp_new_thumb, _temp_current_thumb, _shot_id, _target, _shot_code, _project_name
+    global _project_backend
     _target = target
 
     app = QApplication.instance()
@@ -925,6 +940,10 @@ def update_thumbnail_in_flow(target=TARGET_THUMBNAIL):
         return
     if not info["project_name"] or not info["shot_code"]:
         _warn("Could not read the project or the shot from the selected clip.")
+        return
+    _project_backend = resolve_project_backend(info["project_name"])
+    if not _project_backend.certain:
+        _warn(not_written_message(_project_backend))
         return
 
     # 2) Capturar snapshot a temp
@@ -948,7 +967,9 @@ def update_thumbnail_in_flow(target=TARGET_THUMBNAIL):
     _dialog.show()
 
     # 4) Buscar shot + bajar thumbnail actual en hilo
-    _load_worker = LoadShotWorker(info["project_name"], info["shot_code"], target)
+    _load_worker = LoadShotWorker(
+        info["project_name"], info["shot_code"], target, _project_backend
+    )
     _load_worker.signals.loaded.connect(_on_shot_loaded)
     _load_worker.signals.failed.connect(_on_load_failed)
     QThreadPool.globalInstance().start(_load_worker)
@@ -977,7 +998,7 @@ def _on_replace_confirmed():
         return
     _dialog.set_uploading()
     _upload_worker = UploadThumbWorker(
-        _shot_id, _temp_new_thumb, _target, _shot_code, _project_name
+        _shot_id, _temp_new_thumb, _target, _shot_code, _project_name, _project_backend
     )
     _upload_worker.signals.finished.connect(_on_upload_finished)
     QThreadPool.globalInstance().start(_upload_worker)

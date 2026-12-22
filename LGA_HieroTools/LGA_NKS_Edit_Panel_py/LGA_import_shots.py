@@ -1,13 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots v1.55 | Lega
+  LGA_import_shots v1.56 | Lega
 
   Importa shots al proyecto de Nuke Studio.
   Analiza la carpeta _input del shot, detecta plates/editrefs/seqrefs
   y versiones en publish, y los coloca en el timeline en la posicion
   alfabeticamente correcta.
 
+  v1.56: La ultima version de CG sale de la base de la app que tiene el
+         proyecto (LGA_NKS_ProjectBackend).
   v1.55: Destino Bin only: el SeqRef, el MOV de un plate en EXR y los MOV
          desconocidos van al bin y dejan de salir en rojo. Un EditRef o un publish
          cuyo track no existe (_comp_, _roto_...) lo propone como nuevo y se crea
@@ -818,8 +820,9 @@ def _version_number(name):
 def _ultima_version_cg_del_shot(shot_root):
     """`version_code` de la ultima version subida de la task CG de este shot.
 
-    Sale de la DB de PipeSync, que es donde esta la fecha de subida. El nombre
-    del shot es el de su carpeta, igual que en el resto del pipeline.
+    Sale de la base local de la app que tiene el proyecto, que es donde esta la
+    fecha de subida. El nombre del shot es el de su carpeta, igual que en el
+    resto del pipeline.
 
     Devuelve None si no se puede resolver: sin DB, sin task CG o sin versiones.
     Con None ninguna version de CG queda marcada como ultima, que es mejor que
@@ -830,8 +833,13 @@ def _ultima_version_cg_del_shot(shot_root):
             from LGA_NKS_CG_Versions import ultima_version_cg_de_shot
         except ImportError:
             from LGA_NKS_Shared.LGA_NKS_CG_Versions import ultima_version_cg_de_shot
+        from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+            project_scope,
+            resolve_clip_backend,
+        )
 
-        return ultima_version_cg_de_shot(Path(shot_root).name)
+        with project_scope(resolve_clip_backend(str(shot_root))):
+            return ultima_version_cg_de_shot(Path(shot_root).name)
     except Exception as exc:
         debug_print("No se pudo resolver la ultima version de CG: %s" % exc)
         return None

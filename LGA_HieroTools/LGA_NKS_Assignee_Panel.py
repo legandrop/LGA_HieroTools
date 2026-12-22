@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assignee_Panel v1.62 | Lega
+  LGA_NKS_Flow_Assignee_Panel v1.63 | Lega
 
   Panel para obtener los asignados de la tarea del clip seleccionado en Flow,
   limpiarlos o sumar asignados a la tarea comp.
 
+  v1.63: El motivo del panel deshabilitado en Client vale también para los
+         proyectos de ShotSync, y su tooltip es el del pack.
   v1.62: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener para no fugar hilos al
          recargar el modulo.
@@ -87,6 +89,7 @@ from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
     unsubscribe_backend_change,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 
 # Importar funciones de utilidad de estilos
 from LGA_NKS_Shared.LGA_NKS_StyleUtils import (
@@ -271,11 +274,9 @@ SCROLLBAR_VISIBLE = False
 # cambio de datos. Texto visible en ingles, tooltip en castellano.
 CLIENT_NOTICE_TEXT = "Assignees are not available in Client mode."
 CLIENT_NOTICE_TOOLTIP = (
-    "En Client no hay assignees: el sitio de Flow del cliente no tiene el campo "
-    "del envelope de usuario, todos los usuarios llegan sin marcar como "
-    "assignable, y el acceso a Wasabi se resuelve con Vendor Groups en vez de "
-    "policies por shot.\n\n"
-    "Asignaciones y policies se manejan desde el contexto Studio."
+    "En Client los asignados no se cambian desde Hiero.\n"
+    "En los proyectos de ShotSync se asignan en ShotSync. En los de PipeSync no "
+    "hay asignados: el sitio de Flow del cliente no los usa."
 )
 
 
@@ -550,7 +551,7 @@ class AssigneePanel(QtWidgets.QWidget):
         notice.setWordWrap(True)
         notice.setAlignment(QtCore.Qt.AlignTop | QtCore.Qt.AlignLeft)
         notice.setStyleSheet("color: #8a8a8a; padding: 8px;")
-        notice.setToolTip(CLIENT_NOTICE_TOOLTIP)
+        set_custom_tooltip(notice, CLIENT_NOTICE_TOOLTIP)
         self.layout.addWidget(notice, 0, 0, 1, max(1, self.num_columns))
 
         spacer = QtWidgets.QSpacerItem(

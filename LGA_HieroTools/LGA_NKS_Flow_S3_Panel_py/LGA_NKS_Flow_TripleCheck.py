@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_TripleCheck v1.04 | Lega
+  LGA_NKS_Flow_TripleCheck v1.05 | Lega
 
   Triple Check del panel Flow | S3: para cada shot y task del timeline
   activo compara la ultima version publicada (EXR) en Flow, en Wasabi y en
@@ -15,6 +15,8 @@ ____________________________________________________________________
   junta los clips del timeline, corre el chequeo fuera del hilo principal
   y muestra la ventana. Detalle: docs/Docu_TripleCheck.md.
 
+  v1.05: Un chequeo por app: cada proyecto del timeline se compara con su
+         servidor y su Wasabi (_run_by_app).
   v1.04: Estado Duplicate in Flow para un shot que Flow tiene dos veces
          con el mismo nombre (distinto id), con los ids en Detail; y una
          nota arriba con todos los repetidos del proyecto.
@@ -347,11 +349,14 @@ def _wasabi_client():
         sys.path.insert(0, vendor)
     import boto3
     from botocore.config import Config
+    from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label
     from LGA_NKS_Shared.SecureConfig_Reader import get_s3_credentials
 
     access_key, secret_key, endpoint, region = get_s3_credentials()
     if not (access_key and secret_key and endpoint):
-        raise RuntimeError("Wasabi credentials not found in PipeSync's secure config.")
+        raise RuntimeError(
+            "Wasabi credentials not found in %s's secure config." % get_backend_label()
+        )
     if not endpoint.startswith("http"):
         endpoint = "https://" + endpoint
     return boto3.client(
@@ -421,7 +426,7 @@ class TripleCheckWorker(QtCore.QRunnable):
 
     def run(self):
         try:
-            result = self._run()
+            result = self._run_by_app()
             self.signals.finished.emit(result)
         except Exception as exc:
             import traceback
@@ -429,14 +434,38 @@ class TripleCheckWorker(QtCore.QRunnable):
             debug_print("Error en el worker:\n" + traceback.format_exc())
             self.signals.failed.emit(str(exc))
 
-    def _run(self):
+    def _run_by_app(self):
+        """Un chequeo por app: cada proyecto se compara con su servidor y su Wasabi."""
+        from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+            project_scope,
+            resolve_project_backend,
+        )
+
+        t0 = time.time()
+        groups, rows, notes = {}, [], []
+        for entry in self.entries:
+            target = resolve_project_backend(entry["project"])
+            if target.certain:
+                groups.setdefault(target.backend, (target, []))[1].append(entry)
+            elif target.reason not in notes:
+                notes.append(target.reason)
+        if not groups:
+            raise RuntimeError("\n".join(notes))
+        for target, entries in groups.values():
+            with project_scope(target):
+                result = self._run(entries)
+            rows.extend(result["rows"])
+            notes.extend(result["notes"])
+        return {"rows": rows, "notes": notes, "seconds": time.time() - t0}
+
+    def _run(self, timeline_entries):
         t0 = time.time()
         from LGA_NKS_Shared.LGA_NKS_BucketResolver import resolve_bucket_for_project
         from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
         from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_alt_work_root
 
         by_project = {}
-        for entry in self.entries:
+        for entry in timeline_entries:
             by_project.setdefault(entry["project"].upper(), []).append(entry)
 
         use_shotsync = is_shotsync_backend()

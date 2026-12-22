@@ -17,7 +17,10 @@ Sin cambiar:
 ## Fuente de configuración
 
 El resolver usa el `config.secure` del contexto activo mediante helpers ya
-existentes:
+existentes. En client, cada proyecto sale del perfil de la app que lo tiene
+(`PipeSyncClient` o `ShotSyncClient`), y tener un bucket cargado es lo que desempata
+cuando las dos lo tienen: ver
+[Docu_Backend_por_Proyecto.md](Docu_Backend_por_Proyecto.md).
 
 - `C:/Users/leg4-pc/.nuke/Python/Startup/LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`
   - `get_context_mode()`

@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSync_OpenPath v1.02 | Lega
+  LGA_NKS_PipeSync_OpenPath v1.03 | Lega
 
   Abre la carpeta del shot seleccionado en PipeSync usando CLI (--path).
   Extrae la ruta del shot tomando las primeras 4 partes: unidad/proyecto/grupo/shot.
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
+  v1.03: En client abre la app que tiene el proyecto, del lado client. Si no
+         se puede, lo dice: antes quedaba solo en el log.
   v1.02: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.01: la carpeta del shot se detecta con is_shot_folder_name() de
@@ -33,6 +35,9 @@ if utils_path.exists():
     sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode
+from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope, resolve_clip_backend
 
 # Deteccion de la carpeta del shot: el helper central conoce los vendor codes de
 # la DB de PipeSync (naming PROYECTO_SEQ_SHOT_VENDOR). Si no se puede importar,
@@ -233,17 +238,26 @@ def get_shot_path(file_path):
 
 def build_pipesync_cmd(shot_path):
     try:
-        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+            get_context_mode,
+            is_client_context,
+            is_shotsync_backend,
+        )
 
         if is_shotsync_backend():
             from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import find_shotsync_binary
 
-            shotsync_exe = find_shotsync_binary()
+            shotsync_exe = find_shotsync_binary(context=get_context_mode())
             if shotsync_exe:
                 debug_print(f"Usando ejecutable ShotSync: {shotsync_exe}")
                 return [shotsync_exe, "--path", shot_path]
             debug_print("No se encontro ejecutable ShotSync para --path.", level="warning")
             return None
+        if is_client_context() and sys.platform != "darwin":
+            from LGA_NKS_Shared.LGA_NKS_ProjectBackend import PIPESYNC, client_apps
+
+            client_exe = client_apps()[PIPESYNC].exe
+            return [client_exe, "--path", shot_path] if client_exe else None
     except Exception as e:
         debug_print(f"Error verificando backend ShotSync en OpenPath: {e}", level="warning")
 
@@ -288,15 +302,25 @@ def main():
         debug_print(f"Ruta del archivo: {file_path}")
         debug_print(f"Ruta del shot: {shot_path}")
 
-        cmd = build_pipesync_cmd(shot_path)
+        target = resolve_clip_backend(file_path, os.path.basename(file_path))
+        if not target.certain:
+            show_warning(None, "Open Shot", target.reason)
+            return
+        with project_scope(target):
+            cmd = build_pipesync_cmd(shot_path)
+            app_label = get_backend_label()
         if not cmd:
             debug_print("No se pudo construir el comando para PipeSync")
+            show_warning(None, "Open Shot", f"Could not open {app_label} on this computer.")
             return
 
         debug_print(f"Ejecutando: {' '.join(cmd)}")
 
+        # El mismo ejecutable sirve para los dos lados: el lado va en el entorno.
+        mode = get_context_mode()
+        env = dict(os.environ, PIPESYNC_CONTEXT=mode, SHOTSYNC_CONTEXT=mode)
         try:
-            subprocess.Popen(cmd, shell=False)
+            subprocess.Popen(cmd, shell=False, env=env)
             debug_print("PipeSync abierto correctamente")
         except Exception as cmd_error:
             debug_print(f"Error al ejecutar PipeSync: {cmd_error}")

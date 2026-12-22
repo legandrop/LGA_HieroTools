@@ -15,6 +15,9 @@ Solo cambia la identidad visible y la carpeta privada. El módulo
 `com.lega.FPTPanel` se conservan para no invalidar imports ni layouts de docks
 guardados por Nuke Studio.
 
+Los datos salen de la app que tiene el proyecto, PipeSync o ShotSync, y los estados y
+notas van a su servidor: ver [Docu_Backend_por_Proyecto.md](Docu_Backend_por_Proyecto.md).
+
 ## Carpeta privada
 
 Los scripts auxiliares viven en `LGA_NKS_Flow_Rev_Panel_py/`. La ruta anterior
