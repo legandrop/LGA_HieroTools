@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_RemoteNav v1.00 | Lega
+  LGA_NKS_RemoteNav v1.01 | Lega
 
   Server local que deja a otra app de la maquina (PipeSync) pedirle a
   Hiero/NKS que lleve el timeline a un shot: "Show shot in NukeStudio".
@@ -17,6 +17,11 @@ ____________________________________________________________________
 
   Contrato completo, estados y por que es asi: docs/Docu_RemoteNav.md.
 
+  v1.01: LGA_HIEROTOOLS_REMOTENAV=0 en el entorno apaga el server en esa
+         sesion: no abre el puerto ni pisa el log. Es para las sesiones de
+         prueba que corren ocultas: una abierta antes que el NKS de trabajo
+         se quedaba con el puerto, y "Show shot in NukeStudio" de PipeSync
+         navegaba la sesion oculta mientras el NKS a la vista no contestaba.
   v1.00: Primera version.
 ____________________________________________________________________
 """
@@ -32,7 +37,7 @@ import hiero.core
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtNetwork, QtWidgets
 
 SERVER_NAME = "LGA_NKS_RemoteNav"
-SERVER_VERSION = "1.00"
+SERVER_VERSION = "1.01"
 PROTOCOL_VERSION = 1
 
 HOST = "127.0.0.1"
@@ -47,6 +52,10 @@ READ_TIMEOUT_MS = 5000
 # nunca contesta (por ejemplo, el usuario abrio otro proyecto a mano y la
 # post-apertura se quedo con el suyo), se libera el "busy" y se avisa.
 REQUEST_TIMEOUT_MS = 170 * 1000
+
+# Con este valor en "0" la sesion no atiende pedidos: no abre el puerto ni
+# toca el log, que comparte con las demas sesiones de la maquina.
+ENV_SWITCH = "LGA_HIEROTOOLS_REMOTENAV"
 
 DEBUG = False
 
@@ -368,7 +377,16 @@ START_RETRIES = 20
 START_RETRY_MS = 500
 
 
+def disabled_by_env():
+    """True si el entorno pide que esta sesion no arranque el server."""
+    return (os.environ.get(ENV_SWITCH) or "").strip() == "0"
+
+
 def _start_deferred(attempt=0):
+    if disabled_by_env():
+        # Ni reintentos ni log: el .log es el de la sesion que si atiende.
+        console_print("{0} off ({1}=0)".format(SERVER_NAME, ENV_SWITCH))
+        return
     # Al importar desde el startup la ventana principal todavia puede no
     # existir. Sin ventana despues de los reintentos no es una sesion con UI
     # (Nuke -t, workers del frame server) y no se arranca nada.

@@ -13,9 +13,11 @@ andaba bien un rato. Medido desde afuera del proceso (sin tocar NKS):
   Thread ~220, File ~125 (sólo ~50 de disco: logs, la base de PipeSync, un
   puñado de EXR/MOV del timeline). No es una fuga de archivos abiertos.
 
-El 2026-12-22 se encontró la causa de la lentitud grande, que no era del pack,
-y de paso tres cosas del pack que sumaban. Está todo en las dos secciones que
-siguen; lo del 12-17 y el 12-18 queda más abajo como estaba.
+El 2026-12-22 se encontraron las dos causas de la lentitud grande, ninguna del
+pack —un ajuste de NKS que vaciaba el caché al perder el foco, y el guardado del
+proyecto, que deja degradada la memoria del proceso—, y de paso cuatro cosas del
+pack que sumaban. Está todo en las tres secciones que siguen; lo del 12-17 y el
+12-18 queda más abajo como estaba.
 
 ## Causa principal (2026-12-22): NKS vaciaba el caché al perder el foco
 
@@ -79,6 +81,127 @@ el NKS de Lega dejó de responder 32 s. Desde `devlink_aparte.py v1.03` cada
 instancia aparte arranca con una carpeta de usuario privada y el caché al 3 %
 (~8,7 GB reservados), y no se lanza si no alcanza la memoria confirmable libre.
 `Monitor_Pasivo/monitor_sistema.py` muestra quién tiene la memoria.
+
+## Segunda causa (2026-12-22): cada guardado del proyecto degrada el heap de NKS
+
+**Qué es.** Cada vez que Nuke Studio guarda el proyecto —el autoguardado o un
+Ctrl+S, da lo mismo— el administrador de memoria del proceso (el «heap» de
+Windows, de donde sale todo `malloc`) queda fragmentado, y desde ese momento
+pedirle un bloque mediano, de 64 a 480 KB, cuesta 50 a 200 veces más que con NKS
+recién abierto. No se recupera hasta reiniciar NKS: cerrar el proyecto no
+alcanza. No es del pack: el guardado es código de Foundry, sin una línea de
+Python.
+
+**Qué se siente.** Con NKS quieto, nada. El costo aparece cuando NKS trabaja de
+fondo —los ~16 hilos que leen cuadros durante 10 a 25 s después de cambiar de
+timeline o de mover el playhead—, porque todos piden bloques de ese tamaño y
+cada pedido retiene el candado del heap mientras recorre listas. El hilo de la
+interfaz espera ese candado. Medido en una instancia aparte de NKS 17.0v4, con
+la PC sin otra carga, antes y después del primer autoguardado:
+
+| Cambio de timeline | Sin guardados | Después de un guardado |
+|---|---|---|
+| Trabajo de fondo hasta quedar quieto | 9,2 s | 23,7 s |
+| Repintar el timeline mientras dura | 5,6 ms | 185 ms |
+| 100 pedidos de 32 KB en el hilo de la interfaz | 0,7 ms | 290 ms |
+
+Es lo de «se va poniendo lento con el uso y al reiniciar anda bien un rato»: el
+primer guardado de la sesión cae dentro de los cinco minutos de tocar algo.
+
+**El número que lo delata.** Microsegundos por par «pedir y liberar» al heap del
+proceso, con NKS quieto (`+Building_Blocks/Heap_Guardado/medir_heap_nks.py`):
+
+| | 64 KB | 128 KB | 300 KB | 480 KB | 1 MB |
+|---|---|---|---|---|---|
+| NKS recién abierto | 0,9 | 0,9 | 1,0 | 1,0 | ~7 |
+| Proyecto abierto (`.hrox` de ~54 MB) | 1 a 2 | 1 a 3 | 17 a 19 | 18 a 20 | ~6 |
+| Después de un Ctrl+S | 45 a 48 | 64 a 78 | 182 a 213 | 210 a 225 | ~14 |
+| Después del segundo | 58 a 66 | 85 a 92 | 179 | 206 a 220 | ~6 |
+| Después de cerrar el proyecto | 92 a 108 | 80 a 105 | 186 a 210 | 182 a 221 | ~6 |
+
+Con el autoguardado da lo mismo: 300 KB en 203 a 238 después del primero y 380
+a 393 después del segundo y del tercero. Los bloques de 1 MB no cambian porque
+Windows los pide directo al sistema, sin pasar por las listas del heap; los de
+menos de 16 KB tampoco, porque los atiende otra parte del heap (el LFH).
+
+**Qué hace el guardado.** Muestreando las pilas nativas de la instancia
+(`Heap_Guardado/pila_nativa.py`): un hilo del pool de Qt, `studio-17.0.4.dll` →
+`Qt6Xml` (`QDomDocument`) → `malloc`. Arma el proyecto entero como un árbol XML
+en memoria —millones de bloques chicos, 0,8 a 2,7 GB de pico según la sesión—,
+lo escribe y lo libera. Dura 6 a 15 s y puede dejar hasta 1,3 GB retenidos. Un
+Ctrl+S hace el mismo trabajo en el hilo de la interfaz (5,5 a 6 s). El `.hrox`
+pesa lo que pesa por la metadata de los EXR que guarda Hiero (`media.exr.*`:
+31 % del archivo, 194 mil valores); los tags del pack son el 0,1 %.
+
+**Por qué degrada.** Medido: el 75 a 90 % del costo de un pedido mediano es
+tiempo de usuario dentro de `ntdll` (recorrer listas), no del kernel; y un
+pedido de 300 KB compromete 480 KB (0x78000, el tamaño máximo de un subsegmento
+del LFH). Lo que cuadra con eso: al liberar el árbol, el LFH devuelve al heap
+miles de subsegmentos de hasta 480 KB, que quedan como bloques libres sueltos
+porque entre ellos sobreviven bloques chicos que el resto de NKS pidió mientras
+el árbol estaba armado, y el heap clásico de Windows (el «heap NT») recorre de a
+uno su lista de bloques libres grandes. `HeapCompact` (0 ms) y
+`HeapSetInformation(HeapOptimizeResources)` (4,4 s) no lo arreglan.
+
+**Reproducido fuera de Nuke.** `Heap_Guardado/repro_heap_guardado.py` hace lo
+mismo sobre un heap privado —2 GB de bloques de 48 a 400 bytes, un sobreviviente
+cada 2.000, y liberar el resto— y mide los bloques medianos. Microsegundos por
+par, antes y después de tres «guardados»:
+
+| Heap | 300 KB | 480 KB | 1 MB |
+|---|---|---|---|
+| NT (el que usa Nuke) | 0,8 → 67 → 92 → 93 | 0,7 → 65 → 117 → 114 | ~8 siempre |
+| Segment heap de Windows 10 y 11 | 1,1 a 2,2 | 1,0 a 2,2 | 0,9 a 1,7 |
+
+Liberando los sobrevivientes el heap NT vuelve a 6,4 y 8,1: lo que degrada no es
+el árbol sino los pocos bloques que quedan vivos adentro. El proceso de NKS
+17.0v4 usa el heap NT (firma `0xFFEEFFEE` en `+0x10` del heap del proceso; el
+segment heap lleva `0xDDEEDDEE`). En esa prueba el segment heap retuvo ~2,4 GB
+medidos al instante de liberar: falta ver cuánto retiene en un NKS real.
+
+**En el NKS de Lega**, desde afuera (`Monitor_Pasivo/detectar_guardados.py`
+sobre el CSV de `monitor_proceso.py`): dos autoguardados en una sesión de hora y
+media, a las 13:19:15 y 13:29:13, a 598 s uno del otro y con NKS en segundo
+plano. Cada uno arrancó con una traba de la interfaz de 1,2 a 1,8 s y un bulto
+de 0,8 a 1,0 GB de memoria privada durante 8 a 15 s.
+
+**Qué se puede hacer.** Desde el pack, nada: no hay forma de cambiarle el heap a
+un proceso ya arrancado ni de guardar sin pasar por ese código.
+
+- **Probar el segment heap para Nuke** (sin hacer; necesita permisos de
+  administrador). Windows deja elegirlo por ejecutable en el registro:
+  `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Nuke17.0.exe`,
+  valor DWORD `FrontEndHeapDebugOptions` = `8`. Vale para todo proceso con ese
+  nombre que arranque después (NKS, NukeX, los workers del frame server) y se
+  deshace borrando el valor. Hay que confirmarlo en una instancia aparte antes
+  de usarlo: la firma del heap, los números de la tabla de arriba después de
+  guardar, y que nada más empeore (arranque, reproducción, memoria retenida).
+- **Cambiar el intervalo del autoguardado no sirve**: el daño llega con el
+  primer guardado y un Ctrl+S hace lo mismo.
+- **Reiniciar NKS** lo deja como nuevo hasta el primer guardado.
+- **Avisarle a Foundry**: el borrador, con los números y el repro, está en
+  `Heap_Guardado/Reporte_Foundry_borrador.md`.
+
+Lo que costó medirlo, para no repetirlo:
+
+- **Medir con NKS quieto.** Con los hilos de lectura trabajando, el mismo
+  termómetro da 52 y 116 µs para 300 y 480 KB sin ningún guardado, y hasta el de
+  1 MB sube a 56: compite por el candado. Esperar a que el CPU del proceso baje.
+- **No recorrer el heap con `HeapWalk` desde Python dentro de NKS.** Las dos
+  veces se trabó: el intérprete cede el GIL cada 5 ms con el heap bloqueado y
+  otro hilo que tiene el GIL pide memoria. La segunda dejó abierto un diálogo
+  de Foundry en el escritorio oculto.
+- **El guardado nace en un hilo nuevo.** Un muestreo que enumera los hilos al
+  empezar no lo ve: `pila_nativa.py --hilos 0` vuelve a enumerar en cada ronda.
+- **El tick del autoguardado es periódico desde que arranca la aplicación**
+  (cada `autosave/intervalSecs` de `uistate.ini`, 300 por defecto) y guarda sólo
+  si el proyecto cambió desde el anterior. Cambiar de timeline no lo ensucia; un
+  Pull sí, aunque no cambie nada.
+- **Una compilación con los 32 procesadores se confunde con esto.** El mismo día,
+  de 13:17 a 13:29, el NKS de Lega contestó en 150 a 300 ms estando quieto (CPU
+  del proceso en 0): no era NKS, era la PC sin procesadores libres.
+  `Monitor_Pasivo/resumen_latencia.py` los separa: latencia alta con el proceso
+  sin CPU es la PC; con el hilo de la interfaz ocupado, es NKS.
 
 ## Lo que sumaba el pack (2026-12-22)
 
@@ -167,17 +290,15 @@ Para no volver a perseguirlo sin un dato nuevo:
 - **Después de mover el playhead NKS sigue leyendo cuadros** (su caché de
   reproducción se llena hacia adelante: ~16 hilos, 150 a 300 MB leídos en 7 s).
   En la instancia aparte, mientras dura, repintar la ventana entera con
-  `repaint()` tarda 400 a 650 ms contra 10, pero el loop de eventos sólo se
-  atrasa 100 a 200 ms una o dos veces por segundo. **No se pudo confirmar que
-  eso se sienta en un NKS normal**: la instancia aparte tiene el caché al 3 %
-  (se llena en 5 s y cada cuadro nuevo desaloja otro) y no dibuja en pantalla, y
-  parte de esas mediciones se hizo con la PC al 100 % de CPU por una compilación
-  que corría a la vez. En el NKS de Lega, con el ajuste ya corregido, hubo sólo dos
-  ráfagas de lectura con NKS al frente: en una la interfaz contestó en 0,1 a
-  5 ms y la otra arrancó con una traba de 0,9 s. Dos ráfagas no alcanzan para
-  decidir. Es lo primero a mirar con el monitor pasivo si NKS vuelve a sentirse
-  lento al moverse por el timeline: `analizar_cache_fondo.py` muestra la
-  latencia con NKS al frente.
+  `repaint()` tardaba 400 a 650 ms contra 10. Esto se anotó acá como «no se pudo
+  confirmar que se sienta en un NKS normal», y **no era para descartar: es la
+  segunda causa** (sección de arriba). La lectura de fondo sola no frena la
+  interfaz —5,6 ms de repintado en una instancia que todavía no guardó—; la
+  frena cuando el heap ya quedó degradado por un guardado. No se anotó si
+  aquella instancia ya había guardado, pero llevaba rato abierta con el proyecto
+  modificado por los Pull, que es cuando el autoguardado corre. Para verlo en el
+  NKS de Lega sin tocarlo: `Monitor_Pasivo/detectar_guardados.py` y
+  `Monitor_Pasivo/resumen_latencia.py`.
 - Tampoco lo causa el BurnIn: con sus efectos apagados NKS lee y trabaja lo
   mismo después de un salto.
 
@@ -207,6 +328,16 @@ Dos trampas de medición que costaron tiempo:
    mandarle `WM_KILLFOCUS`: Qt mira `GetFocus()` y la aplicación sigue activa.
    Hay que sacarle el foco de verdad con `SetFocus(None)` desde su hilo de
    interfaz, y confirmar con `QGuiApplication.applicationState()`.
+4. **Los guardados**, también sin tocar el NKS de Lega:
+   `Monitor_Pasivo/detectar_guardados.py <csv>` dice a qué hora guardó y cuánto
+   trabó la interfaz cada vez, y `Monitor_Pasivo/resumen_latencia.py <csv>
+   --marca HH:MM:SS` muestra la latencia por tramos y alrededor de cada uno.
+5. **El heap**, en una instancia aparte y con una COPIA del proyecto: mandar
+   `Heap_Guardado/medir_heap_nks.py` por dev-link con NKS quieto, guardar la
+   copia con otro nombre en una carpeta temporal (`project.saveAs()`) y volver a
+   medir. Si 300 KB pasa de ~18 a ~200 µs, el heap sigue siendo el NT y sigue
+   degradándose. `Heap_Guardado/repro_heap_guardado.py` lo reproduce sin abrir
+   Nuke y compara con el segment heap.
 
 ## El caché de NKS en ciclo (2026-12-17): lo que se vio antes de saber la causa
 
@@ -517,12 +648,23 @@ Lo del 2026-12-22:
   Import: `from LGA_NKS_Shared.LGA_NKS_ProcessStats import python_thread_count`.
   Lo usa `_process_counts()` de `LGA_NKS_Flow_Pull.py` para el historial.
 - `LGA_HieroTools/+Building_Blocks/Monitor_Pasivo/`: `monitor_proceso.py`,
-  `monitor_sistema.py`, `analizar_cache_fondo.py`.
+  `monitor_sistema.py`, `analizar_cache_fondo.py`, `detectar_guardados.py`
+  (`buscar_guardados()`), `resumen_latencia.py` (`por_tramos()`, `alrededor()`).
+- `LGA_HieroTools/+Building_Blocks/Heap_Guardado/`: `medir_heap_nks.py`
+  (`costo_heap()`, `firma_heap()`, `medir()`; se manda por dev-link),
+  `repro_heap_guardado.py` (`guardado()`, `costo()`, `correr()`; corre fuera de
+  Nuke), `pila_nativa.py` (`caminar()`, `hilos_del_proceso()`),
+  `ver_pila_activos.py`, `Reporte_Foundry_borrador.md`.
+- `LGA_HieroTools/LGA_NKS_RemoteNav.py`: `disabled_by_env()` (constante
+  `ENV_SWITCH`): una instancia de prueba no se queda con el puerto de Remote Nav.
+  Detalle en `Docu_RemoteNav.md`.
 - `LGA_HieroTools/+Building_Blocks/explore_nks_lentitud_ciclos.py`: sonda por
   ciclos (`iniciar()`, `aislar()`, `abrir_proyecto()`, `contexto()`, `switch()`,
   `pull()`, `snap()`, `comparar()`, `regla()`, `lag()`, `procesos()`).
 - `LGA_HieroTools/+Building_Blocks/DevLink_Aparte/devlink_aparte.py`:
-  `preparar_perfil()` (carpeta de usuario privada y caché al 3 %).
+  `preparar_perfil()` (carpeta de usuario privada y caché al 3 %),
+  `bloque_entorno()` (apaga Remote Nav en la instancia), `borrar_latidos()`,
+  `puertos_escuchando()`.
 - Pruebas: `LGA_HieroTools/tests/test_shotsync_core.py`,
   `LGA_HieroTools/tests/test_context_profile.py`.
 
