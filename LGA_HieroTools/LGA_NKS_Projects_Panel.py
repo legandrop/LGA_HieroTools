@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.57 | Lega
+  LGA_NKS_Projects_Panel v2.58 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,10 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.58: duplicate_sequence() y rename_sequence(), desde el menu contextual de
+         un timeline. finish_sequence_copy() repone lo que Sequence.copy()
+         pierde (links de efectos, anotaciones). El nombre se cambia en el
+         BinItem: con Sequence.setName() el bin se queda con el viejo.
   v2.57: Toggle PipeSync | ShotSync usa custom tooltips, oculta el control en
          client sin textos de contexto ni QSS inline, guarda is_widget_alive,
          avisa en ingles y evita doble notificacion en set_context_mode().
@@ -183,6 +187,7 @@ from LGA_NKS_Shared.LGA_NKS_Project_Colors_Config import (
     load_project_colors as load_project_colors_from_db,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning, ask_save_discard_cancel, ask_question
+from LGA_NKS_Shared.LGA_NKS_TrackStack import finish_sequence_copy, warn_lost_links
 from LGA_NKS_Projects_Panel_py import LGA_NKS_TimelineMemory as timeline_memory
 from LGA_NKS_Projects_Panel_py import LGA_NKS_ProjectRowActions as row_actions
 from LGA_NKS_Edit_Panel_py import LGA_import_shots_timeline as timeline_mod
@@ -190,6 +195,7 @@ from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectMediaPreview import (
     ProjectMediaPreviewDialog,
 )
 from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectDrop_Dialog import ProjectConversionDialog
+from LGA_NKS_Projects_Panel_py.LGA_NKS_TimelineName_Dialog import ask_timeline_name
 from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import (
     DEBUG,
     DEBUG_CONSOLE,
@@ -1870,8 +1876,102 @@ class ProjectsPanel(QtWidgets.QWidget):
         debug_print("[Cerrar] No hay otro proyecto abierto en el panel: sin timeline")
 
     # =========================
-    #   BORRAR TIMELINE
+    #   DUPLICAR, RENOMBRAR Y BORRAR TIMELINE
     # =========================
+    def _find_timeline(self, project, sequence_name, sequence, title):
+        """(nombre del proyecto, secuencia, BinItem), o None avisando si no aparece."""
+        if project is None:
+            return None
+        try:
+            project_name = project.name()
+        except Exception as e:
+            debug_print(f"[Timeline] {title}: proyecto invalido: {e}")
+            return None
+        if sequence is None:
+            sequence = self._find_sequence(project, sequence_name)
+        bin_item = self._sequence_bin_item(project, sequence) if sequence is not None else None
+        debug_print(
+            f"[Timeline] {title}: {project_name} / {sequence_name} | "
+            f"secuencia={sequence is not None} | bin_item={bin_item is not None}"
+        )
+        if bin_item is None:
+            show_warning(self, title, f"Couldn't find {sequence_name} in the {project_name} bin.")
+            return None
+        return project_name, sequence, bin_item
+
+    def duplicate_sequence(self, project, sequence_name, sequence=None):
+        """
+        Copia un timeline en su mismo bin, con el nombre que elija el usuario.
+
+        El timeline abierto no cambia. La copia se termina de armar ANTES de
+        sumarla al bin: si algo falla, el proyecto queda como estaba.
+        """
+        title = "Duplicate timeline"
+        found = self._find_timeline(project, sequence_name, sequence, title)
+        if found is None:
+            return
+        _project_name, sequence, bin_item = found
+        taken = [s.name() for s in project.sequences()]
+        new_name = ask_timeline_name(
+            self, title, sequence_name, row_actions.suggest_copy_name(sequence_name, taken),
+            taken, "Duplicate",
+        )
+        if not new_name:
+            debug_print("[Timeline] Duplicate cancelado")
+            return
+        timeline_memory.capture_active()
+        try:
+            project.beginUndo(f"Duplicate Timeline {sequence_name}")
+            try:
+                copy = sequence.copy()
+                copy.setName(new_name)
+                lost = finish_sequence_copy(sequence, copy, log=debug_print)
+                bin_item.parentBin().addItem(hiero.core.BinItem(copy))
+            finally:
+                project.endUndo()
+        except Exception as e:
+            debug_print(f"[Timeline] Duplicate fallo: {e}", level="error")
+            show_warning(self, title, f"Couldn't duplicate {sequence_name}:\n{e}")
+            return
+        timeline_memory.carry_over(project, sequence_name, new_name)
+        debug_print(f"[Timeline] {sequence_name} duplicado como {new_name}")
+        self.start_scan()
+        warn_lost_links(lost, title)
+
+    def rename_sequence(self, project, sequence_name, sequence=None):
+        """
+        Cambia el nombre de un timeline, este abierto o no.
+
+        Se renombra el BinItem, que arrastra a la secuencia, a su pestaña y a
+        su visor. Al reves no: con Sequence.setName() el bin conserva el viejo.
+        """
+        title = "Rename timeline"
+        found = self._find_timeline(project, sequence_name, sequence, title)
+        if found is None:
+            return
+        _project_name, sequence, bin_item = found
+        taken = [s.name() for s in project.sequences() if s.name() != sequence_name]
+        new_name = ask_timeline_name(self, title, sequence_name, sequence_name, taken, "Rename")
+        if not new_name or new_name == sequence_name:
+            debug_print("[Timeline] Rename cancelado o sin cambios")
+            return
+        timeline_memory.capture_active()
+        try:
+            project.beginUndo(f"Rename Timeline {sequence_name}")
+            try:
+                bin_item.setName(new_name)
+                if sequence.name() != new_name:  # el bin ya se llamaba asi
+                    sequence.setName(new_name)
+            finally:
+                project.endUndo()
+        except Exception as e:
+            debug_print(f"[Timeline] Rename fallo: {e}", level="error")
+            show_warning(self, title, f"Couldn't rename {sequence_name}:\n{e}")
+            return
+        timeline_memory.carry_over(project, sequence_name, new_name, renamed=True)
+        debug_print(f"[Timeline] {sequence_name} renombrado a {new_name}")
+        self.start_scan()
+
     def delete_sequence(self, project, sequence_name, sequence=None):
         """
         Borra un timeline desde el clic derecho de su fila.
@@ -1886,23 +1986,10 @@ class ProjectsPanel(QtWidgets.QWidget):
         Si igual queda abierto, no se borra. El borrado va dentro de
         beginUndo/endUndo para que Ctrl+Z lo devuelva.
         """
-        if project is None:
+        found = self._find_timeline(project, sequence_name, sequence, "Delete timeline")
+        if found is None:
             return
-        try:
-            project_name = project.name()
-        except Exception as e:
-            debug_print(f"[BorrarTimeline] Proyecto invalido: {e}")
-            return
-        if sequence is None:
-            sequence = self._find_sequence(project, sequence_name)
-        bin_item = self._sequence_bin_item(project, sequence) if sequence is not None else None
-        debug_print(
-            f"[BorrarTimeline] {project_name} / {sequence_name} | secuencia={sequence is not None} "
-            f"| bin_item={bin_item is not None}"
-        )
-        if bin_item is None:
-            show_warning(self, "Delete timeline", f"Couldn't find {sequence_name} in the {project_name} bin.")
-            return
+        project_name, sequence, bin_item = found
 
         text = f"Delete the timeline {sequence_name} from {project_name}?\n\nYou can undo it with Ctrl+Z."
         if not ask_question(self, "Delete timeline", text, yes_text="Delete", no_text="Cancel"):

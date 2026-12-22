@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_UIManager v1.11 | Lega
+  LGA_NKS_UIManager v1.12 | Lega
 
   Gestor de interfaz de usuario para el panel de proyectos LGA.
   Centraliza creación de widgets, conexión de señales, y manejo de eventos.
 
+  v1.12: Los botones del rail usan el tooltip propio (set_custom_tooltip). El
+         panel ya no instala una hoja QToolTip: no le queda ninguno nativo.
   v1.11: Toggle PipeSync | ShotSync sin WA_AlwaysShowToolTips ni lambdas
          en setup_connections(); se oculta en modo client desde el panel.
   v1.10: Los tooltips del panel usan el de los botones de los otros paneles
@@ -48,7 +50,7 @@ import configparser
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
-from LGA_NKS_Shared.LGA_NKS_StyleUtils import create_neutral_tooltip_stylesheet
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 
 # Importar variable global
 # Esta será importada desde el archivo principal cuando se importe este módulo
@@ -98,22 +100,13 @@ class UIManager:
         button.setAutoRaise(True)
         button.setFixedSize(30, 30)
         button.setIconSize(QtCore.QSize(20, 20))
-        button.setToolTip(tooltip)
+        set_custom_tooltip(button, tooltip)
         button.setAccessibleName(tooltip)
         return button
 
     @staticmethod
     def setup_ui(panel):
         """Configurar la interfaz de usuario del panel"""
-        # QToolTip es un popup separado: si el panel no instala una hoja, Qt
-        # cae al tooltip nativo del host. Es la caja de los tooltips de botones
-        # de los otros paneles, en gris porque estos iconos no tienen color
-        # propio; Style.TOOLTIP (12 px de padding) quedaba enorme para una
-        # linea. Se concatena para no pisar una hoja que el contenedor traiga.
-        panel.setStyleSheet(
-            "\n".join(filter(None, (panel.styleSheet(), create_neutral_tooltip_stylesheet())))
-        )
-
         # Layout principal horizontal para dividir en dos columnas
         panel.main_layout = QtWidgets.QHBoxLayout(panel)
 

@@ -3,10 +3,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectItem v1.07 | Lega
+  LGA_NKS_ProjectItem v1.08 | Lega
 
   Widget personalizado para mostrar proyectos y secuencias en el panel de proyectos LGA.
 
+  v1.08: El menu de un timeline suma Rename y Duplicate Timeline. Los tooltips
+         nativos de la fila pasan al propio (set_custom_tooltip) y los de los
+         menus se van: repetian lo que ya dice cada opcion.
   v1.07: Clic derecho sobre el nombre o el triangulo de un proyecto abre un
          menu con Reveal in Explorer y Convert to Nuke 16. El nombre deja de
          ser texto seleccionable (abria Copy / Select All). Los menus toman
@@ -33,6 +36,7 @@ ____________________________________________________________________
 """
 
 # Forzar recarga del módulo para evitar problemas de cache en Nuke
+import html
 import os
 import sys
 if 'LGA_NKS_ProjectItem' in sys.modules:
@@ -40,6 +44,7 @@ if 'LGA_NKS_ProjectItem' in sys.modules:
     importlib.reload(sys.modules['LGA_NKS_ProjectItem'])
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, horizontal_advance
+from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
 
 # Lado del triangulo de expandir/colapsar, en px. Se dibuja en vez de usar los
@@ -123,10 +128,8 @@ TOOLTIPS = {
     "upload": "Subir {name} a Wasabi con FileManager S3",
     "upload_busy": "Subiendo {name} a Wasabi… El progreso está en la pestaña Activity de FileManager S3",
     "upload_ok": "{name} subido a Wasabi",
-    "upload_error": "No se pudo subir {name}: {message}\nClick para reintentar",
-    "delete_timeline": "Borrar este timeline del proyecto. Pregunta antes y se deshace con Ctrl+Z",
-    "reveal": "Abrir la carpeta del proyecto en el explorador de archivos",
-    "convert": "Guardar una copia de este proyecto que abra en Nuke Studio / Hiero 16.0",
+    "upload_error": "No se pudo subir {name}: {message}<br>Click para reintentar",
+    "update": "Actualizar a versión más nueva",
 }
 
 
@@ -134,7 +137,6 @@ def _context_menu(parent):
     """QMenu con la hoja del modulo: sin ella hereda el color del label que lo abre."""
     menu = QtWidgets.QMenu(parent)
     menu.setStyleSheet(Style.MENU)
-    menu.setToolTipsVisible(True)
     apply_ui_font(menu)
     return menu
 
@@ -385,7 +387,7 @@ class ProjectItem(QtWidgets.QWidget):
         self.toggle_label.setCursor(QtGui.QCursor(QtCore.Qt.PointingHandCursor))
         self.toggle_label.setFixedWidth(16)
         self.toggle_label.setAlignment(QtCore.Qt.AlignLeft | QtCore.Qt.AlignVCenter)
-        self.toggle_label.setToolTip(TOOLTIPS["toggle"])
+        set_custom_tooltip(self.toggle_label, TOOLTIPS["toggle"])
         # Hover compartido con el nombre: lo maneja eventFilter() de este item,
         # no el del panel, que iluminaba cada label por separado.
         self.toggle_label.installEventFilter(self)
@@ -411,7 +413,7 @@ class ProjectItem(QtWidgets.QWidget):
 
         # Botón de update (siempre creado, inicialmente oculto)
         self.update_button = QtWidgets.QPushButton()
-        self.update_button.setToolTip("Actualizar a versión más nueva")
+        set_custom_tooltip(self.update_button, TOOLTIPS["update"])
         self.update_button.setStyleSheet("""
             QPushButton {
                 border: none;
@@ -469,7 +471,7 @@ class ProjectItem(QtWidgets.QWidget):
         self.close_button.setIconSize(QtCore.QSize(CLOSE_ICON_SIZE, CLOSE_ICON_SIZE))
         self.close_button.setFixedSize(CLOSE_BUTTON_SIZE, CLOSE_BUTTON_SIZE)
         self.close_button.setCursor(QtGui.QCursor(QtCore.Qt.PointingHandCursor))
-        self.close_button.setToolTip(TOOLTIPS["close"])
+        set_custom_tooltip(self.close_button, TOOLTIPS["close"])
         policy = self.close_button.sizePolicy()
         policy.setRetainSizeWhenHidden(True)
         self.close_button.setSizePolicy(policy)
@@ -702,32 +704,36 @@ class ProjectItem(QtWidgets.QWidget):
 
             debug_print(traceback.format_exc())
 
+    @staticmethod
+    def build_sequence_menu(parent):
+        """Menu de un timeline, sin mostrarlo. data() es el metodo del panel a llamar."""
+        menu = _context_menu(parent)
+        menu.addAction("Rename Timeline...").setData("rename_sequence")
+        menu.addAction("Duplicate Timeline...").setData("duplicate_sequence")
+        menu.addSeparator()
+        menu.addAction("Delete Timeline").setData("delete_sequence")
+        return menu
+
     def _show_sequence_menu(self, label, pos, sequence_name, sequence_obj):
-        """Clic derecho sobre un timeline: menu con Delete Timeline."""
-        if self.panel is None or not hasattr(self.panel, "delete_sequence"):
+        """Clic derecho sobre un timeline: Rename, Duplicate y Delete Timeline."""
+        if self.panel is None:
             return
-        menu = _context_menu(label)
-        delete_action = menu.addAction("Delete Timeline")
-        delete_action.setToolTip(TOOLTIPS["delete_timeline"])
+        menu = self.build_sequence_menu(label)
         chosen = menu.exec_(label.mapToGlobal(pos))
-        if chosen is not delete_action:
+        if chosen is None:
             return
         proyecto = self.project_info.get("proyecto_abierto") or self.project_info.get("proyecto_obj")
-        # Diferido: el borrado rearma la lista y destruye este label, que
+        # Diferido: las tres rearman la lista y destruyen este label, que
         # todavia esta despachando el evento del menu.
-        panel = self.panel
-        QtCore.QTimer.singleShot(
-            0, lambda: panel.delete_sequence(proyecto, sequence_name, sequence_obj)
-        )
+        run = getattr(self.panel, chosen.data())
+        QtCore.QTimer.singleShot(0, lambda: run(proyecto, sequence_name, sequence_obj))
 
     @staticmethod
     def build_project_menu(parent):
         """Arma el menu del proyecto sin mostrarlo (lo usa tambien el harness)."""
         menu = _context_menu(parent)
         reveal_action = menu.addAction(_reveal_label())
-        reveal_action.setToolTip(TOOLTIPS["reveal"])
         convert_action = menu.addAction("Convert to Nuke 16...")
-        convert_action.setToolTip(TOOLTIPS["convert"])
         return menu, reveal_action, convert_action
 
     def _show_project_menu(self, label, pos):
@@ -815,26 +821,27 @@ class ProjectItem(QtWidgets.QWidget):
         if parts:
             _folder, _prefix, number, _suffix = parts
             next_number = str(int(number) + 1).zfill(len(number))
-            self.save_button.setToolTip(
-                TOOLTIPS["save"].format(current="v" + number, next="v" + next_number)
-            )
+            text = TOOLTIPS["save"].format(current="v" + number, next="v" + next_number)
         else:
-            self.save_button.setToolTip(TOOLTIPS["save_unknown"])
+            text = TOOLTIPS["save_unknown"]
+        set_custom_tooltip(self.save_button, text)
         self._upload_tooltip_name = os.path.basename(path) if path else self.project_key()
         self._apply_upload_tooltip()
 
     def _apply_upload_tooltip(self, message=""):
-        name = self._upload_tooltip_name or self.project_key()
+        # El globo dibuja HTML: un nombre o un error con < o & saldria cortado.
+        name = html.escape(self._upload_tooltip_name or self.project_key())
+        message = html.escape(message or "error")
         state = self.upload_button.state
         if state == STATE_BUSY:
             text = TOOLTIPS["upload_busy"].format(name=name)
         elif state == STATE_OK:
             text = TOOLTIPS["upload_ok"].format(name=name)
         elif state == STATE_ERROR:
-            text = TOOLTIPS["upload_error"].format(name=name, message=message or "error")
+            text = TOOLTIPS["upload_error"].format(name=name, message=message)
         else:
             text = TOOLTIPS["upload"].format(name=name)
-        self.upload_button.setToolTip(text)
+        set_custom_tooltip(self.upload_button, text)
 
     def set_upload_state(self, state, message="", file_name=""):
         """Lo llama el panel: spinner, check o error en el icono de upload."""

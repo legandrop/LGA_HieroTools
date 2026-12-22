@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CleanProject v2.04 | Lega
+  LGA_NKS_CleanProject v2.05 | Lega
 
   Main automatic cleaning script that combines both objectives:
   1. Removal of unused clips in sequences
   2. Cleaning of offline versions in clips with multiple versions
 
+  v2.05: Sin la barra invertida suelta del resumen final, que Python marcaba
+         como secuencia de escape invalida al compilar.
   v2.04: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v2.03: Movido al Projects Panel; la accion se ejecuta desde su barra lateral.
@@ -537,7 +539,7 @@ def cleanOfflineVersions():
             total_processed += 1
 
     # Final summary
-    debug_print(f"\ CLEANING COMPLETED - ENTIRE PROJECT:")
+    debug_print("CLEANING COMPLETED - ENTIRE PROJECT:")
     debug_print(f"   • BinItems processed: {total_processed}")
     debug_print(f"   • Offline versions removed: {total_versions_removed}")
     debug_print(f"   • Project cleaned ✅")

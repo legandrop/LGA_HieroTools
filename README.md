@@ -473,6 +473,8 @@ Project browser and sequence switcher built around the studio's project structur
   Clicking the name or the triangle of an open project collapses or expands its sequences without closing it.
 - **Project menu**
   Right-click the name of a project: Reveal in Explorer opens its folder in your file manager, and Convert to Nuke 16... opens the same dialog as Drop project for that version, useful when the latest version was saved in Nuke 17.
+- **Rename and Duplicate Timeline**
+  Right-click a timeline of an open project. Rename Timeline... changes its name whether it is open or not. Duplicate Timeline... makes a full copy in the same bin, effects and annotations included, and leaves the active timeline as it was. Both ask for the name, warn if it is already taken, and can be undone with Ctrl+Z.
 - **Delete Timeline**
   Right-click a timeline of an open project and choose Delete Timeline. It asks first and can be undone with Ctrl+Z. If that timeline is open, the panel switches to another one before deleting it; if it is the only open timeline, it asks you to open another first.
 - **Save incremental (floppy with +)**  

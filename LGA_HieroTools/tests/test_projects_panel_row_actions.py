@@ -1,4 +1,4 @@
-"""Pruebas de Save incremental y de los marcadores de Upload to Wasabi del Projects Panel."""
+"""Pruebas de Save incremental, marcadores de Upload y nombres de timeline del Projects Panel."""
 
 import importlib.util
 import json
@@ -112,6 +112,20 @@ class UploadMarkerTests(unittest.TestCase):
             actions.build_upload_args("T:/a.hrox", "C:/n"),
             ["--upload-file", "T:/a.hrox", "--notify-completion", "C:/n"],
         )
+
+
+class TimelineNameTests(unittest.TestCase):
+    def test_copy_name_is_the_first_free_one(self):
+        self.assertEqual(actions.suggest_copy_name("101", ["101", "102"]), "101_copy")
+        self.assertEqual(actions.suggest_copy_name("101", ["101", "101_COPY"]), "101_copy2")
+        self.assertEqual(
+            actions.suggest_copy_name("101", ["101", "101_copy", "101_copy2"]), "101_copy3"
+        )
+
+    def test_empty_and_repeated_names_are_rejected(self):
+        self.assertTrue(actions.timeline_name_error("   ", []))
+        self.assertTrue(actions.timeline_name_error(" Ep_101 ", ["ep_101"]))
+        self.assertEqual(actions.timeline_name_error("Ep_102", ["ep_101"]), "")
 
 
 if __name__ == "__main__":

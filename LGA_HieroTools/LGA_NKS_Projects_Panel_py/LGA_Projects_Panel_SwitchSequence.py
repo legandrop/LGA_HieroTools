@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.40 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.41 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.41: Cambiar de timeline ya no cierra NKS cuando el que estaba abierto salio
+         del proyecto con un Ctrl+Z (un timeline recien creado o duplicado).
 
   v2.40: Cierra spreadsheets antes de reconstruir el timeline; al final aplica
          las reglas compartidas de columnas. Si hay tabs acumulados, reconstruye
@@ -491,7 +494,10 @@ def _get_current_timeline_object_name():
     """Obtiene objectName del timeline activo actual."""
     try:
         active_seq = hiero.ui.activeSequence()
-        if not active_seq:
+        # Sin proyecto: un Ctrl+Z la saco con la pestaña abierta, y
+        # getTimelineEditor() sobre ella cierra NKS. La pestaña la cierra
+        # igual el paso CLOSE_ALL_TIMELINES.
+        if not active_seq or active_seq.project() is None:
             return None
         current_timeline = hiero.ui.getTimelineEditor(active_seq)
         if not current_timeline:

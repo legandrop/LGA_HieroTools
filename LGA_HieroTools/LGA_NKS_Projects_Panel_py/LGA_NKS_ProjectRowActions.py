@@ -2,15 +2,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectRowActions v1.00 | Lega
+  LGA_NKS_ProjectRowActions v1.01 | Lega
 
   Logica de los dos iconos de la fila de proyecto del Projects Panel:
   Save incremental (guarda el .hrox abierto como version +1) y Upload to
-  Wasabi (sube ese .hrox con FileManager S3).
+  Wasabi (sube ese .hrox con FileManager S3). Tambien los nombres de Duplicate
+  y Rename Timeline.
 
   No importa hiero ni Qt: es logica de rutas, de comando y de marcadores,
   testeable sin host. La parte que toca el proyecto vive en el panel.
 
+  v1.01: suggest_copy_name() y timeline_name_error(), para Duplicate y Rename
+         Timeline.
   v1.00: Version inicial. Plan de version incremental que detecta versiones
          ya existentes en disco, comando --upload-file con
          --notify-completion, y lectura de los marcadores de fin.
@@ -41,6 +44,30 @@ ORPHAN_MARKER_TTL_SECONDS = 600
 # Si FileManager S3 no escribe el marcador (se cerro, crasheo o es una version
 # vieja sin --upload-file), la fila deja de mostrar la subida pasado este tiempo.
 UPLOAD_TIMEOUT_SECONDS = 2 * 60 * 60
+
+
+def suggest_copy_name(name, taken):
+    """Primer nombre libre para la copia: 101_copy, 101_copy2, 101_copy3..."""
+    used = {str(other).strip().lower() for other in taken}
+    candidate, number = "%s_copy" % name, 2
+    while candidate.lower() in used:
+        candidate, number = "%s_copy%d" % (name, number), number + 1
+    return candidate
+
+
+def timeline_name_error(name, taken):
+    """
+    Motivo por el que `name` no sirve como nombre de timeline, o "" si sirve.
+
+    Dos timelines con el mismo nombre no se permiten: el panel, el switch y la
+    memoria de vista los distinguen solo por el nombre. No mira mayusculas,
+    porque en la lista serian el mismo a simple vista.
+    """
+    if not name.strip():
+        return "Enter a name."
+    if name.strip().lower() in {str(other).strip().lower() for other in taken}:
+        return "This project already has a timeline with that name."
+    return ""
 
 
 def split_version(path):

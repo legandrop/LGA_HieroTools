@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineMemory v1.05 | Lega
+  LGA_NKS_TimelineMemory v1.06 | Lega
 
   Memoria de vista por timeline para el Projects Panel.
 
@@ -33,6 +33,10 @@ ____________________________________________________________________
   sesion: que se guardo al salir de cada timeline y que se restauro al
   volver, con el valor pedido y el que quedo.
 
+  v1.06: carry_over() lleva la vista, y en un rename tambien el ultimo timeline,
+         al nombre nuevo: todo esta guardado por nombre de secuencia y sin esto
+         Rename y Duplicate Timeline perdian el zoom y el playhead.
+         capture_active() saltea un timeline que ya no esta en su proyecto.
   v1.05: La vista de cada timeline pasa a ser persistente entre sesiones de NKS
          (ProjectsPanel_TimelineViews.json) y se comparte entre las versiones
          del proyecto. Antes duraba la sesion y era por archivo .hrox: al abrir
@@ -360,6 +364,10 @@ def capture_active():
     """Guarda la vista del timeline activo. Llamar ANTES de destruirlo."""
     try:
         seq = hiero.ui.activeSequence()
+        # Un Ctrl+Z puede sacar del proyecto al timeline abierto: sigue en
+        # pantalla, pero getTimelineEditor() sobre el cierra NKS 16 y 17.
+        if seq and seq.project() is None:
+            seq = None
         editor = hiero.ui.getTimelineEditor(seq) if seq else None
     except Exception as e:
         _log(f"Guardar: no se pudo leer la secuencia activa: {e}", level="error")
@@ -495,6 +503,38 @@ def recall_last_sequence(project):
     except Exception as e:
         _log(f"Post-apertura: no se pudo leer el ultimo timeline: {e}", level="warning")
     return None
+
+
+def carry_over(project, old_name, new_name, renamed=False):
+    """
+    La vista guardada de `old_name` pasa a valer tambien para `new_name`.
+
+    La entrada vieja no se borra: la clave no lleva la version del proyecto y
+    los .hrox anteriores siguen teniendo el nombre viejo, igual que un Ctrl+Z
+    del rename. Con renamed=True, el ultimo timeline del proyecto y el de cada
+    contexto que apuntaban a `old_name` pasan al nombre nuevo.
+    """
+    try:
+        family = _project_family_key(project)
+        view = _load_views().get(f"{family}::{old_name}")
+        if view:
+            _save_view(f"{family}::{new_name}", view)
+        if renamed:
+            last = _load_last_sequences()
+            if last.get(family) == old_name:
+                last[family] = new_name
+                with open(_LAST_SEQUENCES_PATH, "w", encoding="utf-8", newline="\n") as f:
+                    json.dump(last, f, indent=2)
+            data, path = _load(), _norm_path(project.path())
+            entries = [e for e in data["contexts"].values()
+                       if e.get("project_path") == path and e.get("sequence") == old_name]
+            for entry in entries:
+                entry["sequence"] = new_name
+            if entries:
+                _save(data)
+        _log(f"'{old_name}' -> '{new_name}' | vista={bool(view)} | rename={renamed}")
+    except Exception as e:
+        _log(f"No se pudo llevar la memoria de '{old_name}' a '{new_name}': {e}", level="warning")
 
 
 def remember_context(mode):
