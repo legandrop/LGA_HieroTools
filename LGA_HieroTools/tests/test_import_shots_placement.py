@@ -25,6 +25,7 @@ IMPORT_PATH = ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots.py"
 TIMELINE_PATH = ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots_timeline.py"
 
 TRACKS_PATH = ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots_tracks.py"
+sys.path.insert(0, str(ROOT))
 _spec = importlib.util.spec_from_file_location("_tracks_for_placement", TRACKS_PATH)
 tracks_mod = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tracks_mod)

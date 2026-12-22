@@ -5,11 +5,13 @@ Los stacks son los de timelines reales, de abajo hacia arriba.
 """
 
 import importlib.util
+import sys
 import unittest
 from pathlib import Path
 
-PATH = (Path(__file__).resolve().parents[1]
-        / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots_tracks.py")
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+PATH = (ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots_tracks.py")
 _spec = importlib.util.spec_from_file_location("_tracks_under_test", PATH)
 tracks = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(tracks)
@@ -138,6 +140,29 @@ class StackTests(unittest.TestCase):
         existing = ["EditRef", "bPlate", "aPlate"] + TOP
         self.assertEqual(["xPlate"], tracks.tracks_to_create(existing, ["xPlate"]))
 
+    def test_missing_task_tracks_go_where_the_real_timelines_have_them(self):
+        full = ["EditRef", "aPlate", "_cleanup_", "_roto_", "_comp_", "BurnIn"]
+        for gone in (["_comp_"], ["_roto_"], ["_cleanup_"], ["_comp_", "_roto_", "_cleanup_"]):
+            existing = [n for n in full if n not in gone]
+            self.assertEqual(full, self._names(existing, gone), gone)
+
+    def test_review_track_stays_glued_to_its_task(self):
+        self.assertEqual(["aPlate", "_roto_", "_compRev_", "_comp_", "BurnIn"],
+                         self._names(["aPlate", "_compRev_", "_comp_", "BurnIn"], ["_roto_"]))
+        self.assertEqual(["aPlate", "_roto_", "_compRev_", "_comp_", "BurnIn"],
+                         self._names(["aPlate", "_roto_", "_compRev_", "BurnIn"], ["_comp_"]))
+
+    def test_empty_timeline_gets_plates_and_tasks_in_order(self):
+        self.assertEqual(["cPlate", "bPlate", "aPlate", "_dmp_", "_cg_", "_comp_"],
+                         self._names([], ["_comp_", "cPlate", "_dmp_", "aPlate", "_cg_"]))
+
+    def test_existing_task_track_is_not_created_again(self):
+        self.assertEqual([], tracks.tracks_to_create(["aPlate", "_Comp_"], ["_comp_"]))
+
+    def test_only_known_tracks_can_be_created(self):
+        self.assertTrue(tracks.can_create("dPlate") and tracks.can_create("_roto_"))
+        self.assertFalse(tracks.can_create("EditRef") or tracks.can_create("REFS"))
+
     def test_nothing_to_create(self):
         self.assertEqual([], tracks.tracks_to_create(["aPlate"], ["APLATE"]))
 
@@ -176,6 +201,15 @@ class SamePlateTests(unittest.TestCase):
         self.assertEqual(["aPlate", "bPlate"], _assign(items, self.STACK))
         items = [_plate("plate_A", 240), _plate("plate_B", 200)]
         self.assertEqual(["aPlate", "bPlate"], _assign(items, self.STACK))
+
+    def test_what_goes_only_to_the_bin(self):
+        def mov(name, track=None):
+            return {"kind": "mov", "name": SHOT + name, "track": track}
+        exr = _plate("aPlate", 100)
+        items = [exr, mov("_aPlate_v001_H264"), mov("_SeqRef_v001"), mov("_turntable", "?"),
+                 mov("_bPlate_v001"), mov("_EditRef_v001", "EditRef")]
+        self.assertEqual([False, True, True, True, False, False],
+                         [tracks.goes_to_bin(it, items) for it in items])
 
     def test_versions_and_mov_proxies_are_the_same_plate(self):
         exr = _plate("aPlate", 100)
@@ -223,7 +257,13 @@ class RekeyTests(unittest.TestCase):
 
     def test_undo_turns_it_back_into_a_suggestion(self):
         self.assertEqual("cPlate||new", tracks.rekey("cPlate||1", self.NEW, self.OLD))
-        self.assertIsNone(tracks.rekey("_roto_||1", ["a", "_roto_"], self.OLD))
+        self.assertEqual("_roto_||new", tracks.rekey("_roto_||1", ["a", "_roto_"], self.OLD))
+
+    def test_undo_of_a_task_track_and_bin_only(self):
+        self.assertEqual("_comp_||new", tracks.rekey("_comp_||1", ["aPlate", "_comp_"], ["aPlate"]))
+        self.assertIsNone(tracks.rekey("REFS||1", ["aPlate", "REFS"], ["aPlate"]))
+        self.assertEqual(tracks.BIN_ONLY_KEY,
+                         tracks.rekey(tracks.BIN_ONLY_KEY, ["aPlate"], ["bPlate", "aPlate"]))
 
     def test_repeated_names_keep_the_same_one(self):
         old, new = ["aPlate", "x", "aPlate"], ["bPlate", "aPlate", "x", "aPlate"]

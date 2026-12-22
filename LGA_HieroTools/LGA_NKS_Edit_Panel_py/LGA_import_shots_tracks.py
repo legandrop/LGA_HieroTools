@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_tracks v1.00 | Lega
+  LGA_import_shots_tracks v1.01 | Lega
 
   Decide en que track va cada plate de Import Shots. Logica pura: sin
   hiero ni Qt, para poder probarla sola.
@@ -14,17 +14,28 @@ ____________________________________________________________________
   3. El aPlate manda: los extras cortos que entran uno detras del otro en
      su duracion comparten track, y un extra mas largo se coloca recortado
      a esa duracion.
+  4. Un track de task que falta (_comp_, _roto_...) se propone como nuevo.
+  5. Lo que no va al timeline (SeqRef, el MOV de un plate en EXR) va solo al
+     bin.
 
   Aca no se crea nada: los tracks nuevos se proponen y los crea el import.
 
+  v1.01: Tracks de task nuevos, con su lugar en el stack, y destino Bin only.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
 
 import re
 
+from LGA_NKS_Shared.LGA_NKS_TaskScope import all_track_task_names, exr_track_for_task
+
 TRACK_KEY_SEP = "||"
 NEW_TRACK_MARK = "new"
+# Destino de lo que se importa al bin y no se coloca en el timeline.
+BIN_ONLY_KEY = TRACK_KEY_SEP + "bin"
+
+# Tracks de task, de arriba hacia abajo. DMP publica pero no figura en TaskScope.
+_TASK_TRACKS = tuple(exr_track_for_task(t) for t in all_track_task_names()) + ("_dmp_",)
 
 # Un tramo de letras faltantes mas largo que esto no se completa: un xPlate
 # suelto en un timeline que llega a jPlate no tiene que crear 13 tracks vacios.
@@ -89,6 +100,15 @@ def is_mov_proxy(item, items):
             and any(it.get("kind") == "exr_seq" and same_plate(item, it) for it in items))
 
 
+def goes_to_bin(item, items):
+    """
+    True si un item de _input sin track va solo al bin: el SeqRef, el MOV de un
+    plate que esta en EXR y un MOV que no es plate ni EditRef (turntable).
+    """
+    return ("seqref" in str(item.get("name", "")).lower() or item.get("track") == "?"
+            or is_mov_proxy(item, items))
+
+
 def _is_reference(name):
     """True si lo que dice antes de 'plate' es material de referencia."""
     # Desde el ultimo digito: asi el nombre del shot no cuenta.
@@ -106,6 +126,11 @@ def is_new_track_key(track_key):
 
 def _letter_track(letter):
     return "%sPlate" % letter
+
+
+def can_create(track_name):
+    """True si el import sabe crear ese track: un <letra>Plate o uno de task."""
+    return bool(_exact_letter(track_name)) or track_name in _TASK_TRACKS
 
 
 # ── duracion ──────────────────────────────────────────────────────────────────
@@ -208,8 +233,10 @@ def _missing_letters(existing_names, wanted_names):
 
 
 def tracks_to_create(existing_names, wanted_names):
-    """Tracks que faltan para que existan los pedidos, huecos incluidos."""
-    return [_letter_track(letter) for letter in _missing_letters(existing_names, wanted_names)]
+    """Tracks que faltan para que existan los pedidos, huecos de letras incluidos."""
+    existing = {n.strip().lower() for n in existing_names}
+    return ([_letter_track(c) for c in _missing_letters(existing_names, wanted_names)]
+            + [t for t in _TASK_TRACKS if t in wanted_names and t not in existing])
 
 
 def next_free_track(existing_names, taken_names=()):
@@ -365,11 +392,36 @@ def _insert_position(names, letter):
     return len(names)
 
 
+def _task_position(names, track):
+    """
+    Donde va un track de task en `names` (de abajo hacia arriba): _cleanup_,
+    _roto_, _compRev_, _comp_, BurnIn. El track de review va pegado debajo del
+    suyo, asi que cuenta como parte de esa task.
+    """
+    lower = [n.strip().lower() for n in names]
+
+    def indexes(task_track):
+        return [i for i, n in enumerate(lower)
+                if n in (task_track, task_track[:-1] + "rev_")]
+
+    rank = _TASK_TRACKS.index(track)
+    for above in reversed(_TASK_TRACKS[:rank]):
+        if indexes(above):
+            return min(indexes(above))
+    for below in _TASK_TRACKS[rank:]:  # la primera es ella: puede estar solo su review
+        if indexes(below):
+            return max(indexes(below)) + 1
+    return next((i for i, n in enumerate(lower)
+                 if re.sub(r"[ _]", "", n) == "burnin"), len(names))
+
+
 def merged_stack(existing_names, new_names):
     """Stack final, de abajo hacia arriba: [(nombre, indice viejo o None)]."""
     stack = [(name, i) for i, name in enumerate(existing_names)]
-    for track in sorted(new_names, key=_exact_letter):
-        position = _insert_position([name for name, _ in stack], _exact_letter(track))
+    # Primero las letras, en orden; despues las tasks.
+    for track in sorted(new_names, key=lambda t: _exact_letter(t) or "~"):
+        names, letter = [name for name, _ in stack], _exact_letter(track)
+        position = _insert_position(names, letter) if letter else _task_position(names, track)
         stack.insert(position, (track, None))
     return stack
 
@@ -379,13 +431,15 @@ def rekey(track_key, old_names, new_names):
     Clave de track despues de un cambio del timeline hecho afuera de la ventana
     (otra ventana importo, un undo). El indice de la clave ya no vale: se sigue
     al mismo track por nombre y, si el nombre esta repetido, por cual de ellos
-    era. Un <letra>Plate que ya no existe vuelve a ser un track sugerido.
+    era. Uno que ya no existe vuelve a ser un track sugerido, si se puede crear.
     """
+    if track_key == BIN_ONLY_KEY:
+        return track_key
     name, _sep, mark = str(track_key).rpartition(TRACK_KEY_SEP)
     same = [i for i, n in enumerate(new_names)
             if n.strip().lower() == name.strip().lower()]
     if not same:
-        return new_track_key(name) if _exact_letter(name) else None
+        return new_track_key(name) if can_create(name) else None
     if mark == NEW_TRACK_MARK:
         index = same[-1]  # el de mas arriba
     else:

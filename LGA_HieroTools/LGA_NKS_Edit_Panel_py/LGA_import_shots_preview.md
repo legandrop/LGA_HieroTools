@@ -154,18 +154,19 @@ llevar varios clips, uno detrás del otro. A un chip de menos de la mitad del an
 
 ---
 
-## Sección "SIN TRACK ASIGNADO"
+## Secciones "BIN ONLY" y "NO TRACK"
 
-Debajo de todos los tracks, si hay ítems sin track asignado:
+Debajo de todos los tracks, una sección por cada grupo de `items_off_timeline()` que tenga ítems: lo que se importa
+sólo al bin y lo que no se importa.
 
-1. **Encabezado** — fila separadora con texto `SIN TRACK ASIGNADO` en span 1-4.
+1. **Encabezado** — fila separadora con el título de la sección en span 1-4.
 2. **Chip por ítem** — en la columna **Shot Nuevo** (col 3) únicamente:
    - Cols 2 y 4 permanecen vacías.
    - El chip usa `new_shot_dur` como referencia: si el ítem tiene tantos frames o más que el clip nuevo más largo, ocupa el 100%. Si tiene menos, ocupa el porcentaje proporcional.
    - Col 1 permanece vacía (el nombre ya está en el chip de col 3).
    - Color según su sección de origen (plates → `_CLR_PLATES`, refs → `_CLR_REFS`, publish → color de task).
    - Tooltip con nombre completo y duración.
-   - Estos ítems **no se importan al timeline** al pulsar "Import Now".
+   - Ninguno va al timeline al pulsar "Import Now": los de `BIN ONLY` van al bin del shot, los de `NO TRACK` a ningún lado.
 
 ---
 
@@ -253,18 +254,10 @@ Para ese ordenamiento, `_find_insert_frame()` recibe shots ya agregados por `_co
 
 ---
 
-## Un clip por track
+## Quién comparte track
 
-La página principal (Media) aplica la regla de **un solo clip por track** en dos momentos:
-
-**En carga inicial** (`_build_track_combo`):
-- Prioridad entre tipos distintos: **EXR desplaza a MOV**; MOV cede ante EXR existente.
-- Prioridad entre el mismo tipo (EXR vs EXR, o MOV vs MOV): **gana la versión más alta** (`version_num`). Si el ítem actual tiene mayor `version_num` que el que ya ocupa el track, desplaza al existente. Si es menor o igual, el actual cede.
-- El ítem desplazado queda en `"— sin track —"` y su checkbox se inicializa con `is_latest` (desmarcado si no es la última versión).
-- Los conflictos se loguean con `debug_print`.
-
-**Por interacción del usuario** (`_on_track_combo_changed`):
-- Cuando el usuario cambia un dropdown a un track ya ocupado, el anterior ítem queda en `"— sin track —"` automáticamente.
+Qué track se sugiere a cada ítem, cuándo entran varios plates en uno y qué pasa al cambiarlo a mano está en
+[docs/Docu_Import_Shots_Tracks.md](../docs/Docu_Import_Shots_Tracks.md).
 
 ---
 

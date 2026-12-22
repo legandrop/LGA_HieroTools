@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_preview v1.04 | Lega
+  LGA_import_shots_preview v1.05 | Lega
 
   Logica de datos para la pagina Import Preview de LGA_import_shots.
 
+  v1.05: Lo que no va al timeline (Bin only y sin track) ya no pasa por aca: lo
+         arma items_off_timeline() del dialogo.
   v1.04: Varios clips por track y shot (before_clips / after_clips) y tracks
          que el import va a crear (is_new), en el lugar donde van a quedar.
   v1.03: classify_track_type reconoce tracks _cg_ como tipo "cg" (contexto
@@ -231,7 +233,6 @@ def build_import_preview_data(
     prev_shot_name,
     next_shot_name,
     items_by_track: dict[str, list[dict]],
-    unassigned_items: list[dict],
     new_track_names=(),
 ) -> dict:
     """
@@ -247,8 +248,6 @@ def build_import_preview_data(
                           track_key puede ser:
                             - "TrackName||<bt_index>" (preferido, único)
                             - "TrackName" (legado)
-        unassigned_items: ítems chequeados sin track asignado, cada uno con
-                          un campo extra "_color" con su color de barra
         new_track_names:  tracks que el import va a crear; se intercalan en el
                           lugar donde van a quedar (is_new=True)
 
@@ -267,7 +266,6 @@ def build_import_preview_data(
             },
             ...
           ],
-          "unassigned": [item_dict],  # cada uno tiene "_color"
         }
 
     Reglas de inclusión de tracks:
@@ -280,10 +278,7 @@ def build_import_preview_data(
 
     if not _HIERO_AVAILABLE or seq is None:
         _log("build_import_preview_data: Hiero no disponible o seq es None", level="warning")
-        return {
-            "tracks": tracks_result,
-            "unassigned": list(unassigned_items),
-        }
+        return {"tracks": tracks_result}
 
     try:
         # bt-order: índice 0 = fondo del timeline.
@@ -295,10 +290,10 @@ def build_import_preview_data(
     _log(
         "build_import_preview_data: seq='%s', insert_frame=%d, "
         "prev_shot='%s', next_shot='%s', "
-        "tracks_en_timeline=%d, tracks_con_items=%d, unassigned=%d"
+        "tracks_en_timeline=%d, tracks_con_items=%d"
         % (seq.name(), insert_frame,
            prev_shot_name or "", next_shot_name or "",
-           len(tracks_bt), len(items_by_track), len(unassigned_items))
+           len(tracks_bt), len(items_by_track))
     )
 
     total_by_name = {}
@@ -392,7 +387,4 @@ def build_import_preview_data(
             "after_clips": [],
         })
 
-    return {
-        "tracks": tracks_result,
-        "unassigned": list(unassigned_items),
-    }
+    return {"tracks": tracks_result}

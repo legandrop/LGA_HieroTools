@@ -70,16 +70,16 @@ Además, la variable compartida `ANCHO_TAB_EXRA = 15`, definida en
 píxeles a cada lado de todos los tabs de Import Shot y Create V000, por encima
 del ancho calculado automáticamente para el label.
 
-En la columna **Track**, el valor `— sin track —` se muestra en rojo y bold
-para señalar inmediatamente que ese ítem no será colocado en el timeline.
+En la columna **Track**, `No track` se muestra en rojo y bold para señalar que
+ese ítem no se importa. `Bin only`, en gris, es lo que va al bin y no al timeline.
 Los tracks con tipo visual conocido usan el mismo color que su nombre en
 Preview: Plate, EditRef, Comp, Roto, Cleanup y DMP. Cuando la fila corresponde
 a una versión vieja (`is_latest=False`), conserva el tono de la task pero
 mezclado hacia gris oscuro. Los tracks no reconocidos mantienen color gris.
 El popup del dropdown usa exactamente la misma regla para cada opción:
-`sin track` rojo, tracks reconocidos con color Preview y, si la fila es una
+`No track` rojo, tracks reconocidos con color Preview y, si la fila es una
 versión vieja, sus variantes greyed. Un track que todavía no existe sale en verde, `dPlate (new)`.
-En las filas de publish, un track que el timeline no tiene sale en rojo: ese clip no se importa.
+En las filas de publish, un track que el timeline no tiene también: `_comp_ (new)`.
 
 Los headers de shots nuevos usan
 `_PREVIEW_NEW_SHOT_HEADER_COLOR = "#6fa96f"` (marcada con `✅✅💾💾` junto a
@@ -127,12 +127,12 @@ Las opciones del dropdown se listan en el mismo orden visual del timeline
 se muestran desambiguados como `Nombre (1)`, `Nombre (2)`, etc.
 Internamente cada elección usa una clave única `track_name||bt_index`, por lo
 que Preview e import real distinguen correctamente tracks homónimos.
-Cuando se asigna un track ya usado por otro ítem, el anterior pasa
-automáticamente a `— sin track —` (nunca quedan dos clips en el mismo track).
+Cuando se asigna un track ya usado por otro ítem y no entran los dos, el anterior
+pasa a `No track`.
 
-El Preview de Bulk ahora incluye la sección **SIN TRACK ASIGNADO** al pie de la
-tabla, equivalente al flujo individual: cada ítem sin track aparece como chip
-en la columna de su shot correspondiente.
+El Preview de Bulk incluye al pie las secciones **BIN ONLY** y **NO TRACK**, como el
+flujo individual: cada ítem aparece como chip en la columna de su shot. Los shots sin
+nada para el timeline no tienen columna: se nombran arriba de la tabla y se saltean.
 
 Cada `_BulkShotPanel` es técnicamente un `QDialog` embebido para reutilizar los
 métodos de `ImportShotDialog`, pero anula el borde de `_DIALOG_STYLE`. De esta
@@ -201,16 +201,9 @@ Llama a `main()` al ejecutarse como script externo desde el panel.
 
 El diálogo usa `show()` en lugar de `exec_()`, igual que `LGA_NKS_CreateV000.py`. Hiero permanece completamente interactivo mientras la ventana está abierta.
 
-Para evitar que el diálogo sea destruido por el garbage collector se usa el patrón singleton:
-
-```python
-_import_shot_dialog_instance = None   # módulo global
-
-dlg.finished.connect(_clear_import_dialog)
-dlg.destroyed.connect(_clear_import_dialog)
-_import_shot_dialog_instance = dlg    # mantiene referencia viva
-dlg.show()
-```
+El diálogo no tiene padre, así que PySide lo destruye si nadie guarda una referencia. `_keep_open()` guarda una **por
+ventana** en `_open_dialogs` y la suelta al cerrarse. Con una sola variable compartida, abrir un segundo Bulk Import
+destruía el primero, y el aviso de cierre del primero borraba la referencia del segundo: desaparecían los dos.
 
 Cada ventana queda marcada con propiedades Qt (`shot_name` y `shot_root`). Si el usuario elige una carpeta cuyo `shot_name` ya tiene una ventana de Import Shot visible, la herramienta muestra un aviso con estilo propio, trae la ventana existente al frente y aborta la segunda apertura.
 
@@ -511,7 +504,7 @@ se colorea con `SHOTNAME_COLOR` (magenta). El resto del nombre mantiene su color
 ### Dropdown de asignación de track (columna Track)
 
 Aparece en las filas de input (EXR seq y MOV): `_TrackComboBox` + `_TrackComboDelegate`. Las opciones son
-`sin track`, los tracks del timeline (sin BurnIn, de arriba hacia abajo) y los que se pueden crear, como
+`No track`, `Bin only`, los tracks del timeline (sin BurnIn, de arriba hacia abajo) y los que se pueden crear, como
 `dPlate (new)`. Elegir uno nuevo no toca el timeline: se crea al importar.
 
 Qué track se sugiere, cuándo comparten track varios plates y dónde se insertan los nuevos está en
@@ -856,7 +849,7 @@ donde se distribuya la repo.
 
 | Archivo | Funciones / clases clave |
 |---------|--------------------------|
-| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `main()`, `_import_shot_dialog_instance`, `_clear_import_dialog()`, `_visible_import_dialog_for_shot()`, `_show_tool_message()`, `_launch_create_v000()`, `ImportShotDialog`, `_do_import_and_v000()`, `_show_page()`, `_build_page_media()`, `_build_page_rename()`, `_update_rename_page()`, `_refresh_rename_preview()`, `_populate_rename_section_header()`, `_on_rename_chk_changed()`, `_update_rename_btn_state()`, `_run_rename()`, `_rn_escape()`, `_swap_sr()`, `_update_rename_summary()`, `_build_page_convert()`, `_update_convert_page()`, `_on_res_preset_changed()`, `_on_keep_ar_changed()`, `_update_match_dim_visibility()`, `_get_representative_res()`, `_on_custom_w_changed()`, `_on_custom_h_changed()`, `_current_target_res()`, `_target_compression()`, `_refresh_convert_destinos()`, `_update_res_combo_labels()`, `_on_dwaa_chk_changed()`, `_on_deana_chk_changed()`, `_apply_deana_if_active()`, `_load_settings_to_ui()`, `_save_all_settings()`, `_rebuild_res_combo()`, `_on_delete_preset()`, `_on_save_preset_clicked()`, `_run_transcode()`, `_start_next_sequence()`, `_on_sequence_started()`, `_poll_transcode_progress()`, `_on_sequence_done()`, `_on_worker_batch_done()`, `_finalize_transcode()`, `_on_transcode_error()`, `_fmt_bd()`, `_fmt_par()`, `_ar_str()`, `_read_exr_metadata()`, `_read_mov_metadata()`, `_find_insert_frame()` (retorna `insert_frame, frames_to_push, prev_shot_name, next_shot_name`), `_collect_timeline_shots()`, `_build_track_combo()`, `_on_track_combo_changed()`, `_refresh_track_combo_options(created_track_name, creator_row)`, `_split_checked_rows()`, `_get_seq_track_entries()` — widgets: `_TrackComboBox`, `_TrackComboDelegate` (botón "Crear track" en dropdown de track) |
+| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `main()`, `_open_dialogs`, `_keep_open()`, `_visible_import_dialog_for_shot()`, `_show_tool_message()`, `_launch_create_v000()`, `ImportShotDialog`, `_do_import_and_v000()`, `_show_page()`, `_build_page_media()`, `_build_page_rename()`, `_update_rename_page()`, `_refresh_rename_preview()`, `_populate_rename_section_header()`, `_on_rename_chk_changed()`, `_update_rename_btn_state()`, `_run_rename()`, `_rn_escape()`, `_swap_sr()`, `_update_rename_summary()`, `_build_page_convert()`, `_update_convert_page()`, `_on_res_preset_changed()`, `_on_keep_ar_changed()`, `_update_match_dim_visibility()`, `_get_representative_res()`, `_on_custom_w_changed()`, `_on_custom_h_changed()`, `_current_target_res()`, `_target_compression()`, `_refresh_convert_destinos()`, `_update_res_combo_labels()`, `_on_dwaa_chk_changed()`, `_on_deana_chk_changed()`, `_apply_deana_if_active()`, `_load_settings_to_ui()`, `_save_all_settings()`, `_rebuild_res_combo()`, `_on_delete_preset()`, `_on_save_preset_clicked()`, `_run_transcode()`, `_start_next_sequence()`, `_on_sequence_started()`, `_poll_transcode_progress()`, `_on_sequence_done()`, `_on_worker_batch_done()`, `_finalize_transcode()`, `_on_transcode_error()`, `_fmt_bd()`, `_fmt_par()`, `_ar_str()`, `_read_exr_metadata()`, `_read_mov_metadata()`, `_find_insert_frame()` (retorna `insert_frame, frames_to_push, prev_shot_name, next_shot_name`), `_collect_timeline_shots()`, `_build_track_combo()`, `_on_track_combo_changed()`, `_refresh_track_combo_options()`, `_split_checked_rows()`, `_get_seq_track_entries()` — widgets: `_TrackComboBox`, `_TrackComboDelegate` |
 | `LGA_NKS_Edit_Panel_py/LGA_tab_width_config.py` | `ANCHO_TAB_EXRA`, margen horizontal compartido por todos los tabs de Import Shot y Create V000 |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py` | `TranscodeWorkerSignals` (señales: `log_message`, `sequence_started(row_i, dst_dir, total_frames)`, `sequence_done`, `all_done`, `error`), `TranscodeWorker`, `build_manifest_for_sequence(channels, pixel_aspect_ratio)`, `check_existing_outputs()`, `delete_existing_outputs()`, `show_overwrite_warning()` |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py` | `TranscodeQueueManager`, `get_manager()`, `enqueue_jobs()`, `snapshot()`, `_start_next_if_idle()`, `_prepare_job_or_cancel()`, `_launch_worker()`, logging propio `debugPy_ImportShotsTranscodeQueue.log` |

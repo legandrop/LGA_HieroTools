@@ -15,12 +15,16 @@ platforms: [win, mac]
 ## v4.032
 - [new] Import Shot le sugiere un track a todos los plates, también a los que no llevan letra (crown ball, witness, chart, ref). Si faltan tracks, los muestra como `(new)` y los crea en su lugar recién cuando importás.
 - [new] Import Shot junta en un mismo track los plates cortos que entran uno detrás del otro en la duración del aPlate, así el timeline no se llena de tracks.
+- [new] Import Shot crea también los tracks de comp, roto y cleanup que falten: los muestra como `_comp_ (new)` y los agrega en su lugar cuando importás.
+- [new] En Import Shot, lo que no va al timeline (el SeqRef, el MOV de un plate que ya está en EXR, un turntable) sale como `Bin only` en vez de en rojo, y se importa al bin del shot. También lo podés elegir a mano.
+- [improved] Al importar varios shots juntos, uno que no tiene nada para el timeline se saltea con un aviso. Antes frenaba el import de todos.
 - [new] En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z.
-- [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque el timeline no tiene su track, por ejemplo un comp sin `_comp_`.
+- [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar, por ejemplo un EditRef en un timeline sin `EditRef`.
 - [fixed] Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`.
 - [fixed] Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel.
 - [fixed] Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
-- [fixed] Import Shot importa el SeqRef a su bin. Antes lo salteaba sin avisar.
+- [fixed] Si abrís un segundo Bulk Import con otro abierto, quedan los dos. Antes se cerraban ambos.
+- [fixed] Después de importar dos shots seguidos, Ctrl+Z deshace los dos, uno por vez. Antes, tras deshacer el segundo, había que apretarlo varias veces más para llegar al primero.
 - [fixed] Import Shot ya no dice que un shot existe cuando el que está en el timeline sólo empieza con el mismo nombre.
 - [fixed] `Create New Track`, `Create v000` y Compare Versions ya no despegan los efectos de sus clips al agregar un track.
 

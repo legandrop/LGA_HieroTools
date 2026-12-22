@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_bin v1.01 | Lega
+  LGA_import_shots_bin v1.02 | Lega
 
   Helpers de bin para la importacion real de LGA_import_shots.
 
+  v1.02: El rescan de cada clip ya no deja su propia entrada de undo: con dos
+         imports seguidos, Ctrl+Z deshacia el segundo y despues no hacia nada
+         visible hasta pasar por una entrada por clip.
   v1.01: El bin del shot se busca en el proyecto de la secuencia. Con dos
          proyectos abiertos se usaba el primero, y los clips podian quedar en
          el bin del otro.
@@ -16,6 +19,7 @@ from __future__ import annotations
 
 try:
     import hiero.core
+    import nuke
     _HIERO_AVAILABLE = True
 except ImportError:
     _HIERO_AVAILABLE = False
@@ -169,7 +173,13 @@ def import_item_to_bin(item: dict, target_bin):
             ms = clip.mediaSource()
             before_first = int(ms.startTime())
             before_last  = int(ms.startTime() + ms.duration() - 1)
-            clip.rescan()
+            # Su entrada de undo ("change <clip>.version") queda fuera de la del
+            # import aunque se llame adentro del beginUndo.
+            nuke.Undo.disable()
+            try:
+                clip.rescan()
+            finally:
+                nuke.Undo.enable()
             ms = clip.mediaSource()
             after_first = int(ms.startTime())
             after_last  = int(ms.startTime() + ms.duration() - 1)
