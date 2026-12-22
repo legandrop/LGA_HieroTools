@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineMemory v1.06 | Lega
+  LGA_NKS_TimelineMemory v1.07 | Lega
 
   Memoria de vista por timeline para el Projects Panel.
 
@@ -33,6 +33,9 @@ ____________________________________________________________________
   sesion: que se guardo al salir de cada timeline y que se restauro al
   volver, con el valor pedido y el que quedo.
 
+  v1.07: El timeline de un contexto tiene que ser de un proyecto de su raiz. Si se
+         pasaba a client sin nada de client abierto, el de studio quedaba en
+         pantalla y al salir se anotaba como el ultimo de client.
   v1.06: carry_over() lleva la vista, y en un rename tambien el ultimo timeline,
          al nombre nuevo: todo esta guardado por nombre de secuencia y sin esto
          Rename y Duplicate Timeline perdian el zoom y el playhead.
@@ -537,8 +540,18 @@ def carry_over(project, old_name, new_name, renamed=False):
         _log(f"No se pudo llevar la memoria de '{old_name}' a '{new_name}': {e}", level="warning")
 
 
+def _belongs_to_active_context(project_path):
+    """True si ese .hrox cuelga de la raiz del contexto activo, como los de la lista."""
+    from LGA_Projects_Panel_ScanProjects import get_base_scan_path, is_path_under_root
+
+    return is_path_under_root(project_path, get_base_scan_path())
+
+
 def remember_context(mode):
-    """Guarda el timeline activo como el ultimo del contexto `mode`, con su vista."""
+    """
+    Guarda el timeline activo como el ultimo del contexto `mode`, con su vista.
+    `mode` es el contexto activo: se llama antes de cambiarlo.
+    """
     try:
         seq = hiero.ui.activeSequence()
     except Exception:
@@ -547,6 +560,9 @@ def remember_context(mode):
         _log(f"Contexto '{mode}': no hay timeline activo para recordar")
         return False
     capture_active()
+    if not _belongs_to_active_context(seq.project().path()):
+        _log(f"Contexto '{mode}': el timeline activo es de otro contexto, no se recuerda")
+        return False
     data = _load()
     data["contexts"][mode] = {
         "project_path": _norm_path(seq.project().path()),
@@ -561,10 +577,15 @@ def recall_context(mode):
     """
     Devuelve (proyecto, nombre_secuencia) del ultimo timeline del contexto
     `mode`, o None si no hay nada guardado o ese proyecto ya no esta abierto.
+    `mode` es el contexto activo: se llama despues de cambiarlo.
     """
     entry = _load()["contexts"].get(mode)
     if not entry:
         _log(f"Contexto '{mode}': nada guardado, el timeline queda donde esta")
+        return None
+    if not _belongs_to_active_context(entry["project_path"]):
+        # Lo pudo anotar una version anterior, antes de reimportar el panel.
+        _log(f"Contexto '{mode}': {entry} es de otro contexto", level="warning")
         return None
 
     for project in hiero.core.projects():

@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.61 | Lega
+  LGA_NKS_Projects_Panel v2.62 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,7 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.62: Al cambiar de contexto la lista podia quedar con los proyectos del otro.
   v2.61: En client, el aviso de datos viejos sale solo si algun proyecto de la
          lista depende de ShotSync.
   v2.60: Al abrir y al refrescar pone al dia la base local de ShotSync, sin
@@ -2400,10 +2401,7 @@ class ProjectsPanel(QtWidgets.QWidget):
             self.content_stack.currentWidget() is self.settings_widget
         )
         if PROJECT_COLORS != previous_colors and self.project_items and not in_settings:
-            # Lo mismo que al terminar un escaneo: espera si un switch congelo la ventana.
-            ScanManager.on_scan_finished(
-                self, self.proyectos_encontrados, self.proyectos_abiertos
-            )
+            ScanManager.redisplay(self)
 
     def _refresh_data_notice(self):
         """Muestra u oculta el aviso de que se esta leyendo una base que no esta al dia."""
@@ -2429,12 +2427,6 @@ class ProjectsPanel(QtWidgets.QWidget):
     def on_open_shotsync_clicked(self):
         if not local_sync.open_shotsync():
             show_warning(self, "Open ShotSync", "Could not open ShotSync on this computer.")
-
-    def on_scan_finished(self, proyectos_encontrados, proyectos_abiertos):
-        ScanManager.on_scan_finished(self, proyectos_encontrados, proyectos_abiertos)
-
-    def on_scan_error(self, error_msg):
-        ScanManager.on_scan_error(self, error_msg)
 
     def update_projects_display(self):
         # Diagnostico: si esto sale False, la lista se esta rearmando mientras un

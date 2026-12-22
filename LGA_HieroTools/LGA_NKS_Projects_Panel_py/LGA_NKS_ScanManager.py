@@ -3,10 +3,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ScanManager v1.03 | Lega
+  LGA_NKS_ScanManager v1.04 | Lega
 
   Gestor de escaneo para el panel de proyectos LGA.
 
+  v1.04: La lista es siempre la del contexto activo. El panel retiene las senales
+         del escaneo en curso: Python las destruia al terminar el worker y, con
+         la interfaz ocupada, el resultado no llegaba nunca. redisplay() vuelve a
+         dibujar sin escanear, y no dibuja una lista del otro contexto.
   v1.03: Anota de que contexto es la lista que se muestra (panel._listed_context).
   v1.02: Solo se aplica el escaneo mas reciente: los anteriores se descartan.
          Si el escaneo termina mientras un switch de secuencia tiene congelado
@@ -66,10 +70,14 @@ class ScanManager:
 
         debug_print(f"👷 Creando ScanWorker #{generation}...")
         worker = ScanWorker()
+        # Sin esta referencia, Python destruye el emisor cuando el worker termina, y
+        # con el se va el scan_finished que la interfaz todavia no atendio. Alcanza
+        # con el ultimo: el resultado de los anteriores se descarta igual.
+        panel._scan_signals = worker.signals
         worker.signals.scan_finished.connect(
             lambda proyectos, abiertos: ScanManager.on_scan_finished(panel, proyectos, abiertos, generation)
         )
-        worker.signals.error.connect(lambda error: ScanManager.on_scan_error(panel, error))
+        worker.signals.error.connect(lambda error: ScanManager.on_scan_error(panel, error, generation))
         worker.signals.debug_output.connect(lambda: print_debug_messages())
         debug_print("🏃 Ejecutando ScanWorker en thread pool...")
         QtCore.QThreadPool.globalInstance().start(worker)
@@ -100,10 +108,29 @@ class ScanManager:
         debug_print(f"   📂 Grupos de proyectos abiertos: {len(proyectos_abiertos)}")
 
         panel.proyectos_encontrados = proyectos_encontrados
-        if generation is not None:
-            panel._listed_context = getattr(panel, "_scan_context", None)
+        panel._listed_context = getattr(panel, "_scan_context", None)
         panel.proyectos_abiertos = proyectos_abiertos
+        panel.refresh_button.setEnabled(True)
+        ScanManager._display(panel)
 
+    @staticmethod
+    def redisplay(panel):
+        """Vuelve a dibujar la lista que hay (cambiaron los colores), sin escanear.
+
+        Recien cambiado el contexto, la lista todavia es la del otro: no se dibuja,
+        ya hay un escaneo en camino que trae la que va, con los colores al dia.
+        """
+        if panel._listed_context != get_context_mode():
+            debug_print("⏭️ Lista del otro contexto: la redibuja el escaneo en curso")
+            return
+        if _main_window_frozen():
+            # Se vuelve a mirar todo al descongelar: en el medio pudo cambiar la lista.
+            QtCore.QTimer.singleShot(FROZEN_UI_RETRY_MS, lambda: ScanManager.redisplay(panel))
+            return
+        ScanManager._display(panel)
+
+    @staticmethod
+    def _display(panel):
         # Obtener información de proyectos con versiones más nuevas
         debug_print("🔍 Buscando proyectos con versiones más nuevas...")
         from LGA_Projects_Panel_ScanProjects import get_projects_with_newer_versions
@@ -111,14 +138,17 @@ class ScanManager:
         panel.proyectos_con_version_nueva = proyectos_con_version_nueva
         debug_print(f"   📈 Proyectos con versiones nuevas: {len(proyectos_con_version_nueva)}")
 
-        panel.refresh_button.setEnabled(True)
-
         debug_print("🔄 Llamando a update_projects_display...")
         panel.update_projects_display()
 
     @staticmethod
-    def on_scan_error(panel, error_msg):
+    def on_scan_error(panel, error_msg, generation=None):
         """Callback cuando ocurre un error durante el escaneo"""
         debug_print(f"❌ ERROR durante el escaneo: {error_msg}")
+        if generation is not None and generation != getattr(panel, "_scan_generation", None):
+            return  # hay uno mas nuevo en camino
         panel.refresh_button.setEnabled(True)
+        if panel._listed_context != getattr(panel, "_scan_context", None):
+            # La lista que quedo es la del otro contexto: mejor vacia que ajena.
+            ScanManager.on_scan_finished(panel, [], {}, generation)
         show_warning(panel, "Error de Escaneo", error_msg)
