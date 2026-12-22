@@ -172,17 +172,15 @@ de 0,8 a 1,0 GB de memoria privada durante 8 a 15 s.
 **Qué se puede hacer.** Desde el pack, nada: no hay forma de cambiarle el heap a
 un proceso ya arrancado ni de guardar sin pasar por ese código.
 
-- **Probar el segment heap para Nuke** (sin hacer: el cambio necesita permisos
-  de administrador). Windows deja elegirlo por ejecutable en el registro:
+- **Usar el segment heap para Nuke** (confirmado en 17.0v4 el 2026-12-22; el
+  cambio necesita permisos de administrador). Windows deja elegirlo por ejecutable en el registro:
   `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Nuke17.0.exe`,
   valor DWORD `FrontEndHeapDebugOptions` = `8`. Vale para todo proceso con ese
   nombre que arranque después (NKS, NukeX, los workers del frame server) y se
   deshace borrando el valor. `Heap_Guardado/segment_heap_nuke.ps1` lo muestra,
   lo pone y lo saca (`estado`, `activar`, `desactivar`) para todos los
-  `Nuke<versión>.exe` instalados. Hay que confirmarlo en una instancia aparte
-  antes de usarlo: la firma del heap, los números después de guardar, y que
-  nada más empeore (arranque, reproducción, memoria retenida). Contra qué se
-  compara: la «Serie de referencia» de más abajo.
+  `Nuke<versión>.exe` instalados. Los números
+  están en «Con el segment heap», más abajo.
 - **Cambiar el intervalo del autoguardado no sirve**: el daño llega con el
   primer guardado y un Ctrl+S hace lo mismo.
 - **Reiniciar NKS** lo deja como nuevo hasta el primer guardado.
@@ -191,8 +189,7 @@ un proceso ya arrancado ni de guardar sin pasar por ese código.
 
 **Serie de referencia con el heap NT** (2026-12-22, 15:00; instancia aparte de
 NKS 17.0v4 con el caché al 3 %, un proyecto con dos timelines y dos guardados
-de la copia con `project.saveAs()` a una carpeta temporal). Es la serie que
-hay que repetir, en una instancia nueva, con el segment heap activado:
+de la copia con `project.saveAs()` a una carpeta temporal):
 
 | Cambio de timeline | Antes de guardar | Después de los dos guardados |
 |---|---|---|
@@ -204,6 +201,23 @@ hay que repetir, en una instancia nueva, con el segment heap activado:
 Con NKS quieto el repintado vuelve a 2 a 5 ms en los dos casos: el costo aparece
 sólo mientras lee cuadros de fondo. Es una segunda corrida, en otra instancia,
 de la tabla de arriba, y da lo mismo.
+
+**Con el segment heap** (2026-12-22, 18:04; misma copia, mismos pasos, firma
+`0xDDEEDDEE`):
+
+| Cambio de timeline | Antes de guardar | Después de los dos guardados |
+|---|---|---|
+| Trabajo de fondo hasta quedar quieto | 8,7 y 7,3 s | 7,7 y 4,9 s |
+| Repintar el timeline mientras dura (mediana) | 3,0 y 3,6 ms | 3,2 y 4,6 ms |
+| 100 pedidos de 32 KB en el hilo de la interfaz | 0,2 y 0,3 ms | 0,2 y 0,4 ms |
+| Un bloque de 300 KB, con NKS quieto | 1,0 µs | 1,1 µs |
+
+Guardar tarda 4,3 y 3,9 s (con el heap NT, 9,8 y 10,3), y la memoria privada
+pasa de 12,9 a 13,3 GB (con el NT, de 13,5 a 14,1): no se ve la retención de 2,4 GB del repro.
+Lo que no se midió: NKS 16.0v4, una sesión de varias horas y la reproducción. Una
+diferencia con la serie de referencia: la copia se abrió con
+`hiero.core.openProject()` y no desde el Projects Panel, que desde la v4.032 no
+la lista; lo que se mide después es igual.
 
 Lo que costó medirlo, para no repetirlo:
 

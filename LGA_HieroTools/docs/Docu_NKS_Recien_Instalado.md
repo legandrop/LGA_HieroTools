@@ -19,7 +19,7 @@ La columna de macOS dice qué se sabe y qué no.
 |---|---|---|---|---|---|
 | 1 | Cada vez que NKS deja de ser la aplicación activa suelta su caché de reproducción entero; al volver, 30 a 40 s con la interfaz 30 a 50 veces más lenta | Dejar destildado «clear cache when the application goes to the background» y comprobarlo en los archivos | Sí | Mismo ajuste y mismos archivos; sin medir | Confirmado |
 | 2 | La interfaz da un tirón de hasta un cuarto de segundo, una vez por segundo, cuando la PC está ocupada o el frame server no contesta | Nada a mano: lo arregla el pack desde v4.032 | Sí | El módulo carga igual; sin medir | Confirmado en 16.0v4 y 17.0v4 |
-| 3 | Después del primer guardado del proyecto, todo lo que NKS hace de fondo frena la interfaz, hasta reiniciarlo | Un valor del registro de Windows por cada versión de Nuke (el «segment heap») | Sí, con permisos de administrador | No aplica | **Sin confirmar dentro de Nuke** |
+| 3 | Después del primer guardado del proyecto, todo lo que NKS hace de fondo frena la interfaz, hasta reiniciarlo | Un valor del registro de Windows por cada versión de Nuke (el «segment heap») | Sí, con permisos de administrador | No aplica | Confirmado en 17.0v4 |
 | 4 | Varias instancias de NKS abiertas dejan a la PC sin memoria | No abrir más de una con el caché grande | Sí | Sí | Regla de uso |
 
 Para saber cuál de las tres es la que se está sintiendo:
@@ -123,7 +123,7 @@ permite (`NUKE_DISABLE_FRAMESERVER`), pero sin frame server no hay renders de
 fondo ni exports por Nuke. Esa variable es sólo para instancias de prueba (ver
 más abajo).
 
-## 3. El segment heap (sólo Windows, sin confirmar todavía)
+## 3. El segment heap (sólo Windows)
 
 **Qué es.** Cada guardado del proyecto —el autoguardado o un Ctrl+S— deja
 fragmentado el administrador de memoria del proceso (el «heap» de Windows), y
@@ -132,8 +132,8 @@ quieto no se nota; cuando lee cuadros de fondo, la interfaz espera: cambiar de
 timeline pasa de 9 s de trabajo de fondo a 24 s, y repintar el timeline de 6 ms
 a 185 ms. No se recupera hasta reiniciar NKS.
 
-**El arreglo candidato.** Windows 10 y 11 traen otro administrador de memoria,
-el segment heap, que en una reproducción hecha fuera de Nuke no se degrada, y
+**El arreglo.** Windows 10 y 11 traen otro administrador de memoria,
+el segment heap, que no se degrada al guardar (medido dentro de NKS), y
 dejan elegirlo por ejecutable con un valor del registro. Hay que ponerlo una
 vez por cada versión de Nuke instalada, porque va por nombre de ejecutable
 (`Nuke16.0.exe`, `Nuke17.0.exe`), con permisos de administrador:
@@ -146,23 +146,21 @@ Se deshace borrando el valor:
 
     reg delete "HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Nuke17.0.exe" /v FrontEndHeapDebugOptions /f
 
-**Estado: sin confirmar dentro de Nuke (2026-12-22).** Está medido en la
-reproducción y falta probarlo en un NKS real. Antes de darlo por bueno hay que
-ver, en una instancia de prueba y con una copia del proyecto:
+**Estado: confirmado en NKS 17.0v4 (2026-12-22).** Medido en una instancia de
+prueba, con una copia de un proyecto grande y dos guardados: un bloque de 300 KB
+sigue costando 1 µs (con el heap de siempre pasa a ~260), cambiar de timeline
+pide 5 a 8 s de trabajo de fondo (antes, 27 a 35) y repintar el timeline mientras
+tanto tarda 3 a 5 ms (antes, 190 a 280). El guardado tarda 4 s en vez de 10 y deja
+~0,4 GB más de memoria en el proceso, parecido a antes. La tabla está en `Docu_Fuga_Handles.md`, «Segunda
+causa». En 16.0v4 el valor es el mismo, pero no se midió; tampoco una sesión de
+varias horas.
 
-1. Que el proceso usa el segment heap: `Heap_Guardado/medir_heap_nks.py`
-   informa la firma del heap, `0xDDEEDDEE` con el segment heap y `0xFFEEFFEE`
-   con el de siempre.
-2. Que después de guardar el proyecto los bloques de 300 KB siguen costando
-   pocos microsegundos (con el heap de siempre pasan de 10 a 19 µs a entre 180
-   y 270).
-3. Que nada más empeora: el arranque, la reproducción, la memoria que queda
-   retenida.
+Para comprobarlo en una PC: `Heap_Guardado/medir_heap_nks.py` informa la firma
+del heap, `0xDDEEDDEE` con el segment heap y `0xFFEEFFEE` con el de siempre.
 
-Hasta que esa prueba esté hecha, lo único seguro contra esta causa es
-**reiniciar NKS**: queda como nuevo hasta el primer guardado. Cambiar el
-intervalo del autoguardado no sirve, porque el daño llega con el primero y un
-Ctrl+S hace lo mismo.
+Sin el valor del registro, lo único que sirve es **reiniciar NKS**: queda como
+nuevo hasta el primer guardado. Cambiar el intervalo del autoguardado no sirve,
+porque el daño llega con el primero y un Ctrl+S hace lo mismo.
 
 En macOS no aplica: es el administrador de memoria de Windows. No se midió si
 Nuke en macOS tiene un problema equivalente.
@@ -204,8 +202,7 @@ que arrancar con:
 2. Abrir un proyecto, pasar a otra aplicación y volver, mirando la memoria.
 3. Comprobar el módulo de la barra de estado como dice el punto 2: la línea
    del Script Editor tiene que decir `FrameServerStatusProxy`.
-4. Windows: si el segment heap ya quedó confirmado, agregar el valor del
-   registro para el ejecutable nuevo.
+4. Windows: agregar el valor del registro del punto 3 para el ejecutable nuevo.
 
 ## Referencias técnicas
 
