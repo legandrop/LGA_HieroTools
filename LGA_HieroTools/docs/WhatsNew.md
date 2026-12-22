@@ -21,6 +21,7 @@ platforms: [win, mac]
 - [new] En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z.
 - [new][client] El Flow Panel y el panel Flow | S3 trabajan también con los proyectos que están en ShotSync: Flow Pull, los estados con su nota, Shot Info, Modify Shot, Shot Priority, Thumbnail, Reveal in Flow y Triple Check. Si en tu computadora tenés PipeSync y ShotSync, cada proyecto usa la app que lo tiene.
 - [fixed][studio] Flow Pull vuelve a mostrar los publish del equipo si tenés ShotSync instalado pero trabajás con PipeSync. Desde la versión anterior podía comparar contra datos de hacía días.
+- [fixed][studio] Usar PipeSync y Nuke Studio en la misma computadora ya no te cierra la sesión de ShotSync.
 - [new] El Projects Panel te avisa si está usando datos viejos: de qué app son, de cuándo, y qué hacer para actualizarlos.
 - [improved] Con ShotSync 1.11, Flow Pull actualiza los datos antes de comparar, aunque ShotSync esté cerrado. Si no puede, corre igual y te dice de cuándo son.
 - [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar.

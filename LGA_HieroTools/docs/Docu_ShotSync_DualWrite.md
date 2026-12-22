@@ -27,6 +27,18 @@ El cliente `LGA_NKS_ShotSync_DualWrite.py` resuelve esto de forma autónoma usan
 5. **Estado compartido con PipeSync v1**
    - Carpeta de estado: `%LOCALAPPDATA%\LGA\PipeSync\dual_write\` (Windows) / `~/Library/Application Support/LGA/PipeSync/dual_write/` (macOS).
    - Sesión encriptada: `session_<sha256(lower_login)[:12]>.secure` cifrada con `PipeSync/.key` (XOR+Base64 de `SecureConfig_Reader`) bajo lock inter-proceso `session.lock` (`msvcrt.locking` / `fcntl.flock`).
+   - **Un archivo, una llave.** El servidor reconoce a la PC por su llave y tiene un cupo por persona: cada llave nueva puede dar de baja otra, incluida la de ShotSync, que también entra por `flow-bridge`. Por eso HieroTools y PipeSync tienen que entender el archivo que escribió el otro.
+
+     | Campo | Quién lo lee | Qué es |
+     | --- | --- | --- |
+     | `gateway_url`, `login`, `access_token`, `access_exp`, `refresh_token` | los dos | la sesión |
+     | `device.d` y `device.jwk` | PipeSync, y HieroTools si no encuentra los suyos | la llave: `d` como **número entero** y la parte pública |
+     | `person_id`, `clock_skew` | PipeSync | la persona y el desfase del reloj, en segundos |
+     | `jwk` (con `d` en base64url), `device_jwk`, `private_d`, `access_expires_at`, `person` | HieroTools, también las versiones anteriores a la v4.032 | la misma llave y la misma sesión |
+
+   - PipeSync reescribe el archivo sólo con sus campos; HieroTools escribe todos. Una llave ilegible, o un `device.jwk` que no corresponde a su `d`, vale como si no hubiera: se ingresa de nuevo. De la sesión de otro servidor sólo se reusa la llave; sus tokens no se mandan (`_load_session`).
+   - La llave del archivo manda sobre la que el worker tenga en memoria (`_ensure_jwk`). `session.lock` se espera hasta 40 s (`SESSION_LOCK_TIMEOUT_SEC`), porque PipeSync lo tiene tomado mientras ingresa. Ante un 401, si el token guardado no es el que falló, se usa ése en vez de renovar: renovar invalida en el acto el token anterior, que puede estar usando PipeSync.
+   - Una HieroTools anterior a la v4.032 no lee la llave de PipeSync: alternadas, siguen creando una por cambio hasta que se actualiza.
    - Firma criptográfica: ES256 (ECDSA NIST P-256 + SHA-256 en coordenadas jacobianas, Python puro) en el header `x-nfx-proof`, acompañada de `X-ShotSync-Dual-Write: 1`, `X-Sr-Site: studio`, `X-ShotSync-Source: hierotools` y `X-ShotSync-Host: <hostname>`.
    - Kill switch: `GET /v1/dual-config`; si devuelve `disabled: true`, se cachea 10 minutos en `kill_switch_cache.json` (`disabled_until`).
    - Log JSONL rotado a 5 MB en `<PipeSync logs>/shotsync_dual_write.jsonl` (fallback `<dual_write_dir>/logs/shotsync_dual_write.jsonl`) y reporte de fallos vía `POST /v1/cmd/dual.report_error`.
@@ -57,4 +69,6 @@ El cliente `LGA_NKS_ShotSync_DualWrite.py` resuelve esto de forma autónoma usan
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShotPriority.py` — `ShotGridManager.find_shot`, `ShotGridManager.toggle_shot_priority`, `toggle_shot_priority_from_selected_clip`
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_UpdateThumb.py` — `UploadThumbWorker.run`, `update_thumbnail_in_flow`, `_on_replace_confirmed`
 - `LGA_HieroTools/tests/test_dual_write.py` — suite automatizada de pruebas unitarias y servidor HTTP mock del gateway
+- `LGA_HieroTools/tests/test_dual_write_shared_session.py` — la sesión compartida, con turnos reales de HieroTools y de PipeSync en procesos aparte (se saltean si no hay una PipeSync en la PC)
+- `LGA_PipeSync/py_scr/shotsync_dual_write.py` (otro repo) — `DualWriteClient._apply_session_dict`, `_save_encrypted_session_unlocked`, `ensure_authenticated`, `make_proof`: el otro lector y escritor del archivo de sesión
 - Para el flujo inverso (cuando el backend activo es ShotSync y replica hacia Flow para quienes siguen en PipeSync), ver `docs/Docu_ShotSync_ReverseBackup.md`.

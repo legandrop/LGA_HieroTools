@@ -2,11 +2,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_DualWrite v1.00 | Lega
+  LGA_NKS_ShotSync_DualWrite v1.01 | Lega
 
   Cliente autónomo y lanzador desacoplado de Dual-Write silencioso
   desde LGA_HieroTools hacia shotsync-gateway, manteniendo Flow como
   fuente primaria sin latencia en la UI ni dependencia de ShotSync.exe.
+
+  v1.01: La sesión se comparte de verdad con PipeSync. Cada uno guardaba su
+         llave en un lugar distinto del mismo archivo, así que al alternarlos
+         se creaba una nueva por vez y el servidor daba de baja otra.
 
   v1.00: Implementación inicial con firma ES256 (P-256) en Python puro,
          autenticación silenciosa flow-bridge/refresh compartida con
@@ -55,6 +59,8 @@ KILL_SWITCH_TTL_SEC = 600
 LOG_ROTATE_BYTES = 5 * 1024 * 1024
 OUTBOX_MAX_ATTEMPTS = 3
 HTTP_TIMEOUT_SEC = 20
+# PipeSync toma `session.lock` mientras renueva (hasta 15 s) y, si no puede, mientras entra (hasta 20 s).
+SESSION_LOCK_TIMEOUT_SEC = 40
 
 ENV_DUAL_DISABLE = "SHOTSYNC_DUAL_DISABLE"
 ENV_DUAL_GATEWAY_URL = "SHOTSYNC_DUAL_GATEWAY_URL"
@@ -788,8 +794,37 @@ def _session_file_for_login(dual_dir: Path, lower_login: str) -> Path:
     return dual_dir / f"session_{digest}.secure"
 
 
+def _as_dict(value: Any) -> Dict[str, Any]:
+    return value if isinstance(value, dict) else {}
+
+
+def _jwk_from_private_int(d_int: int) -> Optional[Dict[str, str]]:
+    """JWK completo {kty, crv, x, y, d} a partir del número privado, o None si está fuera de rango."""
+    if not 1 <= d_int < _P256_N:
+        return None
+    pub = p256_scalar_mult(d_int, _P256_G)
+    if pub is None or not p256_is_on_curve(pub):
+        return None
+    return {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": b64url_encode(pub[0].to_bytes(32, "big")),
+        "y": b64url_encode(pub[1].to_bytes(32, "big")),
+        "d": b64url_encode(d_int.to_bytes(32, "big")),
+    }
+
+
+def _jwk_from_pipesync_device(device: Any) -> Optional[Dict[str, str]]:
+    """La llave como la guarda PipeSync: `device.d` es un número y `device.jwk`, la parte pública."""
+    if not isinstance(device, dict) or type(device.get("d")) is not int:
+        return None
+    jwk = _jwk_from_private_int(device["d"])
+    public = _as_dict(device.get("jwk"))
+    return jwk if jwk and (public.get("x"), public.get("y")) == (jwk["x"], jwk["y"]) else None
+
+
 def _normalize_loaded_jwk(session_dict: Dict[str, Any]) -> Optional[Dict[str, str]]:
-    """Extrae o reconstruye el JWK completo {kty, crv, x, y, d} compatible con PipeSync v1."""
+    """Extrae la llave de la sesión guardada, la haya escrito HieroTools o PipeSync."""
     raw_jwk = session_dict.get("jwk")
     if not isinstance(raw_jwk, dict):
         raw_jwk = session_dict.get("device_jwk")
@@ -802,22 +837,10 @@ def _normalize_loaded_jwk(session_dict: Dict[str, Any]) -> Optional[Dict[str, st
                 d_b64 = str(session_dict[key]).strip()
                 break
     if not d_b64:
-        return None
+        return _jwk_from_pipesync_device(session_dict.get("device"))
     try:
         d_bytes = b64url_decode(d_b64)
-        if len(d_bytes) != 32:
-            return None
-        d_int = int.from_bytes(d_bytes, "big")
-        pub = p256_scalar_mult(d_int, _P256_G)
-        if pub is None or not p256_is_on_curve(pub):
-            return None
-        return {
-            "kty": "EC",
-            "crv": "P-256",
-            "x": b64url_encode(pub[0].to_bytes(32, "big")),
-            "y": b64url_encode(pub[1].to_bytes(32, "big")),
-            "d": b64url_encode(d_int.to_bytes(32, "big")),
-        }
+        return _jwk_from_private_int(int.from_bytes(d_bytes, "big")) if len(d_bytes) == 32 else None
     except Exception:
         return None
 
@@ -931,15 +954,17 @@ class DualWriteWorker:
             _atomic_write_text(self._session_path(), enc_text)
 
     def _ensure_jwk(self, loaded: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
-        if self._jwk:
-            return self._jwk
-        if isinstance(loaded, dict):
-            jwk = _normalize_loaded_jwk(loaded)
-            if jwk:
-                self._jwk = jwk
-                return jwk
-        self._jwk = generate_p256_jwk()
+        """La llave guardada manda sobre la de memoria: PipeSync pudo haber entrado mientras tanto."""
+        self._jwk = _normalize_loaded_jwk(loaded or {}) or self._jwk or generate_p256_jwk()
         return self._jwk
+
+    def _load_session(self) -> Dict[str, Any]:
+        """La sesión guardada, con su llave ya puesta. De la de otro servidor sólo se reusa la llave."""
+        loaded = self._read_encrypted_session() or {}
+        jwk = self._ensure_jwk(loaded)
+        if loaded and str(loaded.get("gateway_url") or "").rstrip("/") != self.gateway_url:
+            return {"jwk": jwk}
+        return loaded
 
     def _base_headers(self) -> Dict[str, str]:
         return {
@@ -969,7 +994,7 @@ class DualWriteWorker:
             if m == "POST"
             else b""
         )
-        jwk = self._ensure_jwk(self._session)
+        jwk = self._jwk or self._ensure_jwk(self._session)
         iat = int(time.time()) + int(self._clock_offset_sec)
         proof = build_nfx_proof(jwk, m, url, bound, raw_body, iat=iat)
 
@@ -1106,10 +1131,7 @@ class DualWriteWorker:
             )
             return False, None
 
-        loaded = self._read_encrypted_session()
-        if loaded:
-            self._ensure_jwk(loaded)
-        tok = str((loaded or {}).get("access_token") or "")
+        tok = str(self._load_session().get("access_token") or "")
         bound = tok if tok else self._lower_login
         resp, dur_ms = self._raw_http_json(
             "GET",
@@ -1163,15 +1185,26 @@ class DualWriteWorker:
         now_ts = int(time.time())
         expires_in = int(auth_data.get("access_expires_in") or 900)
         access_exp = now_ts + max(60, expires_in)
+        saved = prev or {}
+        person = _as_dict(auth_data.get("person")) or _as_dict(saved.get("person"))
+        device = _as_dict(auth_data.get("device")) or _as_dict(saved.get("device"))
+        # PipeSync lee la llave de `device`, con `d` como número, y su `person_id` y `clock_skew`. Sin
+        # eso no reconoce la sesión, crea otra llave y el servidor da de baja una.
         session = {
             "gateway_url": self.gateway_url,
             "login": self._lower_login,
             "access_token": str(auth_data["access_token"]),
-            "refresh_token": str(auth_data.get("refresh_token") or (prev or {}).get("refresh_token") or ""),
+            "refresh_token": str(auth_data.get("refresh_token") or saved.get("refresh_token") or ""),
             "access_exp": access_exp,
             "access_expires_at": access_exp,
-            "person": auth_data.get("person") or (prev or {}).get("person") or {},
-            "device": auth_data.get("device") or (prev or {}).get("device") or {},
+            "person": person,
+            "person_id": int(person.get("id") or saved.get("person_id") or 0),
+            "device": dict(
+                device,
+                d=int.from_bytes(b64url_decode(jwk["d"]), "big"),
+                jwk=public_jwk_from_private(jwk),
+            ),
+            "clock_skew": int(self._clock_offset_sec),
             "jwk": jwk,
             "device_jwk": public_jwk_from_private(jwk),
             "private_d": jwk["d"],
@@ -1182,26 +1215,28 @@ class DualWriteWorker:
         self._write_encrypted_session(session)
         return session
 
-    def ensure_authenticated(self, op: str, force_refresh: bool = False) -> Tuple[bool, Optional[_GatewayResponse]]:
+    def ensure_authenticated(
+        self,
+        op: str,
+        force_refresh: bool = False,
+        failed_token: str = "",
+    ) -> Tuple[bool, Optional[_GatewayResponse]]:
         lock_path = self.dual_dir / "session.lock"
-        with cross_process_lock(lock_path, timeout_sec=5.0):
-            loaded = self._read_encrypted_session()
-            if isinstance(loaded, dict) and str(loaded.get("gateway_url") or "").rstrip("/") != self.gateway_url:
-                # Reusar el par de claves del dispositivo pero reautenticar contra el nuevo gateway
-                jwk = self._ensure_jwk(loaded)
-                loaded = {"jwk": jwk}
-            else:
-                jwk = self._ensure_jwk(loaded)
-
+        with cross_process_lock(lock_path, timeout_sec=SESSION_LOCK_TIMEOUT_SEC):
+            loaded = self._load_session()
+            jwk = self._ensure_jwk()
             now_ts = int(time.time())
-            if loaded and not force_refresh:
+            if loaded:
                 tok = str(loaded.get("access_token") or "")
                 exp = int(loaded.get("access_exp") or loaded.get("access_expires_at") or 0)
-                if tok and exp > now_ts + 30:
+                # Si el token guardado no es el que falló, PipeSync ya renovó: sirve ése. Renovar otra
+                # vez se lo cortaría, porque el servidor acepta uno solo por sesión.
+                renewed = bool(failed_token) and tok != failed_token
+                if tok and exp > now_ts + 30 and (renewed or not force_refresh):
                     self._session = loaded
                     return True, None
 
-            refresh_tok = str((loaded or {}).get("refresh_token") or "")
+            refresh_tok = str(loaded.get("refresh_token") or "")
             if refresh_tok:
                 ref_resp, ref_ms = self._raw_http_json(
                     "POST",
@@ -1323,7 +1358,7 @@ class DualWriteWorker:
             extra_headers=extra_hdrs,
         )
         if resp.http_status == 401 and allow_reauth:
-            authed, _ = self.ensure_authenticated(op, force_refresh=True)
+            authed, _ = self.ensure_authenticated(op, force_refresh=True, failed_token=tok)
             if authed:
                 return self.call_cmd(
                     op,
