@@ -309,7 +309,9 @@ class Pull(TwoAppsTest):
              mock.patch.object(pull, "show_warning", lambda _p, _t, text: warnings.append(text)), \
              mock.patch.object(
                  pull, "_run_pull",
-                 lambda force: seen.append((ctx.get_backend_mode(), pull.get_pipesync_db_path())),
+                 lambda force, note: seen.append(
+                     (ctx.get_backend_mode(), pull.get_pipesync_db_path())
+                 ),
              ):
             pull.FPT_Hiero()
         return seen, warnings

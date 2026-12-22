@@ -1035,8 +1035,11 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             clear=False,
         )
         self.env_patch.start()
-        self.db_patch = mock.patch.object(
-            ctx_profile, "_has_local_shotsync_db", return_value=False
+        # Una PC con PipeSync y sin la base de ShotSync, sea cual sea esta maquina.
+        self.db_patch = mock.patch.multiple(
+            ctx_profile,
+            _has_local_shotsync_db=lambda *_a, **_k: False,
+            _has_local_pipesync_db=lambda *_a, **_k: True,
         )
         self.db_patch.start()
 
@@ -1063,6 +1066,7 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
             "is_widget_alive": sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].is_widget_alive,
             "BACKEND_PIPESYNC": ctx_profile.BACKEND_PIPESYNC,
             "BACKEND_SHOTSYNC": ctx_profile.BACKEND_SHOTSYNC,
+            "can_choose_backend": ctx_profile.can_choose_backend,
             "get_backend_mode": ctx_profile.get_backend_mode,
             "get_context_mode": ctx_profile.get_context_mode,
             "normalize_backend_mode": ctx_profile.normalize_backend_mode,
@@ -1124,6 +1128,8 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
         self.assertIsNotNone(ctx_w)
         self.assertIsNotNone(be_w)
         self.assertTrue(p.backend_shotsync_btn.isEnabled())
+        # Con una sola app en la PC no hay nada que elegir
+        self.assertFalse(p.backend_toggle_widget.isVisible())
 
         # Cambiar a ShotSync en studio
         p.set_backend_mode("shotsync")
@@ -1146,6 +1152,12 @@ class ProjectsPanelBackendSwitchTests(unittest.TestCase):
         self.assertTrue(p.backend_toggle_widget.isVisible())
         self.assertTrue(p.backend_shotsync_btn.isEnabled())
         self.assertIn("ShotSync", p.backend_shotsync_btn.toolTip())
+
+        # Con las dos apps se elige, aunque la elegida sea PipeSync
+        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = PipeSync\n", encoding="utf-8")
+        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
+            p._refresh_context_toggle()
+            self.assertTrue(p.backend_toggle_widget.isVisible())
 
         # Tambien cuando GET_NORMAL_PIPESYNC_LOGIN no es Lega, PipeSync|ShotSync sigue visible en studio
         p2 = DummyPanel()

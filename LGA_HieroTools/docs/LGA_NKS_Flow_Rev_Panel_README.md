@@ -27,6 +27,9 @@ nueva.
 ## Botones fijos
 
 1. **Flow Pull** — click procesa todos los shots del timeline; Shift+click solo el seleccionado.
+   Antes de comparar pone al día la base local de ShotSync (`pull_when_updated()`): el botón
+   dice `Updating...` y NKS queda libre. Corre siempre; si comparó contra datos viejos, lo dice
+   abajo de la tabla. Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
    Click en una fila de resultados navega al shot; con el checkbox **Shot Info** prendido abre
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).

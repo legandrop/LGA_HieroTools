@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.04 | Lega
+  LGA_NKS_ShotSyncCli v1.05 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,8 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.05: sync_local_db(): le pide a ShotSync que ponga al dia su base local
+         (`sync.run`, desde la 1.11). run_command() acepta grace_sec.
   v1.04: En client usa la ShotSync registrada como client. Toda escritura pasa
          por _check_can_write(): si el proyecto no es de esa ShotSync, o si la
          que contesta es la del estudio, no sale. El lado se manda tambien en
@@ -54,6 +56,7 @@ _READ_ONLY_ACTIONS = frozenset(
         "project.inspect",
         "project.list",
         "project.triple_check_snapshot",
+        "sync.run",
         "version.list_for_task",
     )
 )
@@ -711,8 +714,13 @@ def run_command(
     exe_path: Optional[str] = None,
     run_fn: Optional[Callable[..., Any]] = None,
     raise_on_error: bool = True,
+    grace_sec: float = 5.0,
 ) -> ShotSyncCommandResult:
-    """Ejecuta `ShotSync.exe --cmd <action>` con payload JSON y parseo tipado."""
+    """Ejecuta `ShotSync.exe --cmd <action>` con payload JSON y parseo tipado.
+
+    `grace_sec` es lo que se le deja, pasado `timeout_ms`, para contestar solo
+    antes de cortarlo.
+    """
     action_name = str(action or "").strip()
     if not action_name:
         raise ShotSyncCliError("Se requiere el nombre de accion para --cmd.", error_code="invalid")
@@ -747,7 +755,7 @@ def run_command(
 
         returncode, raw = _run_shotsync_process(
             args,
-            timeout_sec=max(5.0, float(timeout_ms) / 1000.0 + 5.0),
+            timeout_sec=max(5.0, float(timeout_ms) / 1000.0 + float(grace_sec)),
             exe_path=exe_path,
             run_fn=run_fn,
             action=action_name,
@@ -771,6 +779,31 @@ def run_command(
             raw=raw,
         )
     return result
+
+
+def sync_local_db(
+    context: Optional[str] = "studio",
+    timeout_ms: int = 60000,
+    exe_path: Optional[str] = None,
+    run_fn: Optional[Callable[..., Any]] = None,
+) -> Dict[str, Any]:
+    """Pone al dia las bases locales de ShotSync sin abrir la app (`sync.run`).
+
+    Devuelve `last_sync` (UTC) y `no_changes`. Tarda segundos: no se llama desde
+    el hilo de la interfaz. Existe desde ShotSync 1.11; una anterior contesta
+    `unknown_command`. Nunca se corta antes de `timeout_ms` + 60 s: es lo que
+    puede tardar en cerrar las bases si el tiempo se le acaba a mitad de camino.
+    """
+    result = run_command(
+        "sync.run",
+        {},
+        context=context,
+        timeout_ms=timeout_ms,
+        exe_path=exe_path,
+        run_fn=run_fn,
+        grace_sec=60.0,
+    )
+    return dict(result.data or {})
 
 
 def upload_file(

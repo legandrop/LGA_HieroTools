@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_UIManager v1.12 | Lega
+  LGA_NKS_UIManager v1.13 | Lega
 
   Gestor de interfaz de usuario para el panel de proyectos LGA.
   Centraliza creación de widgets, conexión de señales, y manejo de eventos.
 
+  v1.13: Aviso de datos viejos arriba de la lista (_build_data_notice). El toggle
+         PipeSync | ShotSync nace con padre: al mostrarlo abria una ventana.
   v1.12: Los botones del rail usan el tooltip propio (set_custom_tooltip). El
          panel ya no instala una hoja QToolTip: no le queda ninguno nativo.
   v1.11: Toggle PipeSync | ShotSync sin WA_AlwaysShowToolTips ni lambdas
@@ -49,7 +51,7 @@ import os
 import configparser
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
-from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
+from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Metric, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 
 # Importar variable global
@@ -78,6 +80,14 @@ TOOLTIPS = {
     "organize": "Organiza los clips en bins basándose en su ruta de archivo",
     "clean": "Elimina clips no usados del proyecto",
 }
+
+
+# Botones del aviso de datos viejos: acción de LGA_NKS_LocalSync, texto y método del panel.
+DATA_NOTICE_BUTTONS = (
+    ("open_shotsync", "Open ShotSync", "on_open_shotsync_clicked"),
+    ("use_pipesync", "Use PipeSync", "on_use_other_app_clicked"),
+    ("use_shotsync", "Use ShotSync", "on_use_other_app_clicked"),
+)
 
 
 def initialize_ui_dependencies(reimport_flag, switch_login=None, get_context_fn=None, find_ini_fn=None, get_login_fn=None):
@@ -148,6 +158,7 @@ class UIManager:
             toggle_row.addStretch(1)
             projects_container_layout.addLayout(toggle_row)
 
+        projects_container_layout.addWidget(UIManager._build_data_notice(panel))
         projects_container_layout.addWidget(scroll_area)
 
         # Información de estado (contador), debajo de la lista
@@ -376,7 +387,8 @@ class UIManager:
     @staticmethod
     def _build_backend_toggle(panel):
         """Construye el toggle pill PipeSync/ShotSync."""
-        container = QtWidgets.QWidget()
+        # Con padre desde el arranque: mostrarlo suelto abria una ventana por un instante.
+        container = QtWidgets.QWidget(panel)
         container.setObjectName("backendToggle")
         container.setAttribute(Qt.WA_StyledBackground, True)
         container.setStyleSheet(Style.PILL_CONTAINER)
@@ -401,9 +413,47 @@ class UIManager:
         return container
 
     @staticmethod
+    def _build_data_notice(panel):
+        """Aviso de que la base que se lee no está al día, arriba de la lista. Arranca oculto."""
+        box = QtWidgets.QFrame()
+        box.setObjectName("dataNotice")
+        box.setStyleSheet(
+            "QFrame#dataNotice { background-color: %s; border-radius: %dpx; }"
+            % (Color.SURFACE_SUNKEN, Metric.RADIUS)
+        )
+        column = QtWidgets.QVBoxLayout(box)
+        column.setContentsMargins(10, 8, 10, 8)
+        column.setSpacing(6)
+
+        panel.data_notice_label = QtWidgets.QLabel("")
+        panel.data_notice_label.setWordWrap(True)
+        panel.data_notice_label.setStyleSheet("QLabel { color: %s; }" % Color.WARNING_TEXT)
+        column.addWidget(panel.data_notice_label)
+
+        row = QtWidgets.QHBoxLayout()
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(6)
+        panel.data_notice_buttons = {}
+        for action, text, _handler in DATA_NOTICE_BUTTONS:
+            button = QtWidgets.QPushButton(text)
+            button.setStyleSheet(Style.BTN_SMALL)
+            button.setCursor(QtCore.Qt.PointingHandCursor)
+            button.setVisible(False)
+            row.addWidget(button)
+            panel.data_notice_buttons[action] = button
+        row.addStretch(1)
+        column.addLayout(row)
+
+        box.setVisible(False)
+        panel.data_notice = box
+        return box
+
+    @staticmethod
     def setup_connections(panel):
         """Configurar las conexiones de señales del panel"""
-        panel.refresh_button.clicked.connect(panel.start_scan)
+        panel.refresh_button.clicked.connect(panel.on_refresh_clicked)
+        for action, _text, handler in DATA_NOTICE_BUTTONS:
+            panel.data_notice_buttons[action].clicked.connect(getattr(panel, handler))
         if hasattr(panel, 'settings_button'):
             panel.settings_button.clicked.connect(panel.show_settings_view)
         if REIMPORT_BUTTON and hasattr(panel, 'reimport_button'):

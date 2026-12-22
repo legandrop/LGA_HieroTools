@@ -57,3 +57,20 @@ probar un click en una fila del Pull, con y sin EditRef.
 ### Shot Info: migrar QSS heredado a hojas Style del pack
 
 - [ ] En C:/Users/leg4-pc/.nuke/Python/Startup/LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py, migrar los bloques QSS manuales de fuentes, scrollbar de flowNotesScrollArea y botones/miniaturas a las hojas existentes de LGA_NKS_Shared/Style, conforme lga-nuke-ui. El lint confirma 18 errores y 1 advertencia tanto en HEAD como en el estado actual: cero hallazgos introducidos por el cambio de roles. La comparación privada de QA está en C:/Portable/LGA_PipeSync_2/.git/lga-delegar/recursos/assignees_viewers_2026-10-12/cierre/hiero_style_delta.json. Se posterga la migración porque excede el alcance de acceso/responsabilidad y requiere una revisión visual completa del Shot Info; conservar el adapter y las capas Style existentes, sin rediseñar paleta ni copiar UI. Verificar luego con la clase real GUIWindow y el host Hiero cuando esté autorizado.
+
+---
+
+## ShotSync
+
+### Shot Info, Modify Shot y Assignee leen la base local como este
+
+El Projects Panel y Flow Pull ponen al dia la base de ShotSync antes de leerla
+(`Docu_Base_Local_al_Dia.md`). Los demas leen lo que haya: con el auto-refresh del panel en
+5 min y la app cerrada, como mucho unos 10 minutos atras. Si molesta, llamar a
+`local_sync.request_update()` al abrir la ventana y refrescarla en `on_done`.
+
+### Sacar la caida a PipeSync cuando el estudio termine de migrar
+
+Mientras haya gente con las dos apps, `LGA_NKS_LocalSync` lee la base de PipeSync si ShotSync no
+se puede poner al dia. Cuando nadie del estudio use PipeSync sobran `_is_ahead()`, el
+`use_pipesync` del estado, `can_choose_backend()` y el toggle PipeSync | ShotSync.

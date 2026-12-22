@@ -13,8 +13,9 @@ claves, el servidor y el aviso a la app salen siempre de una única elección, h
 por proyecto. Hasta la v4.031 client usaba siempre PipeSync, y un proyecto de ShotSync
 no se veía.
 
-En studio no cambia nada: el backend es uno solo para todo, el del botón PipeSync |
-ShotSync del Projects Panel.
+En studio la app es una sola para todos los proyectos: ShotSync, salvo que la persona elija
+la otra en el Projects Panel o que ShotSync no se pueda poner al día. Ver
+[Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
 
 ## La regla
 
@@ -49,6 +50,8 @@ Lo que hay que saber para tocarlo:
   `self.project_backend` y su `run()` lleva `@in_project_scope`.
 - **La elección se hace una vez y viaja** (en el worker, en `clip_info`). Si se
   volviera a elegir a mitad de camino, un sync en el medio podría cambiarla.
+- **También vale en studio.** Ahí la app puede cambiar con una operación en curso: por el
+  botón del Projects Panel, o sola si ShotSync no se pudo poner al día.
 - **El módulo está cargado dos veces** (`LGA_NKS_ProjectBackend` y
   `LGA_NKS_Shared.LGA_NKS_ProjectBackend`). El alcance y la memoria viven en un lugar
   único del proceso (`_STATE_NAME`, en `sys.modules`); con uno por copia, la mitad del
@@ -81,7 +84,7 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 
 | Tool | Qué hace |
 |---|---|
-| Flow Pull | Lee la base de ShotSync Client. La app sale del proyecto de la mayoría de los clips del timeline |
+| Flow Pull | Pone al día la base de ShotSync Client y la lee. La app sale del proyecto de la mayoría de los clips del timeline |
 | Botones de estado (Push) | Estado de la task, estado de la versión, nota e imágenes a ShotSync. Con clips de dos apps, cada clip va a la suya |
 | Shot Info | Lee la base de ShotSync Client y pide ahí los adjuntos de las notas |
 | Create Shot | No se puede: los planos entran por la importación del BID en ShotSync. Si el plano ya existe, abre Modify Shot |
@@ -133,7 +136,7 @@ de `project.inspect`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py`:
   `resolve_project_backend()`, `resolve_clip_backend()`, `resolve_clips_backend()`,
   `resolve_timeline_backend()`, `project_scope()`, `in_project_scope()`,
-  `current_target()`, `client_backend()`, `client_apps()`, `client_db_path()`,
+  `current_target()`, `scoped_backend()`, `client_backend()`, `client_apps()`, `client_db_path()`,
   `both_client_apps_present()`, `write_blocker()`, `by_project()`,
   `not_allowed_reason()`, `not_written_message()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_project_backend`.

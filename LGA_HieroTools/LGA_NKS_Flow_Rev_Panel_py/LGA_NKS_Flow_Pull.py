@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.94 | Lega
+  LGA_NKS_Flow_Pull v3.95 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.95: La ventana de resultados y los carteles dicen de cuando son los datos si
+         la base local no se pudo poner al dia (set_data_note).
   v3.94: En client el Pull corre con la app que tiene el proyecto del
          timeline (LGA_NKS_ProjectBackend); si no se sabe, avisa. Los avisos
          nombran la app de donde salen los datos.
@@ -744,6 +746,7 @@ from LGA_NKS_Shared.LGA_NKS_TaskMismatchDialog import (
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode
+from LGA_NKS_Shared.LGA_NKS_LocalSync import data_note
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope, resolve_timeline_backend
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     PERSONAL_REVIEW_CODES,
@@ -2154,6 +2157,15 @@ class GUI_Table(QtWidgets.QDialog):
             None  # Guardar el indice de la ultima fila seleccionada
         )
 
+    def set_data_note(self, note):
+        """Lo que hay que saber de los datos contra los que se comparo, o ""."""
+        self._data_note = note
+        self.data_note_label.setText(note)
+        self.data_note_label.setVisible(bool(note))
+
+    def _with_data_note(self, text):
+        return f"{text}\n\n{self._data_note}" if self._data_note else text
+
     def set_hiero_ops(self, hiero_ops):
         self.hiero_ops = hiero_ops  # Assign instance of HieroOperations
         self.update_table()  # Now you can check for changes and display the table
@@ -2210,8 +2222,10 @@ class GUI_Table(QtWidgets.QDialog):
                     show_warning(
                         self,
                         f"Shots not found in {self.sg_manager.app_label}",
-                        _shots_not_found_message(
-                            self.hiero_ops.shots_not_found_names, self.sg_manager
+                        self._with_data_note(
+                            _shots_not_found_message(
+                                self.hiero_ops.shots_not_found_names, self.sg_manager
+                            )
                         ),
                     )
                 finally:
@@ -2222,7 +2236,9 @@ class GUI_Table(QtWidgets.QDialog):
                     show_info(
                         self,
                         "No Changes",
-                        "No changes were detected in the selected shots.",
+                        self._with_data_note(
+                            "No changes were detected in the selected shots."
+                        ),
                     )
                 finally:
                     self._dismiss_hidden_window()
@@ -2665,6 +2681,14 @@ class GUI_Table(QtWidgets.QDialog):
         self.results_stack.addWidget(self._build_empty_state())
         layout.addWidget(self.results_stack)
 
+        # Con que datos se comparo, si no estan al dia (ver set_data_note).
+        self._data_note = ""
+        self.data_note_label = QtWidgets.QLabel("")
+        self.data_note_label.setWordWrap(True)
+        self.data_note_label.setStyleSheet("QLabel { color: %s; }" % UIColor.WARNING_TEXT)
+        self.data_note_label.setVisible(False)
+        layout.addWidget(self.data_note_label)
+
         self.setLayout(layout)
         font = QFont()
         font.setBold(True)
@@ -3041,8 +3065,9 @@ class GUI_Table(QtWidgets.QDialog):
         layout_hmargins = margins[0] + margins[2]
         layout_vmargins = margins[1] + margins[3]
         spacing = layout.spacing() if layout.spacing() > 0 else 0
-        # Gaps entre los items del layout (header y tabla).
-        gaps = max(0, layout.count() - 1) * spacing
+        # Gaps entre los items del layout: header, tabla y la linea de datos viejos.
+        has_note = bool(self._data_note)
+        gaps = (2 if has_note else 1) * spacing
 
         # El header puede ser mas ancho que la tabla: el ancho final debe
         # contemplarlo para que titulo y checkboxes no queden recortados.
@@ -3087,7 +3112,10 @@ class GUI_Table(QtWidgets.QDialog):
             content_height = max(
                 self.empty_state.minimumHeight(), self.empty_state.sizeHint().height()
             )
-        height = content_height + header_h + gaps + layout_vmargins
+        note_h = 0
+        if has_note:
+            note_h = self.data_note_label.heightForWidth(int(final_width) - layout_hmargins)
+        height = content_height + header_h + gaps + layout_vmargins + note_h
         max_height = screen_rect.height() * 0.8
         final_height = min(height, max_height)
 
@@ -4912,10 +4940,10 @@ def FPT_Hiero(force_all_clips=False):
         show_warning(None, "Pull", target.reason)
         return
     with project_scope(target):
-        _run_pull(force_all_clips)
+        _run_pull(force_all_clips, data_note(target))
 
 
-def _run_pull(force_all_clips):
+def _run_pull(force_all_clips, note=""):
     global app, window, hiero_ops, script_start_time
     # Reiniciar el tiempo de inicio para cada ejecución del pull
     script_start_time = time.time()
@@ -4962,6 +4990,7 @@ def _run_pull(force_all_clips):
     app = QApplication.instance() if QApplication.instance() else QApplication(sys.argv)
     close_previous_flow_pull_windows()
     window = GUI_Table(sg_manager)
+    window.set_data_note(note)
     hiero_ops = HieroOperations(sg_manager, window)
     window.force_all_clips = force_all_clips
     window.set_hiero_ops(hiero_ops)

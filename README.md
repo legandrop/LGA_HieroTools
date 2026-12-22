@@ -64,6 +64,8 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
 - **Flow Pull**  
   Click: pull all shots from the timeline.  
   Shift+Click: pull only the selected shot.
+  In ShotSync projects it first brings the local data up to date, with Nuke Studio
+  still responsive. If that fails, it pulls anyway and tells you how old the data is.
   Clicking a result row jumps to that shot. With **Shot Info** ticked, it also
   shows Shot Info for that shot and task, and the results window keeps the
   focus.
@@ -493,7 +495,11 @@ Project browser and sequence switcher built around the studio's project structur
   Appears when hovering an open project. Uploads that project file to its mirror on Wasabi through FileManager S3, which shows the progress in its Activity tab. The icon spins while uploading, shows a check when done, and a warning with the reason if it failed (click it to retry). Asks first if the project has unsaved changes. Requires a FileManager S3 version that supports single-file uploads.
 - **Close project (×)**  
   Appears when hovering an open project. Asks before discarding unsaved changes, and jumps to another open project if the closed one was active.
-- **Refresh** — Bold circular-arrow icon. Re-scans projects.
+- **PipeSync | ShotSync**  
+  Shown when this computer has the data of both apps. ShotSync is used by default; click one to stay with it. If ShotSync can't be brought up to date, the panel uses the newer data of the two until it can.
+- **Data notice**  
+  Shown above the list when the data being used is not up to date: which app it comes from, how old it is, and a button to fix it.
+- **Refresh** — Bold circular-arrow icon. Re-scans projects and brings the ShotSync data up to date.
 - **Reload Panel** — Solid two-arrow icon. Reloads and re-docks the panel together with its private windows, including the Drop media preview and project conversion dialog.
 - **Settings** — Gear icon. Opens the panel configuration.
 - **Organize Project** — Folder-with-arrow icon in the right rail. Organizes clips into bins based on their file path; its original Spanish tooltip is preserved.

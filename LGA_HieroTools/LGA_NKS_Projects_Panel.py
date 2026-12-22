@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.59 | Lega
+  LGA_NKS_Projects_Panel v2.60 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,10 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.60: Al abrir y al refrescar pone al dia la base local de ShotSync, sin
+         frenar la interfaz, y avisa arriba de la lista si se esta leyendo una
+         base que no lo esta. El toggle PipeSync | ShotSync sale solo si en la
+         PC estan las dos.
   v2.59: Los textos de colores nombran la app de cada proyecto y no siempre
          PipeSync.
   v2.58: duplicate_sequence() y rename_sequence(), desde el menu contextual de
@@ -163,9 +167,11 @@ from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, is_widget_alive, iter_live_widgets
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
+from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     BACKEND_PIPESYNC,
     BACKEND_SHOTSYNC,
+    can_choose_backend,
     get_backend_label,
     get_backend_mode,
     get_context_mode,
@@ -586,9 +592,11 @@ class ProjectsPanel(QtWidgets.QWidget):
         self._drop_overlay = None
         self._project_conversion_dialog = None
         self._closing_project_keys = set()
+        self._info_text = ""
 
         UIManager.setup_ui(self)
         UIManager.setup_connections(self)
+        local_sync.on_update("projects_panel", self._on_local_data_updated)
         self.setAcceptDrops(True)
         self._create_media_drop_overlay()
         try:
@@ -1388,7 +1396,8 @@ class ProjectsPanel(QtWidgets.QWidget):
                 return
 
             if container is not None and is_widget_alive(container):
-                container.setVisible(True)
+                # Con una sola de las dos en la PC no hay nada que elegir.
+                container.setVisible(can_choose_backend())
             shotsync_btn.setEnabled(True)
             shotsync_btn.setCursor(QtCore.Qt.PointingHandCursor)
             pipesync_btn.setEnabled(True)
@@ -1409,32 +1418,33 @@ class ProjectsPanel(QtWidgets.QWidget):
     def _write_backend_mode(self, backend):
         ini_path = write_backend_mode(backend, ini_path=self._get_context_ini_path())
         os.environ["LGA_HIEROTOOLS_CONTEXT_INI"] = str(ini_path)
-        debug_print(f"Backend actualizado a '{backend}' en {ini_path}")
+        debug_print(f"Backend actualizado a '{backend or 'automatico'}' en {ini_path}")
         return ini_path
 
     def set_backend_mode(self, backend):
-        """Cambia el backend entre PipeSync y ShotSync si el contexto lo permite."""
-        target_backend = normalize_backend_mode(backend)
+        """Cambia el backend entre PipeSync y ShotSync si el contexto lo permite.
+
+        Con "" deja de estar elegido a mano y vuelve a ser el automatico.
+        """
         if get_context_mode() == "client":
             self._refresh_backend_toggle()
             debug_print("En client no se elige: cada proyecto usa la app que lo tiene")
             return
 
-        current_backend = get_backend_mode()
-        if target_backend == current_backend:
+        if backend and normalize_backend_mode(backend) == get_backend_mode():
             self._refresh_backend_toggle()
             return
 
         try:
-            self._write_backend_mode(target_backend)
+            self._write_backend_mode(backend)
             invalidate_session_cache()
             refresh_color_management_cache()
             refresh_vendors_cache()
             load_project_colors()
             self._reload_after_context_switch()
             self._refresh_backend_toggle()
-            notify_backend_change(target_backend)
-            debug_print(f"Backend cambiado a '{target_backend}' desde toggle")
+            notify_backend_change(get_backend_mode())
+            debug_print(f"Backend: '{backend or 'automatico'}', se usa {get_backend_mode()}")
         except Exception as e:
             debug_print(f"Error al cambiar backend: {e}")
             self._refresh_backend_toggle()
@@ -2347,8 +2357,71 @@ class ProjectsPanel(QtWidgets.QWidget):
         return UIManager.eventFilter(self, obj, event)
 
     def start_scan(self):
+        self._scan(by_user=False)
+
+    def on_refresh_clicked(self):
+        self._scan(by_user=True)
+
+    def _scan(self, by_user):
         ScanManager.start_scan(self)
         self._restart_auto_refresh_timer()
+        self._refresh_data_notice()
+        # En otro hilo, y solo si la base local paso su limite.
+        local_sync.request_update(local_sync.PANEL_MAX_AGE_SEC, by_user=by_user)
+
+    def set_info_text(self, text):
+        """El contador de abajo de la lista. Mientras ShotSync sincroniza, ahi se dice eso."""
+        self._info_text = text
+        self._refresh_info_label()
+
+    def _refresh_info_label(self):
+        self.info_label.setText(
+            "Updating ShotSync..." if local_sync.is_updating() else self._info_text
+        )
+
+    def _on_local_data_updated(self, context):
+        """Empezo un sync de la base local, termino o se dejo de esperar (LGA_NKS_LocalSync)."""
+        if not is_widget_alive(self) or context != get_context_mode():
+            return
+        self._refresh_info_label()
+        self._refresh_backend_toggle()
+        self._refresh_data_notice()
+        if local_sync.is_updating(context):
+            return
+        known = local_sync.known(context)
+        if known is not None and known.error:
+            debug_print(f"ShotSync no se pudo poner al dia: {known.error} {known.detail}")
+        previous_colors = dict(PROJECT_COLORS)
+        load_project_colors()
+        in_settings = self.settings_widget is not None and (
+            self.content_stack.currentWidget() is self.settings_widget
+        )
+        if PROJECT_COLORS != previous_colors and self.project_items and not in_settings:
+            # Lo mismo que al terminar un escaneo: espera si un switch congelo la ventana.
+            ScanManager.on_scan_finished(
+                self, self.proyectos_encontrados, self.proyectos_abiertos
+            )
+
+    def _refresh_data_notice(self):
+        """Muestra u oculta el aviso de que se esta leyendo una base que no esta al dia."""
+        notice = local_sync.panel_notice()
+        if notice is not None:
+            self.data_notice_label.setText("\n".join(notice.sentences))
+            for action, button in self.data_notice_buttons.items():
+                button.setVisible(action in notice.actions)
+        self.data_notice.setVisible(notice is not None)
+
+    def on_use_other_app_clicked(self):
+        """`Use PipeSync` o `Use ShotSync` del aviso: la que se usaria sola.
+
+        Alcanza con dejar de elegir a mano. Asi, quien pasa a PipeSync vuelve a
+        ShotSync apenas se actualiza.
+        """
+        self.set_backend_mode("")
+
+    def on_open_shotsync_clicked(self):
+        if not local_sync.open_shotsync():
+            show_warning(self, "Open ShotSync", "Could not open ShotSync on this computer.")
 
     def on_scan_finished(self, proyectos_encontrados, proyectos_abiertos):
         ScanManager.on_scan_finished(self, proyectos_encontrados, proyectos_abiertos)

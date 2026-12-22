@@ -63,7 +63,8 @@ cosas que no son obvias:
   dos copias ven el cambio en la consulta siguiente.
 
 `_has_local_shotsync_db()` corta en la primera ruta fija donde está la base y
-sólo lee `ShotSync.json` si ninguna la tiene.
+sólo lee `ShotSync.json` si ninguna la tiene. Tampoco se abre ninguna base para saber el
+backend: `get_configured_backend_mode()` mira lo que dejó decidido `LGA_NKS_LocalSync`.
 
 ## Qué cambia por contexto
 
@@ -71,8 +72,9 @@ sólo lee `ShotSync.json` si ninguna la tiene.
   - `%APPDATA%/LGA/PipeSync` o `%APPDATA%/LGA/ShotSync` (studio, según el backend)
   - `%APPDATA%/LGA/PipeSyncClient` o `%APPDATA%/LGA/ShotSyncClient` (client, según el
     proyecto)
-- Backend: en studio es uno solo, el elegido en el Projects Panel. En client no se
-  elige: cada proyecto usa la app que lo tiene. Ver `Docu_Backend_por_Proyecto.md`.
+- Backend: en studio es uno solo para todos los proyectos. Lo elige la persona en el
+  Projects Panel o, si no eligió, es ShotSync (`Docu_Base_Local_al_Dia.md`). En client no se
+  elige: cada proyecto usa la app que lo tiene (`Docu_Backend_por_Proyecto.md`).
 - Resolución de `pipesync.db` mediante helper compartido
   (`LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`) sin hardcodes fijos por script.
 - Fallback de escaneo base en panel de proyectos:
@@ -86,8 +88,10 @@ sólo lee `ShotSync.json` si ninguna la tiene.
 
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`:
   `get_context_mode()`, `is_client_context()`, `get_backend_mode()`,
-  `get_configured_backend_mode()`, `is_shotsync_backend()`,
-  `write_backend_mode()`, `get_override_ini_path()`, `find_context_ini()`,
+  `get_configured_backend_mode()`, `get_chosen_backend()`, `get_preferred_backend()`,
+  `can_choose_backend()`, `is_shotsync_backend()`,
+  `write_backend_mode()` (con `""` borra la elección), `get_override_ini_path()`,
+  `find_context_ini()`,
   `_read_ini()`, `_context_ini_paths()`, `_has_local_shotsync_db()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode`.
 - `LGA_HieroTools/LGA_NKS_Shared/SecureConfig_Reader.py`:
@@ -101,8 +105,10 @@ sólo lee `ShotSync.json` si ninguna la tiene.
   Import: `from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py`: la app de cada proyecto en
   client. Import: `from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_project_backend`.
-- Pruebas: `LGA_HieroTools/tests/test_context_profile.py` y
-  `LGA_HieroTools/tests/test_project_backend.py`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_LocalSync.py`: la base local de ShotSync, al día.
+  Import: `from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync`.
+- Pruebas: `LGA_HieroTools/tests/test_context_profile.py`,
+  `LGA_HieroTools/tests/test_project_backend.py` y `LGA_HieroTools/tests/test_local_sync.py`.
 
 ## Documentación complementaria
 

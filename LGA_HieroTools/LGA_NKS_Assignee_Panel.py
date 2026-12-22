@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assignee_Panel v1.63 | Lega
+  LGA_NKS_Flow_Assignee_Panel v1.64 | Lega
 
   Panel para obtener los asignados de la tarea del clip seleccionado en Flow,
   limpiarlos o sumar asignados a la tarea comp.
 
+  v1.64: Rearma los botones si el sync de la base local trajo otras personas.
   v1.63: El motivo del panel deshabilitado en Client vale también para los
          proyectos de ShotSync, y su tooltip es el del pack.
   v1.62: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -83,6 +84,7 @@ from LGA_NKS_Shared.LGA_NKS_AssignmentSaga import (
     load_in_stable_context,
     run_canonical_wasabi_grant,
 )
+from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
     subscribe as subscribe_context_change,
     subscribe_backend_change,
@@ -398,6 +400,13 @@ class AssigneePanel(QtWidgets.QWidget):
                     _on_backend_changed_cb, key="assignee_panel_backend"
                 )
 
+        def _on_local_data_cb(context):
+            panel = panel_ref()
+            if panel is not None and _is_widget_alive(panel):
+                panel.on_local_data_updated(context)
+
+        local_sync.on_update("assignee_panel", _on_local_data_cb)
+
         self._backend_changed_cb = _on_backend_changed_cb
         subscribe_backend_change(_on_backend_changed_cb, key="assignee_panel_backend")
         self.destroyed.connect(
@@ -439,8 +448,24 @@ class AssigneePanel(QtWidgets.QWidget):
             return
         debug_print(f"Backend cambiado: {self.backend_mode} -> {backend}")
         self.backend_mode = backend
-        self.users = self.load_users_from_config()
+        self._show_users(self.load_users_from_config())
+
+    def on_local_data_updated(self, context):
+        """Rearma los botones si el sync de la base local trajo otras personas."""
+        if (
+            self.is_client_context()
+            or context != self.context_mode
+            or local_sync.is_updating(context)
+        ):
+            return
+        users = self.load_users_from_config()
+        if users != self.users:
+            self._show_users(users)
+
+    def _show_users(self, users):
+        self.users = users
         self.buttons = self.build_buttons()
+        # El ancho medido corresponde al set anterior de botones.
         self.button_width_hint = 0
         self.create_buttons()
         self.adjust_columns_on_resize()

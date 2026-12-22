@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectBackend v1.00 | Lega
+  LGA_NKS_ProjectBackend v1.01 | Lega
 
   En contexto client, con qué app se trabaja cada proyecto: PipeSync Client o
   ShotSync Client. En una misma PC pueden estar las dos, cada una con sus
@@ -23,8 +23,13 @@ ____________________________________________________________________
   nuevo NO hereda el alcance: el worker recibe la elección y entra con
   `@in_project_scope` en su run().
 
-  En contexto studio no cambia nada: la elección es el backend configurado.
+  En contexto studio la elección es el backend configurado, el mismo para todos
+  los proyectos. El alcance vale igual: si la app cambia mientras corre una
+  operación (el botón del Projects Panel, o ShotSync que no se pudo poner al
+  día), esa operación termina con la que empezó.
 
+  v1.01: El alcance vale también en studio (scoped_backend), donde ahora la app
+         puede cambiar sola en medio de una operación.
   v1.00: Versión inicial.
 ____________________________________________________________________
 """
@@ -344,7 +349,8 @@ def resolve_project_backend(project_name):
     key = project_key(project_name)
     mode = _ctx.get_context_mode()
     if mode != _ctx.MODE_CLIENT:
-        return ProjectBackend(key, mode, _ctx.get_configured_backend_mode(), True, "")
+        # Adentro de una operación es la app con la que empezó, no la de ahora.
+        return ProjectBackend(key, mode, _ctx.get_backend_mode(), True, "")
     return _resolve_client(key)
 
 
@@ -477,15 +483,21 @@ def in_project_scope(method=None, attribute="project_backend"):
     return decorate(method) if method is not None else decorate
 
 
+def scoped_backend(mode):
+    """La app con la que corre este hilo en ese contexto, o "" si no hay alcance."""
+    target = current_target()
+    return target.backend if target is not None and target.mode == mode else ""
+
+
 def client_backend():
     """Backend de este hilo en client: el del alcance y, sin alcance, el de la PC.
 
     Sin alcance y con las dos apps instaladas responde PipeSync Client, como
     siempre. Eso vale para leer; lo que escribe entra siempre en un alcance.
     """
-    target = current_target()
-    if target is not None and target.mode == _ctx.MODE_CLIENT:
-        return target.backend
+    scoped = scoped_backend(_ctx.MODE_CLIENT)
+    if scoped:
+        return scoped
     apps = client_apps()
     if apps[SHOTSYNC].installed and not apps[PIPESYNC].installed:
         return SHOTSYNC

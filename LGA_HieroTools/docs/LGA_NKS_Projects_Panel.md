@@ -39,6 +39,7 @@
 
 ## Flujo y funcionalidades
 - Escaneo automatico al abrir y en cada Refresh (`QRunnable` + `QThreadPool`, no bloquea UI).
+- En el mismo momento se pone al dia la base local de ShotSync, si paso su limite (`_scan()` -> `LGA_NKS_LocalSync.request_update()`, en otro hilo). Mientras dura, el renglon de abajo dice `Updating ShotSync...`. Si se esta leyendo una base que no esta al dia, sale un aviso arriba de la lista (`UIManager._build_data_notice()`). Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
 - Nuke 16: se usa `QTimer.singleShot(500ms)` para esperar que Qt este completamente inicializado antes de ejecutar threads.
 - Proyectos: se listan alfabeticamente con version mas alta. Click abre con `hiero.core.openProject()`.
 - Nombre visible: `obtener_nombre_display_proyecto()` saca el bloque `_SUP` y la version, pero conserva lo que venga despues (`PROJA_SUP` -> `PROJA`, `PROJA_SUP_Previa` -> `PROJA_Previa`). No cortar en `_SUP` con `split()`: se come el sufijo y dos proyectos distintos se ven iguales.
@@ -209,7 +210,8 @@
     rechazados.
 - Toolbar derecha: `Refresh`, `Reload Panel` (opcional), `Settings`; separador; `Organize Project` (carpeta con flecha) y `Clean Project` (papelera). Refresh usa la silueta bold derivada del asset de PipeSync y Reload Panel la opcion aprobada de dos flechas llenas. Los cinco botones conservan una caja de icono comun de 20 px; el aire interno se corrige en los `viewBox` de Refresh y Reload para igualar su tamano optico sin cambiar alineacion ni area clickeable. Todos los tooltips salen del diccionario `TOOLTIPS`. Usan el tooltip propio (`set_custom_tooltip()`), igual que los de las filas de proyecto: el panel ya no instala una hoja `QToolTip`.
 - Lista con scroll: proyectos cerrados/abiertos y boton `Update` cuando corresponde.
-- Etiqueta inferior con resumen de conteos.
+- Etiqueta inferior con resumen de conteos. Se escribe siempre con `set_info_text()`.
+- Toggle PipeSync | ShotSync (pill), arriba de la lista y solo en studio: sale si en la PC estan las bases de las dos apps (`can_choose_backend()`). Lo construye `UIManager._build_backend_toggle()` y lo pinta `_refresh_backend_toggle()`; elegir escribe el INI con `set_backend_mode()`.
 - Toggle de contexto (pill) en una fila propia arriba de la lista, solo visible para el login habilitado (`SWITCH_ALLOWED_LOGIN`). Orden visual: **`studio` a la izquierda, `client` a la derecha**. El activo se pinta violeta.
   - `UIManager._fit_toggle_to_list()` lo alinea con el texto de los proyectos y achica un 35% la separacion con el primero. Calcula con los margenes reales de la lista (dependen del estilo del host) y con los del `ProjectItem`, repetidos como constantes en el UIManager.
   - Al cambiar de modo, el timeline activo queda guardado como el ultimo del contexto que se deja. Si el contexto de destino tiene uno guardado y su proyecto sigue abierto, el panel cambia a esa secuencia con su vista (`_return_to_context_timeline()`); si no, el timeline queda donde estaba.

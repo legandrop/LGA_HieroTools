@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.66 | Lega
+  LGA_NKS_Flow_Panel v2.67 | Lega
 
   Panel Flow Review con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.67: Flow Pull pone al dia la base local de ShotSync antes de comparar
+         (pull_when_updated), con el boton en espera y la interfaz libre.
   v2.66: Los prerequisitos de Pull y Push los chequea cada uno, que sabe de
          que app es cada clip. El panel los chequeaba antes, de mas.
   v2.65: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -77,11 +79,18 @@ import queue
 import time
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
+    QtWidgets,
+    QtGui,
+    QtCore,
+    is_widget_alive,
+)
+from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import get_push_buttons, is_note_capable
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning, show_error
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_timeline_backend
 from LGA_NKS_Shared.LGA_NKS_Slate_Config import (
     SLATE_CONTEXT_MODE,
     SUBMISSION_BUTTON_LABEL,
@@ -499,8 +508,12 @@ class ColorChangeWidget(QtWidgets.QWidget):
                     )
                 )
             elif action == "fpt_pull":
-                button.setCustomClickHandler(self.run_FPT_pull_with_deselect)
-                button.setShiftClickHandler(self.run_FPT_pull)
+                button.setCustomClickHandler(
+                    lambda b=button: self.pull_when_updated(b, self.run_FPT_pull_with_deselect)
+                )
+                button.setShiftClickHandler(
+                    lambda b=button: self.pull_when_updated(b, self.run_FPT_pull)
+                )
                 button.setToolTip(PUSH_TOOLTIPS["fpt_pull"])
             elif action == "review_pic":
                 button.clicked.connect(self.run_review_pic_script)
@@ -561,6 +574,44 @@ class ColorChangeWidget(QtWidgets.QWidget):
             debug_print(
                 f"scroll: OFF overlap={overlap}px content={content_height}px viewport={viewport_height}px"
             )
+
+    def pull_when_updated(self, button, run_pull):
+        """Corre el Pull con la base local al dia.
+
+        Si la base de ShotSync paso su limite, primero se la pone al dia en otro
+        hilo, con el boton esperando. Si no se puede o tarda de mas, el Pull
+        corre igual con lo que hay y lo dice en sus resultados.
+        """
+        target = resolve_timeline_backend()
+        if not local_sync.needs_update(target, local_sync.PULL_MAX_AGE_SEC):
+            if target.backend != local_sync.SHOTSYNC and local_sync.uses_shotsync(target.mode):
+                # Se esta leyendo PipeSync porque ShotSync no pudo: se insiste
+                # de fondo, sin demorar este Pull.
+                local_sync.request_update(local_sync.PANEL_MAX_AGE_SEC, context=target.mode)
+            run_pull()
+            return
+
+        text = button.text()
+
+        def waiting():
+            if is_widget_alive(button):
+                button.setText("Updating...")
+
+        def ready():
+            if is_widget_alive(button):
+                button.setText(text)
+                button.setEnabled(True)
+            if is_widget_alive(self):
+                run_pull()
+
+        button.setEnabled(False)
+        local_sync.request_update(
+            local_sync.PULL_MAX_AGE_SEC,
+            context=target.mode,
+            on_start=waiting,
+            on_done=ready,
+            by_user=True,
+        )
 
     def run_FPT_pull_with_deselect(self):
 

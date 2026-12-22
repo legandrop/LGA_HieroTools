@@ -3,10 +3,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectHandler v1.10 | Lega
+  LGA_NKS_ProjectHandler v1.11 | Lega
 
   Gestor de manejo de proyectos para el panel de proyectos LGA.
 
+  v1.11: El contador de abajo pasa por set_info_text() del panel, que mientras
+         ShotSync sincroniza muestra eso.
   v1.10: La lista vacia dice que carpeta se miro: decia T: tambien en client.
   v1.09: Solo el boton izquierdo abre o colapsa un proyecto: el clic derecho
          sobre el nombre lo colapsaba ademas de abrir el menu.
@@ -88,7 +90,7 @@ class ProjectHandler:
             no_projects_label.setStyleSheet("color: #666; font-style: italic;")
             no_projects_label.setAlignment(QtCore.Qt.AlignCenter)
             panel.projects_layout.addWidget(no_projects_label)
-            panel.info_label.setText("")
+            panel.set_info_text("")
             return
 
         # Crear lista combinada de proyectos a mostrar
@@ -205,7 +207,7 @@ class ProjectHandler:
 
         total_proyectos = len(proyectos_a_mostrar)
         proyectos_abiertos_count = sum(1 for item in panel.project_items.values() if item.is_open)
-        panel.info_label.setText(f"{total_proyectos} proyectos encontrados, {proyectos_abiertos_count} abiertos")
+        panel.set_info_text(f"{total_proyectos} proyectos encontrados, {proyectos_abiertos_count} abiertos")
 
         debug_print(f"✅ UI actualizada completamente!")
         debug_print(f"   📊 Total items en UI: {len(panel.project_items)}")

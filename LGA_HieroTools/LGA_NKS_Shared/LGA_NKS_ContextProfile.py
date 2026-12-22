@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ContextProfile v1.04 | Lega
+  LGA_NKS_ContextProfile v1.05 | Lega
 
   Resolver de contexto Studio/Client para LGA_HieroTools: decide qué perfil
   de PipeSync se usa al resolver config.secure y bases locales.
@@ -18,6 +18,10 @@ ____________________________________________________________________
        viaja en el paquete client, donde lo pone el generador de release.
     4. Nada de lo anterior: studio.
 
+  v1.05: Sin eleccion a mano, el backend de studio es el que deja
+         LGA_NKS_LocalSync: ShotSync, o PipeSync mientras ShotSync no se pueda
+         poner al dia. Una PC solo con ShotSync ya no cae en PipeSync, y
+         write_backend_mode("") borra la eleccion.
   v1.04: En client el backend no se fuerza mas a PipeSync: lo da el proyecto
          (LGA_NKS_ProjectBackend). Suma el perfil ShotSyncClient.
   v1.03: Consultar el contexto o el backend ya no relee los INI en cada
@@ -68,6 +72,10 @@ BACKEND_SHOTSYNC = "shotsync"
 ENV_BACKEND = "LGA_HIEROTOOLS_BACKEND"
 INI_BACKEND_SECTION = "Backend"
 INI_BACKEND_KEY = "provider"
+
+# Donde LGA_NKS_LocalSync deja lo que decidio, en sys.modules: este modulo y aquel
+# se cargan con dos nombres (con y sin el paquete adelante) y son dos copias.
+LOCAL_SYNC_STATE = "_lga_nks_local_sync_state"
 
 ENV_CONTEXT_INI = "LGA_HIEROTOOLS_CONTEXT_INI"
 CONTEXT_FILE_NAME = "LGA_HieroTools_context.ini"
@@ -286,8 +294,27 @@ def _has_local_shotsync_db(exists=os.path.isfile):
     return False
 
 
-def get_configured_backend_mode():
-    """Lee el backend configurado en env/INI sin aplicar el bloqueo de `client`."""
+def _has_local_pipesync_db(exists=os.path.isfile):
+    """True si existe la base local de PipeSync Studio en esta estacion."""
+    return _any_exists(
+        [_default_cache_dir(MODE_STUDIO, BACKEND_PIPESYNC) / "pipesync.db"], exists
+    )
+
+
+def _shotsync_installed():
+    """True si ShotSync esta instalada, aunque todavia no haya hecho su primer sync."""
+    try:
+        try:
+            from LGA_NKS_ShotSyncCli import find_shotsync_binary
+        except ImportError:
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import find_shotsync_binary
+    except ImportError:
+        return False
+    return find_shotsync_binary() is not None
+
+
+def _read_chosen_backend():
+    """El backend escrito en env/INI, o "" si no hay ninguno."""
     env_backend = (os.getenv(ENV_BACKEND) or "").strip()
     if env_backend:
         return normalize_backend_mode(env_backend)
@@ -306,9 +333,66 @@ def get_configured_backend_mode():
         for value in candidates:
             if value:
                 return normalize_backend_mode(value)
+    return ""
+
+
+def get_chosen_backend():
+    """El backend que alguien eligio a mano, o "" si se elige solo.
+
+    A quien eligio PipeSync y ya no lo tiene en la PC, esa eleccion no lo deja
+    sin datos: se usa ShotSync.
+    """
+    chosen = _read_chosen_backend()
+    if chosen == BACKEND_PIPESYNC and not _has_local_pipesync_db() and _has_local_shotsync_db():
+        return ""
+    return chosen
+
+
+def can_choose_backend():
+    """True si en esta PC hay con que elegir entre PipeSync y ShotSync.
+
+    Quien eligio ShotSync antes de que tuviera su base tambien puede volver.
+    """
+    return _has_local_pipesync_db() and (
+        _has_local_shotsync_db() or _read_chosen_backend() == BACKEND_SHOTSYNC
+    )
+
+
+def get_preferred_backend():
+    """El backend de studio cuando nadie eligio: ShotSync si esta en la PC."""
     if _has_local_shotsync_db():
         return BACKEND_SHOTSYNC
+    if not _has_local_pipesync_db() and _shotsync_installed():
+        # PC nueva, solo con ShotSync: la base aparece con su primer sync.
+        return BACKEND_SHOTSYNC
     return BACKEND_PIPESYNC
+
+
+def get_configured_backend_mode():
+    """Backend de studio: el elegido a mano o, si nadie eligio, el automatico.
+
+    El automatico es get_preferred_backend(), salvo mientras ShotSync no se pueda
+    poner al dia y la base de PipeSync este mas nueva. Eso lo decide
+    LGA_NKS_LocalSync en momentos puntuales y aca solo se mira el resultado:
+    esta funcion corre cientos de veces por operacion.
+    """
+    chosen = get_chosen_backend()
+    if chosen:
+        return chosen
+    preferred = get_preferred_backend()
+    if preferred == BACKEND_SHOTSYNC:
+        local_sync = sys.modules.get(LOCAL_SYNC_STATE)
+        if local_sync is not None and local_sync.use_pipesync:
+            return BACKEND_PIPESYNC
+    return preferred
+
+
+def _scoped_studio_backend():
+    """El backend con el que empezo la operacion de este hilo, o "" si no hay ninguna."""
+    project_backend = sys.modules.get(
+        "LGA_NKS_ProjectBackend"
+    ) or sys.modules.get("LGA_NKS_Shared.LGA_NKS_ProjectBackend")
+    return project_backend.scoped_backend(MODE_STUDIO) if project_backend else ""
 
 
 def _client_backend():
@@ -326,12 +410,13 @@ def _client_backend():
 def get_backend_mode():
     """Devuelve 'pipesync' o 'shotsync'.
 
-    En `studio` es el backend configurado. En `client` no se configura: cada
-    proyecto usa la app que lo tiene (LGA_NKS_ProjectBackend).
+    En `studio` es el backend configurado; una operacion en curso sigue con el
+    que empezo. En `client` no se configura: cada proyecto usa la app que lo
+    tiene (LGA_NKS_ProjectBackend).
     """
     if is_client_context():
         return _client_backend()
-    return get_configured_backend_mode()
+    return _scoped_studio_backend() or get_configured_backend_mode()
 
 
 def is_shotsync_backend():
@@ -339,7 +424,10 @@ def is_shotsync_backend():
 
 
 def write_backend_mode(backend_mode, ini_path=None):
-    """Persiste el backend elegido en el INI local preservando la seccion [Context]."""
+    """Persiste el backend elegido en el INI local preservando la seccion [Context].
+
+    Con "" borra la eleccion y se vuelve al automatico.
+    """
     normalized = normalize_backend_mode(backend_mode)
     in_client = is_client_context()
     if in_client and normalized == BACKEND_SHOTSYNC:
@@ -361,11 +449,10 @@ def write_backend_mode(backend_mode, ini_path=None):
     target_path.parent.mkdir(parents=True, exist_ok=True)
     if not parser.has_section(INI_BACKEND_SECTION):
         parser.add_section(INI_BACKEND_SECTION)
-    parser.set(
-        INI_BACKEND_SECTION,
-        INI_BACKEND_KEY,
-        "ShotSync" if normalized == BACKEND_SHOTSYNC else "PipeSync",
-    )
+    if backend_mode:
+        parser.set(INI_BACKEND_SECTION, INI_BACKEND_KEY, get_backend_label(normalized))
+    else:
+        parser.remove_option(INI_BACKEND_SECTION, INI_BACKEND_KEY)
 
     fd, tmp_name = tempfile.mkstemp(
         prefix=f".{target_path.stem}.",

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncEvents v1.01 | Lega
+  LGA_NKS_PipeSyncEvents v1.02 | Lega
 
   Avisa a PipeSync abierto de un cambio que HieroTools ya hizo en Flow,
   para que se vea al instante en todos sus tabs (Shots, Review, Prod,
@@ -23,6 +23,7 @@ ____________________________________________________________________
   no pasa por el firewall. Contrato del lado de PipeSync:
   include/pipesync/ExternalEventProtocol.h (repo LGA_PipeSync_2).
 
+  v1.02: is_app_open(), para saber si la app esta abierta sin mandarle nada.
   v1.01: Canal ShotSync_Events_Client para los proyectos de ShotSync Client.
   v1.00: Primera version. Evento task_status.
 ____________________________________________________________________
@@ -87,6 +88,15 @@ def server_name(context_mode, backend=None):
     if resolved_backend == "shotsync":
         return _SHOTSYNC_SERVER_CLIENT if is_client else _SHOTSYNC_SERVER_STUDIO
     return _SERVER_CLIENT if is_client else _SERVER_STUDIO
+
+
+def is_app_open(context_mode, backend):
+    """True si la app esta abierta: mientras lo esta, deja publicado su canal."""
+    name = server_name(context_mode, backend=backend)
+    if sys.platform == "win32":
+        # Se mira la lista: abrir el canal para saber si existe le llega como una conexion.
+        return name in os.listdir("\\\\.\\pipe\\")
+    return os.path.exists(os.path.join(tempfile.gettempdir(), name))
 
 
 def _send_windows(name, data):
