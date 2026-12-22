@@ -1,5 +1,37 @@
 # What's new in LGA HieroTools
 
+## v4.032 (2026-12-22)
+
+- **New:** Import Shot le sugiere un track a todos los plates, también a los que no llevan letra (crown ball, witness, chart, ref). Si faltan tracks, los muestra como `(new)` y los crea en su lugar recién cuando importás.
+- **New:** Import Shot junta en un mismo track los plates cortos que entran uno detrás del otro en la duración del aPlate, así el timeline no se llena de tracks.
+- **New:** Import Shot crea también los tracks de EditRef, comp, roto y cleanup que falten: los muestra como `_comp_ (new)` y los agrega en su lugar cuando importás.
+- **New:** En Import Shot, lo que no va al timeline (el SeqRef, el MOV de un plate que ya está en EXR, un turntable) sale como `Bin only` en vez de en rojo, y se importa al bin del shot. También lo podés elegir a mano.
+- **New:** En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z.
+- **New:** El Flow Panel y el panel Flow | S3 trabajan también con los proyectos que están en ShotSync: Flow Pull, los estados con su nota, Shot Info, Modify Shot, Shot Priority, Thumbnail, Reveal in Flow y Triple Check. Si en tu computadora tenés PipeSync y ShotSync, cada proyecto usa la app que lo tiene. (Client only)
+- **New:** El Projects Panel te avisa si está usando datos viejos: de qué app son, de cuándo, y qué hacer para actualizarlos.
+- **Improved:** Al importar varios shots juntos, uno que no tiene nada para el timeline se saltea con un aviso. Antes frenaba el import de todos.
+- **Improved:** Con ShotSync 1.11, Flow Pull actualiza los datos antes de comparar, aunque ShotSync esté cerrado. Si no puede, corre igual y te dice de cuándo son.
+- **Improved:** Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar.
+- **Improved:** Flow Pull termina antes: en un timeline de 100 clips, casi 3 segundos menos.
+- **Improved:** Nuke Studio ya no da un tirón por segundo cuando la máquina está ocupada con otra cosa (una compilación, un render): la barra de estado dejó de frenar la interfaz mientras consulta al Frame Server.
+- **Fixed:** Flow Pull vuelve a mostrar los publish del equipo si tenés ShotSync instalado pero trabajás con PipeSync. Desde la versión anterior podía comparar contra datos de hacía días. (Studio only)
+- **Fixed:** Usar PipeSync y Nuke Studio en la misma computadora ya no te cierra la sesión de ShotSync. (Studio only)
+- **Fixed:** Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`.
+- **Fixed:** Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel.
+- **Fixed:** Shot Info muestra la hora correcta en las notas que vienen de ShotSync: antes salían tres horas adelantadas.
+- **Fixed:** Si mandás una nota con el clip en una versión anterior, Shot Info la muestra sólo en esa versión. Antes aparecía también en la última.
+- **Fixed:** Una nota mandada desde el Flow Panel ya no aparece dos veces en ShotSync y en Shot Info después de sincronizar.
+- **Fixed:** Modify Shot ya no crea una segunda task Comp cuando la del shot está escrita en minúsculas.
+- **Fixed:** Modify Shot conserva los reviewers que la ventana no muestra. Antes, al aceptar, los quitaba.
+- **Fixed:** Modify Shot muestra apagado, con el motivo, al reviewer que tu usuario no puede asignar en ese proyecto. Antes lo podías tildar y parecía guardado.
+- **Fixed:** Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
+- **Fixed:** Si abrís un segundo Bulk Import con otro abierto, quedan los dos. Antes se cerraban ambos.
+- **Fixed:** Después de importar dos shots seguidos, Ctrl+Z deshace los dos, uno por vez. Antes, tras deshacer el segundo, había que apretarlo varias veces más para llegar al primero.
+- **Fixed:** Import Shot ya no dice que un shot existe cuando el que está en el timeline sólo empieza con el mismo nombre.
+- **Fixed:** `Create New Track`, `Create v000` y Compare Versions ya no despegan los efectos de sus clips al agregar un track.
+- **Fixed:** El clic derecho del timeline ya no repite `Trim In to Playhead` y `Trim Out to Playhead` cada vez que usás `Trim In` o `Trim Out` del Edit Panel.
+- **Fixed:** `Check Frames` ya no suma un menú `Herramientas` a la barra de menús de Nuke Studio cada vez que lo usás.
+
 ## v4.031 (2026-12-21)
 
 - **New:** El Edit Panel suma `Convert to DWAA`: convierte a DWAA las secuencias EXR de los clips que seleccionaste, en su misma carpeta, y borra los originales al terminar, para liberar disco. Los suma en pausa a la `Transcode Queue`, que se abre sola: podés ir juntando clips sin que se toque nada en disco y convertirlos todos juntos con `Play`. Es el botón verde del panel. (Windows only)

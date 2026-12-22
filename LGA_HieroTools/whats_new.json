@@ -4,6 +4,137 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.032",
+      "items": [
+        {
+          "kind": "new",
+          "text": "Import Shot le sugiere un track a todos los plates, también a los que no llevan letra (crown ball, witness, chart, ref). Si faltan tracks, los muestra como `(new)` y los crea en su lugar recién cuando importás."
+        },
+        {
+          "kind": "new",
+          "text": "Import Shot junta en un mismo track los plates cortos que entran uno detrás del otro en la duración del aPlate, así el timeline no se llena de tracks."
+        },
+        {
+          "kind": "new",
+          "text": "Import Shot crea también los tracks de EditRef, comp, roto y cleanup que falten: los muestra como `_comp_ (new)` y los agrega en su lugar cuando importás."
+        },
+        {
+          "kind": "new",
+          "text": "En Import Shot, lo que no va al timeline (el SeqRef, el MOV de un plate que ya está en EXR, un turntable) sale como `Bin only` en vez de en rojo, y se importa al bin del shot. También lo podés elegir a mano."
+        },
+        {
+          "kind": "improved",
+          "text": "Al importar varios shots juntos, uno que no tiene nada para el timeline se saltea con un aviso. Antes frenaba el import de todos."
+        },
+        {
+          "kind": "new",
+          "text": "En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z."
+        },
+        {
+          "kind": "new",
+          "text": "El Flow Panel y el panel Flow | S3 trabajan también con los proyectos que están en ShotSync: Flow Pull, los estados con su nota, Shot Info, Modify Shot, Shot Priority, Thumbnail, Reveal in Flow y Triple Check. Si en tu computadora tenés PipeSync y ShotSync, cada proyecto usa la app que lo tiene.",
+          "edition": [
+            "client"
+          ]
+        },
+        {
+          "kind": "fixed",
+          "text": "Flow Pull vuelve a mostrar los publish del equipo si tenés ShotSync instalado pero trabajás con PipeSync. Desde la versión anterior podía comparar contra datos de hacía días.",
+          "edition": [
+            "studio"
+          ]
+        },
+        {
+          "kind": "fixed",
+          "text": "Usar PipeSync y Nuke Studio en la misma computadora ya no te cierra la sesión de ShotSync.",
+          "edition": [
+            "studio"
+          ]
+        },
+        {
+          "kind": "new",
+          "text": "El Projects Panel te avisa si está usando datos viejos: de qué app son, de cuándo, y qué hacer para actualizarlos."
+        },
+        {
+          "kind": "improved",
+          "text": "Con ShotSync 1.11, Flow Pull actualiza los datos antes de comparar, aunque ShotSync esté cerrado. Si no puede, corre igual y te dice de cuándo son."
+        },
+        {
+          "kind": "improved",
+          "text": "Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar."
+        },
+        {
+          "kind": "improved",
+          "text": "Flow Pull termina antes: en un timeline de 100 clips, casi 3 segundos menos."
+        },
+        {
+          "kind": "improved",
+          "text": "Nuke Studio ya no da un tirón por segundo cuando la máquina está ocupada con otra cosa (una compilación, un render): la barra de estado dejó de frenar la interfaz mientras consulta al Frame Server."
+        },
+        {
+          "kind": "fixed",
+          "text": "Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`."
+        },
+        {
+          "kind": "fixed",
+          "text": "Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel."
+        },
+        {
+          "kind": "fixed",
+          "text": "Shot Info muestra la hora correcta en las notas que vienen de ShotSync: antes salían tres horas adelantadas."
+        },
+        {
+          "kind": "fixed",
+          "text": "Si mandás una nota con el clip en una versión anterior, Shot Info la muestra sólo en esa versión. Antes aparecía también en la última."
+        },
+        {
+          "kind": "fixed",
+          "text": "Una nota mandada desde el Flow Panel ya no aparece dos veces en ShotSync y en Shot Info después de sincronizar."
+        },
+        {
+          "kind": "fixed",
+          "text": "Modify Shot ya no crea una segunda task Comp cuando la del shot está escrita en minúsculas."
+        },
+        {
+          "kind": "fixed",
+          "text": "Modify Shot conserva los reviewers que la ventana no muestra. Antes, al aceptar, los quitaba."
+        },
+        {
+          "kind": "fixed",
+          "text": "Modify Shot muestra apagado, con el motivo, al reviewer que tu usuario no puede asignar en ese proyecto. Antes lo podías tildar y parecía guardado."
+        },
+        {
+          "kind": "fixed",
+          "text": "Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro."
+        },
+        {
+          "kind": "fixed",
+          "text": "Si abrís un segundo Bulk Import con otro abierto, quedan los dos. Antes se cerraban ambos."
+        },
+        {
+          "kind": "fixed",
+          "text": "Después de importar dos shots seguidos, Ctrl+Z deshace los dos, uno por vez. Antes, tras deshacer el segundo, había que apretarlo varias veces más para llegar al primero."
+        },
+        {
+          "kind": "fixed",
+          "text": "Import Shot ya no dice que un shot existe cuando el que está en el timeline sólo empieza con el mismo nombre."
+        },
+        {
+          "kind": "fixed",
+          "text": "`Create New Track`, `Create v000` y Compare Versions ya no despegan los efectos de sus clips al agregar un track."
+        },
+        {
+          "kind": "fixed",
+          "text": "El clic derecho del timeline ya no repite `Trim In to Playhead` y `Trim Out to Playhead` cada vez que usás `Trim In` o `Trim Out` del Edit Panel."
+        },
+        {
+          "kind": "fixed",
+          "text": "`Check Frames` ya no suma un menú `Herramientas` a la barra de menús de Nuke Studio cada vez que lo usás."
+        }
+      ],
+      "date": "2026-12-22"
+    },
+    {
       "version": "4.031",
       "items": [
         {
