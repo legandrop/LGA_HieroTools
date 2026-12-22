@@ -997,7 +997,16 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
         mod = _load_module("open_path_sp", S3_DIR / "LGA_NKS_PipeSync_OpenPath.py")
         with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.find_shotsync_binary", return_value=r"C:\Portable\LGA_ShotSync\ShotSync.exe"):
             cmd = mod.build_pipesync_cmd(r"T:\VFX-PROJA\101\PROJA_101_010_WAN")
-        self.assertEqual(cmd, [r"C:\Portable\LGA_ShotSync\ShotSync.exe", "--path", r"T:\VFX-PROJA\101\PROJA_101_010_WAN"])
+        self.assertEqual(
+            cmd,
+            [
+                r"C:\Portable\LGA_ShotSync\ShotSync.exe",
+                "--path",
+                r"T:\VFX-PROJA\101\PROJA_101_010_WAN",
+                "--context",
+                "studio",
+            ],
+        )
 
     def test_assign_and_clear_assignees_shotsync(self):
         assign_mod = _load_module("assign_sp", ASSIGN_DIR / "LGA_NKS_Flow_Assign_Assignee.py")

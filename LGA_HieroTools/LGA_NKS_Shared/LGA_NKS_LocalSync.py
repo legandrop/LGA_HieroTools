@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_LocalSync v1.01 | Lega
+  LGA_NKS_LocalSync v1.02 | Lega
 
   Que la base local de ShotSync esté al día antes de leerla.
 
@@ -27,6 +27,7 @@ ____________________________________________________________________
   y una operación ya empezada termina con la app con la que empezó
   (project_scope() de LGA_NKS_ProjectBackend).
 
+  v1.02: ShotSync se abre con el lado también en `--context`.
   v1.01: A una ShotSync anterior a la 1.11 se le pregunta cada vez: la respuesta
          dice si perdió la sesión, y abierta sin sesión no se actualiza.
 
@@ -516,7 +517,11 @@ def open_shotsync(context=None):
     if not exe:
         return False
     try:
-        subprocess.Popen([exe], env=dict(os.environ, SHOTSYNC_CONTEXT=context))
+        # El lado va dos veces: hasta la 1.11 la ventana sólo mira la variable, y desde
+        # la 1.12 sólo el argumento.
+        subprocess.Popen(
+            [exe, "--context", context], env=dict(os.environ, SHOTSYNC_CONTEXT=context)
+        )
     except OSError:
         return False
     from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtWidgets

@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSync_OpenPath v1.03 | Lega
+  LGA_NKS_PipeSync_OpenPath v1.04 | Lega
 
   Abre la carpeta del shot seleccionado en PipeSync usando CLI (--path).
   Extrae la ruta del shot tomando las primeras 4 partes: unidad/proyecto/grupo/shot.
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
+  v1.04: ShotSync se abre con el lado también en `--context`.
   v1.03: En client abre la app que tiene el proyecto, del lado client. Si no
          se puede, lo dice: antes quedaba solo en el log.
   v1.02: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -250,7 +251,7 @@ def build_pipesync_cmd(shot_path):
             shotsync_exe = find_shotsync_binary(context=get_context_mode())
             if shotsync_exe:
                 debug_print(f"Usando ejecutable ShotSync: {shotsync_exe}")
-                return [shotsync_exe, "--path", shot_path]
+                return [shotsync_exe, "--path", shot_path, "--context", get_context_mode()]
             debug_print("No se encontro ejecutable ShotSync para --path.", level="warning")
             return None
         if is_client_context() and sys.platform != "darwin":
@@ -316,7 +317,8 @@ def main():
 
         debug_print(f"Ejecutando: {' '.join(cmd)}")
 
-        # El mismo ejecutable sirve para los dos lados: el lado va en el entorno.
+        # El mismo ejecutable sirve para los dos lados: el lado va en el entorno. A ShotSync,
+        # además, en `--context`: desde la 1.12 su ventana ya no mira la variable.
         mode = get_context_mode()
         env = dict(os.environ, PIPESYNC_CONTEXT=mode, SHOTSYNC_CONTEXT=mode)
         try:

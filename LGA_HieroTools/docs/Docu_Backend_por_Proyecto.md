@@ -78,6 +78,11 @@ Son tres frenos, y cada uno alcanza por sí solo:
    client hecho con el ejecutable del estudio lo atiende el estudio: el lado va siempre
    también en la variable `SHOTSYNC_CONTEXT`.
 
+Al abrir la **ventana** de ShotSync (`open_shotsync()` y `LGA_NKS_PipeSync_OpenPath`) el lado
+también va dos veces. Hasta la 1.11 la ventana sólo mira la variable y saltea `--context`;
+desde la 1.12 mira el argumento y no la variable, que se hereda de quien abrió Nuke Studio. A
+PipeSync no se le pasa: no conoce ese argumento.
+
 El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 
 ## Qué hace cada tool con un proyecto de ShotSync en client
@@ -92,7 +97,7 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 | Shot Priority, Thumbnail, Reveal in Flow | Igual que siempre, contra ShotSync |
 | Slate Frame, Submission Note | Sólo existen en studio |
 | Triple Check | Un chequeo por app: cada proyecto se compara con su servidor y con las claves de Wasabi de esa app |
-| Abrir el plano en la app (`LGA_NKS_PipeSync_OpenPath`) | Abre ShotSync Client. La publicada (1.10) no lee `--context` con `--path`: el lado va en el entorno |
+| Abrir el plano en la app (`LGA_NKS_PipeSync_OpenPath`) | Abre ShotSync del lado client |
 | FileManagerS3, Download, Upload | Los resuelve FileManagerS3, que elige con la misma regla |
 | Assignee Panel | Deshabilitado, igual que con PipeSync Client |
 | Import Shot | La última versión de CG sale de la base del proyecto |

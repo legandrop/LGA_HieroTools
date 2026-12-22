@@ -9,6 +9,7 @@ import ast
 import sys
 import threading
 import time
+import types
 import unittest
 from datetime import datetime
 from pathlib import Path
@@ -539,6 +540,23 @@ class ClientTests(unittest.TestCase):
             cli, _data = self.collect(pc)
             self.assertEqual(cli.calls, [])
             self.assertIsNone(local_sync.panel_notice())
+
+
+class OpenShotSyncTests(unittest.TestCase):
+    def test_la_abre_diciendole_el_lado_en_el_argumento_y_en_la_variable(self):
+        # Hasta la 1.11 la ventana sólo mira la variable; desde la 1.12, el argumento.
+        name = "LGA_NKS_Shared.LGA_QtAdapter_HieroTools"
+        adapter = types.ModuleType(name)
+        adapter.QtCore = adapter.QtWidgets = mock.MagicMock()
+        for context in ("studio", "client"):
+            with self.subTest(context=context), \
+                 mock.patch.dict(sys.modules, {name: adapter}), \
+                 mock.patch.object(local_sync._state, "opened_for", None), \
+                 mock.patch.object(local_sync, "find_shotsync_binary", lambda context: "ShotSync.exe"), \
+                 mock.patch("subprocess.Popen") as popen:
+                self.assertTrue(local_sync.open_shotsync(context))
+                self.assertEqual(popen.call_args[0][0], ["ShotSync.exe", "--context", context])
+                self.assertEqual(popen.call_args[1]["env"]["SHOTSYNC_CONTEXT"], context)
 
 
 class QtTestCase(unittest.TestCase):

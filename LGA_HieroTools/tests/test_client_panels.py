@@ -342,6 +342,23 @@ class PanelS3(TwoAppsTest):
                 command = module.build_pipesync_cmd("N:/VFX-%s/010/x" % project)
             self.assertEqual(Path(command[0]), self.pc.folder(app) / exe)
 
+    def test_abrir_el_shot_le_dice_el_lado_a_shotsync_en_el_argumento_y_en_la_variable(self):
+        # Hasta la 1.11 la ventana de ShotSync sólo mira la variable; desde la 1.12, el argumento.
+        # PipeSync no conoce el argumento.
+        module = self.load("LGA_NKS_PipeSync_OpenPath")
+        for project, side in (("PROJA", []), ("PROJB", ["--context", "client"])):
+            shot = "N:/VFX-%s/010/%s_010_0010" % (project, project)
+            clip = mock.MagicMock()
+            clip.source().mediaSource().fileinfos.return_value = [
+                mock.Mock(filename=lambda: shot + "/Comp/2_review/%s_010_0010_comp_v001.mov" % project)
+            ]
+            with self.subTest(project=project), \
+                 mock.patch.object(module, "get_clip_to_process", return_value=clip), \
+                 mock.patch("subprocess.Popen") as popen:
+                module.main()
+                self.assertEqual(popen.call_args[0][0][1:], ["--path", shot] + side)
+                self.assertEqual(popen.call_args[1]["env"]["SHOTSYNC_CONTEXT"], "client")
+
     def test_triple_check_compara_cada_proyecto_con_su_servidor(self):
         module = self.load("LGA_NKS_Flow_TripleCheck")
         seen = []
