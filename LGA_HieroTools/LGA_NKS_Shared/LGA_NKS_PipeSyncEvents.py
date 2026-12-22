@@ -24,7 +24,7 @@ ____________________________________________________________________
   include/pipesync/ExternalEventProtocol.h (repo LGA_PipeSync_2).
 
   v1.02: is_app_open(), para saber si la app esta abierta sin mandarle nada.
-  v1.01: Canal ShotSync_Events_Client para los proyectos de ShotSync Client.
+  v1.01: Canal ShotSync_Events_Client para los proyectos client de ShotSync.
   v1.00: Primera version. Evento task_status.
 ____________________________________________________________________
 """

@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPreflight v1.03 | Lega
+  LGA_NKS_PipeSyncPreflight v1.04 | Lega
 
   Preflight checks para integración HieroTools <-> PipeSync / ShotSync.
   Centraliza validaciones visibles para Pull/Push y utilidades de identidad
   del usuario en el perfil normal de PipeSync.
 
+  v1.04: En client, el ejecutable es el de la base que se lee.
   v1.03: En client valida la ShotSync client y la misma base con la que se
          eligio la app del proyecto.
   v1.02: El chequeo de un Pull en ShotSync usa get_session_snapshot(): ya no
@@ -75,21 +76,21 @@ def _build_shotsync_state(require_remote_session=False):
     try:
         from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
             ShotSyncCliError,
-            find_shotsync_binary,
+            find_shotsync_for_data,
             get_session_info,
             get_session_snapshot,
         )
     except ImportError:
         from LGA_NKS_ShotSyncCli import (
             ShotSyncCliError,
-            find_shotsync_binary,
+            find_shotsync_for_data,
             get_session_info,
             get_session_snapshot,
         )
 
     context_mode = get_context_mode()
     is_client = context_mode == MODE_CLIENT
-    exe_path = find_shotsync_binary(context=context_mode)
+    exe_path = find_shotsync_for_data(context=context_mode)
     session_info = None
     session_error = ""
     if exe_path:

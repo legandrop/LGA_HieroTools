@@ -3,7 +3,7 @@
 ## Por qué existe
 
 Los proyectos client se reparten entre dos servidores: unos siguen en Flow, con
-PipeSync Client, y otros están en ShotSync, con ShotSync Client. En una misma PC
+PipeSync Client, y otros están en ShotSync. En una misma PC
 pueden estar las dos apps, cada una con su base local, sus claves y su servidor.
 
 **Los ids se repiten entre los dos servidores.** La task 412 existe en los dos y es
@@ -27,11 +27,34 @@ La aplica `resolve_project_backend()`, y es la misma que usa FileManagerS3:
    (`Wasabi.ProjectBucketOverrides` del perfil).
 4. Si no se puede saber, **no se escribe nada y se avisa** con el motivo.
 
-Dónde se busca cada app: el registro compartido (`%APPDATA%/LGA/ShotSyncClient.json` o
-`PipeSyncClient.json`, campos `executable` e `installPath`) y después las carpetas de
-instalación conocidas. En Windows la base client vive en `cacheClient`, al lado del
-ejecutable; por eso en client hay que llamar a la ShotSync registrada como client y no
-a la del estudio.
+PipeSync Client se busca en el registro compartido (`%APPDATA%/LGA/PipeSyncClient.json`,
+campos `executable` e `installPath`) y después en su carpeta de instalación.
+
+## Una sola ShotSync
+
+ShotSync es un solo programa para studio y client, y el lado se lo dice `--context`. La que
+se usa en client es la misma que en studio: la de `ShotSync.json` o la de la carpeta de
+instalación. En Windows cada ejecutable tiene su base client al lado, en `cacheClient`; en
+macOS la base es una sola.
+
+Hasta la 1.11 había además otra instalación para el lado client. Va última en la lista:
+
+| En la PC | Qué base se lee | Qué ventana se abre |
+|---|---|---|
+| Sólo ShotSync | La suya | ShotSync |
+| Las dos, y la aparte sin proyectos | La de ShotSync | ShotSync |
+| Las dos, y sólo la aparte tiene proyectos | La de la aparte, hasta que ShotSync baje los suyos | ShotSync |
+| Las dos, y ShotSync es la 1.12 o posterior | La de ShotSync, siempre | ShotSync |
+| Sólo la aparte | La de la aparte | La aparte |
+
+- **La base y el ejecutable que la sincroniza salen de la misma instalación**
+  (`find_shotsync_for_data()`). Tomarlos por separado sincronizaría una base y leería otra.
+- **Que `ShotSync.exe` esté en la PC no dice que se use en client.** Con PipeSync Client al
+  lado, ShotSync cuenta como app client sólo si ya tiene base client, si está
+  `ShotSyncClient.json` (la app lo crea al abrirse en client) o si está la instalación
+  aparte. Si contara siempre, a quien trabaja en client sólo con PipeSync le quedaría en
+  duda todo proyecto que no esté en su base, y no podría escribir.
+- En macOS las dos instalaciones comparten la base: se usa la última que se abrió en client.
 
 Una base que existe pero no se pudo leer podría tener el proyecto: hay duda si la otra app
 no lo tiene, o si la ilegible le tiene un bucket cargado. Una app recién instalada, sin su
@@ -89,9 +112,9 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 
 | Tool | Qué hace |
 |---|---|
-| Flow Pull | Pone al día la base de ShotSync Client y la lee. La app sale del proyecto de la mayoría de los clips del timeline |
+| Flow Pull | Pone al día la base client de ShotSync y la lee. La app sale del proyecto de la mayoría de los clips del timeline |
 | Botones de estado (Push) | Estado de la task, estado de la versión, nota e imágenes a ShotSync. Con clips de dos apps, cada clip va a la suya |
-| Shot Info | Lee la base de ShotSync Client y pide ahí los adjuntos de las notas |
+| Shot Info | Lee la base client de ShotSync y pide ahí los adjuntos de las notas |
 | Create Shot | No se puede: los planos entran por la importación del BID en ShotSync. Si el plano ya existe, abre Modify Shot |
 | Modify Shot | Estado y reviewers de las tasks (los que el usuario ve en el proyecto), prioridad y miniatura. Apagados, con el motivo a la vista: estado del plano, descripción y lista de tasks |
 | Shot Priority, Thumbnail, Reveal in Flow | Igual que siempre, contra ShotSync |
@@ -125,14 +148,15 @@ de `project.inspect`.
   no acepta la `Z` antes de Python 3.11 (Nuke 15): hay que cambiarla por `+00:00`.
 - **Disco:** en client el trabajo está en `N:`. Sin `AltTPath` en el perfil se usa `N:\`,
   nunca `T:\`.
-- **`ShotSync_Client.exe` no se nombra en el código.** La carpeta instalada trae también
-  `ShotSync.exe`, que sirve para los dos lados, y el registro dice cuál usar.
+- **La instalación aparte no se le nombra a la persona.** En los textos hay una sola app,
+  `ShotSync`. Si hace falta decir el lado, se dice «the Client side».
 
 ## Pruebas
 
 - `LGA_HieroTools/tests/client_pc.py`: una PC simulada con las dos apps client, sin tocar
   las instalaciones reales.
-- `LGA_HieroTools/tests/test_project_backend.py`: la regla, el alcance y la memoria.
+- `LGA_HieroTools/tests/test_project_backend.py`: la regla, el alcance, la memoria y qué
+  ShotSync se usa (`UnaSolaShotSync`).
 - `LGA_HieroTools/tests/test_client_panels.py`: de punta a punta. Se reemplaza el proceso
   que se lanza y se mira a qué servidor salió cada cosa, con los ids repetidos a propósito.
 
@@ -143,14 +167,15 @@ de `project.inspect`.
   `resolve_timeline_backend()`, `project_scope()`, `in_project_scope()`,
   `current_target()`, `scoped_backend()`, `client_backend()`, `client_apps()`, `client_db_path()`,
   `both_client_apps_present()`, `write_blocker()`, `by_project()`,
-  `not_allowed_reason()`, `not_written_message()`.
+  `not_allowed_reason()`, `not_written_message()`, `shotsync_projects()`,
+  `_build_shotsync()`, `_pick_shotsync()`, `_replaces_client_edition()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_project_backend`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`: `get_backend_mode()`,
   `get_configured_backend_mode()`, `get_pipesync_profile_folder()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`: `get_pipesync_db_path()`,
   `get_alt_work_root()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ShotSyncCli.py`: `find_shotsync_binary()`,
-  `get_shotsync_registry_path()`, `_check_can_write()`, `_run_shotsync_process()`,
+  `find_shotsync_for_data()`, `get_shotsync_binary_candidates()`, `get_shotsync_registry_path()`, `_check_can_write()`, `_run_shotsync_process()`,
   `run_command()`, `upload_file()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPreflight.py`: `validate_pull_preflight()`,
   `validate_push_preflight()`.

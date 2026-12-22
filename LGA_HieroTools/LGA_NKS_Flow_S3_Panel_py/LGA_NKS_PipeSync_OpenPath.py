@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSync_OpenPath v1.04 | Lega
+  LGA_NKS_PipeSync_OpenPath v1.05 | Lega
 
   Abre la carpeta del shot seleccionado en PipeSync usando CLI (--path).
   Extrae la ruta del shot tomando las primeras 4 partes: unidad/proyecto/grupo/shot.
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
+  v1.05: En client abre la misma ShotSync que en studio, del otro lado.
   v1.04: ShotSync se abre con el lado también en `--context`.
   v1.03: En client abre la app que tiene el proyecto, del lado client. Si no
          se puede, lo dice: antes quedaba solo en el log.

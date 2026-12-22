@@ -47,7 +47,7 @@ Current persisted settings:
 
 "Flow" below stands for the server of each project: Flow Production Tracking for
 PipeSync projects, ShotSync for the projects that live there. In Client every
-project uses the app that has it, PipeSync Client or ShotSync Client, and nothing
+project uses the app that has it, PipeSync Client or ShotSync, and nothing
 is written when that is not clear. In a Client project in ShotSync, shots can't be
 created from Hiero, and Modify Shot leaves the shot status, the description and the
 list of tasks as they are.

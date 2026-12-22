@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_LocalSync v1.02 | Lega
+  LGA_NKS_LocalSync v1.03 | Lega
 
   Que la base local de ShotSync esté al día antes de leerla.
 
@@ -27,6 +27,9 @@ ____________________________________________________________________
   y una operación ya empezada termina con la app con la que empezó
   (project_scope() de LGA_NKS_ProjectBackend).
 
+  v1.03: En client, con las dos apps en la PC, el aviso sale sólo si algún proyecto
+         de la lista depende de ShotSync, y lo nombra. A quien usa ShotSync también
+         en studio le dice de qué lado falta ingresar.
   v1.02: ShotSync se abre con el lado también en `--context`.
   v1.01: A una ShotSync anterior a la 1.11 se le pregunta cada vez: la respuesta
          dice si perdió la sesión, y abierta sin sesión no se actualiza.
@@ -51,13 +54,13 @@ try:
     import LGA_NKS_ContextProfile as _ctx
     from LGA_NKS_PipeSyncEvents import is_app_open
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-    from LGA_NKS_ProjectBackend import client_apps
+    from LGA_NKS_ProjectBackend import client_apps, shotsync_projects
     from LGA_NKS_ShotSyncCli import ShotSyncCliError, find_shotsync_binary, sync_local_db
 except ImportError:
     from LGA_NKS_Shared import LGA_NKS_ContextProfile as _ctx
     from LGA_NKS_Shared.LGA_NKS_PipeSyncEvents import is_app_open
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-    from LGA_NKS_Shared.LGA_NKS_ProjectBackend import client_apps
+    from LGA_NKS_Shared.LGA_NKS_ProjectBackend import client_apps, shotsync_projects
     from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
         ShotSyncCliError,
         find_shotsync_binary,
@@ -431,16 +434,52 @@ def when_text(epoch, now=None):
     return "%s %d, %s" % (_MONTHS[moment.month - 1], moment.day, clock)
 
 
+def _names_side(context):
+    """True si hay que decir de qué lado de ShotSync se habla.
+
+    Quien la usa también en studio ya ingresó ahí: «no ingresaste» le mentiría.
+    A quien trabaja sólo en client, el lado no le dice nada.
+    """
+    return context == _ctx.MODE_CLIENT and _ctx._has_local_shotsync_db()
+
+
+def _missing_text(projects):
+    """`PROJA is not in PipeSync Client.`, con tres nombres como mucho."""
+    names = ", ".join(projects[:3])
+    if len(projects) > 3:
+        names += " and %d more" % (len(projects) - 3)
+    return "%s %s not in PipeSync Client." % (names, "is" if len(projects) == 1 else "are")
+
+
+def _unknown_sentences(projects, data, notice):
+    """El aviso cuando un proyecto de la lista no está en ninguna de las dos apps."""
+    if data.error != "not_signed_in":
+        return (_missing_text(projects),) + notice.sentences
+    return (
+        _missing_text(projects),
+        "If %s in ShotSync, sign in there%s."
+        % (
+            "it is" if len(projects) == 1 else "they are",
+            " on the Client side" if _names_side(data.context) else "",
+        ),
+    )
+
+
 def _describe(data, backend, updating):
     """Notice de una base que no está al día, o None si no hay nada que decir."""
     chosen = _ctx.get_chosen_backend() if data.context == _ctx.MODE_STUDIO else ""
     error = data.error
     reason = _REASONS.get(error, _REASON_DEFAULT)
+    names_side = _names_side(data.context)
+    if names_side and error == "not_signed_in":
+        reason = "Sign in to ShotSync on the Client side to update it."
     actions = ["open_shotsync"] if error in _FIXED_IN_THE_APP else []
 
     if backend == SHOTSYNC:
         if data.shotsync_at is None:
-            lead = "ShotSync has no data on this computer yet."
+            lead = "ShotSync has no %s on this computer yet." % (
+                "Client data" if names_side else "data"
+            )
         else:
             lead = "ShotSync data is from %s." % when_text(data.shotsync_at)
         if updating:
@@ -473,15 +512,31 @@ def _describe(data, backend, updating):
     return None
 
 
-def panel_notice(context=None):
-    """El aviso del Projects Panel, o None si se está leyendo la base al día."""
+def panel_notice(context=None, projects=()):
+    """El aviso del Projects Panel, o None si se está leyendo la base al día.
+
+    `projects` son los que muestra el panel. Sólo cuentan en client con las dos
+    apps en la PC: si ninguno depende de ShotSync, no hay nada que avisar.
+    """
     context = context or _ctx.get_context_mode()
     data = _state.data.get(context)
     if data is None:
         return None
     if context == _ctx.MODE_CLIENT:
         # Con las dos apps cada proyecto lee la suya: el aviso es de ShotSync.
-        return _describe(data, SHOTSYNC, False) if uses_shotsync(context) else None
+        if not uses_shotsync(context):
+            return None
+        notice = _describe(data, SHOTSYNC, False)
+        if notice is None or not client_apps()[PIPESYNC].installed:
+            return notice
+        from_shotsync, unknown = shotsync_projects(projects)
+        if from_shotsync:
+            return notice
+        # Un proyecto que no está en ninguna base puede ser de ShotSync, pero sólo
+        # mientras ShotSync no haya bajado los suyos.
+        if not unknown or data.shotsync_at is not None or data.error == "no_projects":
+            return None
+        return notice._replace(sentences=_unknown_sentences(unknown, data, notice))
     return _describe(data, _ctx.get_configured_backend_mode(), False)
 
 

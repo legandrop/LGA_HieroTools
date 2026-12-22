@@ -53,6 +53,14 @@ cuenta como que no hay.
   lista: qué base, de cuándo es, el motivo en palabras y qué hacer (`Open ShotSync`, `Use
   PipeSync` o `Use ShotSync`). El código de error queda en el log del panel.
 - Al volver a Hiero después de `Open ShotSync` se reintenta solo.
+- **En client, con PipeSync Client también en la PC, el aviso sale sólo si importa:** si algún
+  proyecto de la lista es de ShotSync, o si alguno no está en ninguna de las dos bases y
+  ShotSync todavía no bajó nada. En ese caso lo nombra: `PROJB is not in PipeSync Client. If it
+  is in ShotSync, sign in there on the Client side.` Antes salía siempre, también con la lista
+  llena de proyectos de PipeSync.
+- **El lado se nombra sólo a quien usa ShotSync también en studio** (`_names_side()`). Esa persona
+  ya ingresó ahí, y «You are not signed in to ShotSync» le decía algo falso. A quien trabaja
+  sólo en client no se le nombra.
 - Un Pull corre siempre. Si comparó contra datos viejos, lo dice abajo de la tabla y en los
   carteles `No Changes` y `Shots not found`.
 - El botón PipeSync | ShotSync sale sólo si en la PC están las bases de las dos.
@@ -93,19 +101,22 @@ ingresara a ShotSync.
 ## Referencias técnicas
 
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_LocalSync.py`: `request_update()`, `needs_update()`,
-  `uses_shotsync()`, `panel_notice()`, `data_note()`, `on_update()`, `is_updating()`,
+  `uses_shotsync()`, `panel_notice()`, `_unknown_sentences()`, `_names_side()`, `data_note()`, `on_update()`, `is_updating()`,
   `known()`, `open_shotsync()`, `_bring_up_to_date()`, `_look()`, `_apply()`.
   Import: `from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`: `get_configured_backend_mode()`,
   `get_chosen_backend()`, `get_preferred_backend()`, `can_choose_backend()`,
   `write_backend_mode()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py`: `scoped_backend()`,
-  `project_scope()`.
+  `project_scope()`, `shotsync_projects()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ShotSyncCli.py`: `sync_local_db()`, `run_command()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncEvents.py`: `is_app_open()`.
 - `LGA_HieroTools/LGA_NKS_Projects_Panel.py`: `_scan()`, `_on_local_data_updated()`,
   `_refresh_data_notice()`, `set_info_text()`, `on_open_shotsync_clicked()`,
   `on_use_other_app_clicked()`.
+- `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_ScanManager.py`: `on_scan_finished()` anota de
+  qué contexto es la lista (`panel._listed_context`). Recién cambiado el contexto, la que se ve es
+  la del otro y no sirve para decidir el aviso.
 - `LGA_HieroTools/LGA_NKS_Projects_Panel_py/LGA_NKS_UIManager.py`: `_build_data_notice()`,
   `DATA_NOTICE_BUTTONS`.
 - `LGA_HieroTools/LGA_NKS_Flow_Panel.py`: `pull_when_updated()`.

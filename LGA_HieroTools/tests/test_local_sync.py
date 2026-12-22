@@ -491,9 +491,28 @@ class ProjectsPanelTests(unittest.TestCase):
                 self.assertIn("_refresh_backend_toggle", called)
                 self.assertIn("_refresh_data_notice", called)
 
+    def test_recien_cambiado_el_contexto_la_lista_del_otro_no_cuenta(self):
+        method = panel_method(
+            "LGA_NKS_Projects_Panel.py", "_refresh_data_notice",
+            {"local_sync": local_sync, "get_context_mode": lambda: "client"},
+        )
+        panel = mock.MagicMock(proyectos_encontrados=[{"vfx_folder": "VFX-PROJA"}])
+        for listed, projects in (("studio", []), (None, []), ("client", ["VFX-PROJA"])):
+            with self.subTest(listed=listed), \
+                 mock.patch.object(local_sync, "panel_notice", return_value=None) as notice:
+                panel._listed_context = listed
+                method(panel)
+                notice.assert_called_once_with(projects=projects)
+
 
 class ClientTests(unittest.TestCase):
     """En client cada proyecto tiene su app: ShotSync se pone al día y nunca se cambia de base."""
+
+    def setUp(self):
+        self.studio = False  # si en esta PC ShotSync se usa también en studio
+        patch = mock.patch.object(local_sync._ctx, "_has_local_shotsync_db", lambda: self.studio)
+        patch.start()
+        self.addCleanup(patch.stop)
 
     def collect(self, pc, answer=""):
         cli = studio_pc.FakeShotSync(pc.db_path(project_backend.SHOTSYNC))
@@ -526,13 +545,67 @@ class ClientTests(unittest.TestCase):
             pc.refresh()
             target = project_backend.resolve_project_backend("PROJA")
             self.assertEqual((target.backend, target.certain), (SHOTSYNC, True))
-            notice = local_sync.panel_notice()
+            notice = local_sync.panel_notice(projects=["VFX-PROJA", "VFX-PROJB"])
             self.assertIn("ShotSync data is from", notice.text)
             self.assertEqual(notice.actions, ("open_shotsync",))
             self.assertIn("not signed in", local_sync.data_note(target))
             # El otro proyecto lee su base, que no tiene nada que ver con esto.
             other = project_backend.resolve_project_backend("PROJB")
             self.assertEqual(local_sync.data_note(other), "")
+
+    def without_session(self, pc, projects=(), studio=False):
+        """El aviso con PipeSync Client al dia y ShotSync sin ingresar en client."""
+        pc.install(project_backend.PIPESYNC, projects=["PROJB"])
+        pc.install(project_backend.SHOTSYNC)
+        self.collect(pc, "not_signed_in")
+        pc.refresh()
+        self.studio = studio
+        return local_sync.panel_notice(projects=projects)
+
+    def test_si_nada_de_la_lista_depende_de_shotsync_no_se_avisa(self):
+        with ClientPC() as pc:
+            self.assertIsNone(self.without_session(pc, ["VFX-PROJB"], studio=True))
+            self.assertIsNone(local_sync.panel_notice())  # todavia sin lista
+
+    def test_un_proyecto_que_no_esta_en_ninguna_app_se_nombra(self):
+        with ClientPC() as pc:
+            notice = self.without_session(pc, ["VFX-PROJB", "VFX-PROJZ"], studio=True)
+            self.assertEqual(
+                notice.sentences,
+                (
+                    "PROJZ is not in PipeSync Client.",
+                    "If it is in ShotSync, sign in there on the Client side.",
+                ),
+            )
+            self.assertEqual(notice.actions, ("open_shotsync",))
+            self.assertNotIn("PROJB", notice.text)
+
+    def test_a_quien_no_usa_studio_no_se_le_nombra_el_lado(self):
+        with ClientPC() as pc:
+            notice = self.without_session(pc, ["PROJZ"])
+            self.assertIn("If it is in ShotSync, sign in there.", notice.sentences)
+
+    def test_solo_con_shotsync_se_avisa_aunque_la_lista_este_vacia(self):
+        with ClientPC() as pc:
+            pc.install(project_backend.SHOTSYNC)
+            self.collect(pc, "not_signed_in")
+            self.assertIn("no data", local_sync.panel_notice().text)
+
+    def test_con_los_proyectos_de_shotsync_bajados_uno_ajeno_no_molesta(self):
+        with ClientPC() as pc:
+            pc.install(project_backend.PIPESYNC, projects=["PROJB"])
+            pc.install(project_backend.SHOTSYNC, projects=["PROJA"])
+            write_base(pc.db_path(project_backend.SHOTSYNC), 3 * DAY, ["PROJA"])
+            self.collect(pc, "not_signed_in")
+            pc.refresh()
+            self.assertIsNone(local_sync.panel_notice(projects=["PROJB", "PROJZ"]))
+            self.assertIsNotNone(local_sync.panel_notice(projects=["PROJA"]))
+
+    def test_varios_proyectos_sin_app(self):
+        self.assertEqual(
+            local_sync._missing_text(["PROJA", "PROJB", "PROJC", "PROJD"]),
+            "PROJA, PROJB, PROJC and 1 more are not in PipeSync Client.",
+        )
 
     def test_solo_con_pipesync_client_no_se_pide_nada(self):
         with ClientPC() as pc:

@@ -2,11 +2,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectBackend v1.01 | Lega
+  LGA_NKS_ProjectBackend v1.02 | Lega
 
   En contexto client, con qué app se trabaja cada proyecto: PipeSync Client o
-  ShotSync Client. En una misma PC pueden estar las dos, cada una con sus
-  proyectos, su base local, sus claves y su servidor.
+  ShotSync. En una misma PC pueden estar las dos, cada una con sus proyectos, su
+  base local, sus claves y su servidor.
 
   La regla (la misma que usa FileManager S3):
     1. Si en la PC hay una sola de las dos apps, es ésa.
@@ -28,6 +28,10 @@ ____________________________________________________________________
   operación (el botón del Projects Panel, o ShotSync que no se pudo poner al
   día), esa operación termina con la que empezó.
 
+  v1.02: Hay una sola ShotSync para studio y client. Su base client se busca al
+         lado de ella; la de la edición aparte de hasta la 1.11 se lee sólo si
+         la única todavía no tiene proyectos. shotsync_projects(): cuáles de
+         varios proyectos dependen de ShotSync.
   v1.01: El alcance vale también en studio (scoped_backend), donde ahora la app
          puede cambiar sola en medio de una operación.
   v1.00: Versión inicial.
@@ -75,19 +79,10 @@ _APPS = {
         "mac_bundle": "LGA PipeSync Client.app",
     },
     SHOTSYNC: {
-        "label": "ShotSync Client",
+        # Una sola app para los dos lados: dónde está lo sabe LGA_NKS_ShotSyncCli.
+        "label": "ShotSync",
         "profile": "ShotSyncClient",
         "env_db": "LGA_SHOTSYNC_DB_CLIENT",
-        "registry": ("ShotSyncClient", "LGA ShotSync Client"),
-        # Una ShotSync corrida desde su repo no se registra: por eso las dos últimas.
-        "win_roots": (
-            "C:/Portable/LGA/ShotSync_Client",
-            "C:/Portable/LGA_ShotSync",
-            "C:/Portable/LGA_PipeSync_2",
-        ),
-        # La carpeta instalada trae ShotSync.exe, que sirve para los dos lados.
-        "win_exes": ("ShotSync.exe",),
-        "mac_bundle": "LGA ShotSync Client.app",
     },
 }
 
@@ -218,8 +213,103 @@ def _read_projects(db_path):
     return projects
 
 
-def _build_app(backend):
-    spec = _APPS[backend]
+def _cli():
+    try:
+        import LGA_NKS_ShotSyncCli as cli
+    except ImportError:
+        from LGA_NKS_Shared import LGA_NKS_ShotSyncCli as cli
+    return cli
+
+
+def _shotsync_client_db(exe):
+    """La base client que usa ese ejecutable. En Windows vive en su carpeta."""
+    profile = _APPS[SHOTSYNC]["profile"]
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Caches" / "LGA" / profile / DB_FILENAME
+    if sys.platform != "win32":
+        return Path.home() / ".cache" / "LGA" / profile / DB_FILENAME
+    root = Path(exe).parent
+    if root.name.lower() == "build":
+        root = root.parent  # corrida desde su repo
+    return root / "cacheClient" / DB_FILENAME
+
+
+def _replaces_client_edition(exe):
+    """True si el registro dice que ese ejecutable es una ShotSync 1.12 o posterior."""
+    for name in ("ShotSync", "ShotSyncClient"):
+        entry = _registry_entry(name)
+        major, _dot, minor = str(entry.get("version") or "").strip().partition(".")
+        if not (major.isdigit() and minor.isdigit()):
+            continue
+        # 1.12 es 1.120: va después de la 1.031.
+        if (int(major), int(minor.ljust(3, "0"))) >= (1, 120):
+            if Path(str(entry.get("executable") or "")) == exe:
+                return True
+    return False
+
+
+def _pick_shotsync(exes, client_exe):
+    """Con cuál de las ShotSync presentes se lee client. `exes` viene en orden.
+
+    Hay una sola, y es la primera. La excepción es quien venía trabajando con la
+    edición client que hasta la 1.11 se instalaba aparte: tiene ahí su base, y se
+    sigue leyendo esa hasta que la única tenga la suya o sea la 1.12.
+    """
+    if _replaces_client_edition(exes[0]):
+        return exes[0]
+
+    def has_data(exe):
+        if sys.platform != "win32":
+            # Las dos comparten la base: cuenta la última que se abrió en client.
+            return os.path.normcase(str(exe)) == os.path.normcase(client_exe)
+        db_path = _shotsync_client_db(exe)
+        # None es una base que no se pudo leer: podría tenerlos.
+        return db_path.is_file() and _read_projects(db_path) != frozenset()
+
+    return next((exe for exe in exes if has_data(exe)), exes[0])
+
+
+def _build_shotsync(only_app):
+    """La ShotSync del lado client. `only_app`: en esta PC no está PipeSync Client."""
+    spec = _APPS[SHOTSYNC]
+    cli = _cli()
+    candidates = [Path(path) for path in cli.get_shotsync_binary_candidates(context="client")]
+    client_exe = cli.read_shotsync_registry_executable(context="client") or ""
+    old_edition = [Path(path) for path in cli.OLD_CLIENT_WIN_EXES + cli.OLD_CLIENT_MAC_EXES]
+    dev_builds = [Path(path) for path in cli.WIN_DEV_EXES]
+
+    present = [path for path in candidates if path.is_file()]
+    # Una corrida desde su repo cuenta sólo si no hay ninguna instalada.
+    exes = [path for path in present if path not in dev_builds] or present
+    forced = (os.getenv(cli.ENV_SHOTSYNC_EXE) or "").strip()
+    if not exes:
+        exe = None
+        dbs = [_shotsync_client_db(path) for path in candidates]
+        db_path = next((path for path in dbs if path.is_file()), dbs[0])
+    else:
+        exe = exes[0] if forced and exes[0] == Path(forced) else _pick_shotsync(exes, client_exe)
+        db_path = _shotsync_client_db(exe)
+    env_db = (os.getenv(spec["env_db"]) or "").strip()
+    if env_db:
+        db_path = Path(env_db)
+
+    has_db = db_path.is_file()
+    # Que ShotSync esté en la PC no dice que se use en client: puede ser de alguien
+    # que ahí trabaja sólo con PipeSync. Lo dicen su base o su registro de ese lado.
+    used_in_client = (
+        has_db
+        or (bool(client_exe) and Path(client_exe) in exes)
+        or any(path in exes for path in old_edition)
+    )
+    return ClientApp(
+        SHOTSYNC, spec["label"], spec["profile"], os.path.normpath(str(db_path)),
+        str(exe) if exe else "", used_in_client or (bool(exe) and only_app),
+        _read_projects(db_path) if has_db else frozenset(),
+    )
+
+
+def _build_pipesync():
+    spec = _APPS[PIPESYNC]
     dbs, exes = _candidates(spec)
     db_path = next((path for path in dbs if path.is_file()), None)
     exe = next((str(path) for path in exes if path.exists()), "")
@@ -231,7 +321,7 @@ def _build_app(backend):
     else:
         projects = _read_projects(db_path)
     return ClientApp(
-        backend, spec["label"], spec["profile"], os.path.normpath(str(db_path)),
+        PIPESYNC, spec["label"], spec["profile"], os.path.normpath(str(db_path)),
         exe, installed, projects,
     )
 
@@ -240,7 +330,9 @@ def client_apps(refresh=False):
     """{backend: ClientApp} de las dos apps client de esta PC."""
     env_key = tuple(
         os.getenv(name) or ""
-        for name in ("APPDATA", _APPS[PIPESYNC]["env_db"], _APPS[SHOTSYNC]["env_db"])
+        for name in (
+            "APPDATA", "SHOTSYNC_EXE", _APPS[PIPESYNC]["env_db"], _APPS[SHOTSYNC]["env_db"]
+        )
     )
     now = time.monotonic()
     with _state.lock:
@@ -252,7 +344,8 @@ def client_apps(refresh=False):
             and now - cached[0] < _RECHECK_SEC
         ):
             return cached[2]
-        apps = {backend: _build_app(backend) for backend in (PIPESYNC, SHOTSYNC)}
+        pipesync = _build_pipesync()
+        apps = {PIPESYNC: pipesync, SHOTSYNC: _build_shotsync(not pipesync.installed)}
         _state.apps = (now, env_key, apps)
         _state.merged.clear()
         return apps
@@ -334,12 +427,12 @@ def _resolve_client(key):
     if in_shotsync or with_bucket:
         return answer(
             PIPESYNC,
-            "%s is in both PipeSync Client and ShotSync Client, so it is not "
+            "%s is in both PipeSync Client and ShotSync, so it is not "
             "clear which one it belongs to." % key,
         )
     return answer(
         PIPESYNC,
-        "%s is not in PipeSync Client or in ShotSync Client on this computer. "
+        "%s is not in PipeSync Client or in ShotSync on this computer. "
         "Sync the app that has it and try again." % key,
     )
 
@@ -352,6 +445,26 @@ def resolve_project_backend(project_name):
         # Adentro de una operación es la app con la que empezó, no la de ahora.
         return ProjectBackend(key, mode, _ctx.get_backend_mode(), True, "")
     return _resolve_client(key)
+
+
+def shotsync_projects(project_names):
+    """(de ShotSync, sin app) entre esos proyectos client, como claves y en orden.
+
+    Los que no están en ninguna de las dos bases van aparte: podrían ser de una
+    ShotSync en la que todavía no se ingresó.
+    """
+    apps = client_apps()
+    from_shotsync, unknown = [], []
+    for key in dict.fromkeys(project_key(name) for name in project_names):
+        if not key:
+            continue
+        target = _resolve_client(key)
+        if target.certain:
+            if target.backend == SHOTSYNC:
+                from_shotsync.append(key)
+        elif not any(app.projects is None or key in app.projects for app in apps.values()):
+            unknown.append(key)
+    return from_shotsync, unknown
 
 
 def _naming():

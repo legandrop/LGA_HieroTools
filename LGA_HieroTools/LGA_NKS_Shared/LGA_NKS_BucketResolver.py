@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BucketResolver v1.03 | Lega
+  LGA_NKS_BucketResolver v1.04 | Lega
 
   Resolver central de mapeo Proyecto <-> Bucket Wasabi para HieroTools.
 
-  v1.03: En ShotSync Client solo vale el bucket cargado para el proyecto: el
+  v1.04: El aviso de un proyecto sin bucket nombra a ShotSync.
+  v1.03: En ShotSync, del lado client, solo vale el bucket cargado para el proyecto: el
          nombre deducido, vfx-<proyecto>, es el del estudio. En client, sin
          AltTPath, los proyectos se buscan en N: y no en T:.
   v1.02: Aísla cache runtime por ruta/perfil/contexto para evitar fugas
@@ -488,7 +489,7 @@ def load_snapshot(config_dict=None, known_projects=None):
         raw_overrides_value, overrides_field_present, discovered_known_projects
     )
     # Un proyecto puede llamarse igual en el estudio, y `vfx-<proyecto>` es el
-    # bucket del estudio: en ShotSync Client solo vale el que tiene cargado.
+    # bucket del estudio: en ShotSync, del lado client, solo vale el que tiene cargado.
     snapshot["requires_own_bucket"] = (
         runtime_metadata.get("profile_folder") == "ShotSyncClient"
     )
@@ -544,7 +545,7 @@ def resolve_bucket_for_project(project_name, snapshot=None):
             "ok": False,
             "project": project_key,
             "bucket": "",
-            "warning": f"Project '{project_key}' has no bucket set in ShotSync Client.",
+            "warning": f"Project '{project_key}' has no bucket set in ShotSync.",
         }
 
     effective_bucket = snapshot.get("effective_project_to_bucket", {}).get(project_key)

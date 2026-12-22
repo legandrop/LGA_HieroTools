@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.05 | Lega
+  LGA_NKS_ShotSyncCli v1.06 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,10 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.06: Hay una sola ShotSync: en client se usa la misma que en studio, con
+         `--context client`. La edicion que hasta la 1.11 se instalaba aparte
+         queda ultima, para quien solo tiene esa. find_shotsync_for_data() da
+         el ejecutable que corresponde a la base client que se esta leyendo.
   v1.05: sync_local_db(): le pide a ShotSync que ponga al dia su base local
          (`sync.run`, desde la 1.11). run_command() acepta grace_sec.
   v1.04: En client usa la ShotSync registrada como client. Toda escritura pasa
@@ -47,6 +51,24 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Tuple
 
 DEFAULT_SHOTREVIEW_URL = "https://shotsync.wanka.tv"
 ENV_SHOTSYNC_EXE = "SHOTSYNC_EXE"
+
+# Donde queda instalada ShotSync, que atiende los dos lados.
+WIN_EXES = (
+    r"C:\Portable\LGA\ShotSync\ShotSync.exe",
+    r"C:\Portable\LGA_ShotSync\ShotSync.exe",
+)
+MAC_EXES = ("/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync",)
+# Hasta la 1.11 el lado client era ademas otra instalacion.
+OLD_CLIENT_WIN_EXES = (r"C:\Portable\LGA\ShotSync_Client\ShotSync.exe",)
+OLD_CLIENT_MAC_EXES = (
+    "/Applications/LGA ShotSync Client.app/Contents/MacOS/LGA ShotSync Client",
+)
+# Una ShotSync corrida desde su repo no se registra.
+WIN_DEV_EXES = (
+    r"C:\Portable\LGA_ShotSync\build\ShotSync.exe",
+    r"C:\Portable\LGA_PipeSync\build\ShotSync.exe",
+    r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe",
+)
 VALID_UPLOAD_KINDS = ("thumb", "slate_frame", "attachment")
 # Acciones que solo leen. Cualquier otra escribe, y pasa por _check_can_write().
 _READ_ONLY_ACTIONS = frozenset(
@@ -307,9 +329,9 @@ def get_shotsync_binary_candidates(
 ) -> List[str]:
     """Devuelve candidatos al binario `ShotSync.exe` / `LGA ShotSync` en orden.
 
-    En client va primero la ShotSync registrada como client y su carpeta de
-    instalacion: en Windows la base local vive al lado del ejecutable. Si no
-    hay, sirve la de studio, porque el lado lo decide `--context`.
+    Es la misma ShotSync para los dos lados: el lado lo decide `--context`. En
+    client, despues de ella va la edicion que hasta la 1.11 se instalaba aparte:
+    hay PCs que solo tienen esa.
     """
     is_client = _normalize_context(context) == "client"
     env = os.environ if environ is None else environ
@@ -325,36 +347,36 @@ def get_shotsync_binary_candidates(
         str(registry_executable).strip()
         if registry_executable is not None
         else read_shotsync_registry_executable(
-            environ=environ, platform_name=plat, context=context
+            environ=environ, platform_name=plat
         )
     )
     if reg_exe:
         candidates.append(reg_exe)
 
-    if is_client:
-        if is_win:
-            candidates.append(r"C:\Portable\LGA\ShotSync_Client\ShotSync.exe")
-        elif plat == "darwin":
-            candidates.append(
-                "/Applications/LGA ShotSync Client.app/Contents/MacOS/LGA ShotSync Client"
-            )
-        studio_exe = read_shotsync_registry_executable(environ=environ, platform_name=plat)
-        if studio_exe:
-            candidates.append(studio_exe)
-
     if is_win:
-        candidates.append(r"C:\Portable\LGA\ShotSync\ShotSync.exe")
-        candidates.append(r"C:\Portable\LGA_ShotSync\ShotSync.exe")
+        candidates.extend(WIN_EXES)
         local_app_data = str(env.get("LOCALAPPDATA", "") or "").strip()
         if local_app_data:
             candidates.append(
                 ntpath.join(local_app_data, "Programs", "LGA", "ShotSync", "ShotSync.exe")
             )
-        candidates.append(r"C:\Portable\LGA_ShotSync\build\ShotSync.exe")
-        candidates.append(r"C:\Portable\LGA_PipeSync\build\ShotSync.exe")
-        candidates.append(r"C:\Portable\LGA_PipeSync_2\build\ShotSync.exe")
     elif plat == "darwin":
-        candidates.append("/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync")
+        candidates.extend(MAC_EXES)
+
+    if is_client:
+        # Desde la 1.12 esta entrada apunta a la misma ShotSync de arriba.
+        client_exe = read_shotsync_registry_executable(
+            environ=environ, platform_name=plat, context="client"
+        )
+        if client_exe:
+            candidates.append(client_exe)
+        if is_win:
+            candidates.extend(OLD_CLIENT_WIN_EXES)
+        elif plat == "darwin":
+            candidates.extend(OLD_CLIENT_MAC_EXES)
+
+    if is_win:
+        candidates.extend(WIN_DEV_EXES)
 
     deduped: List[str] = []
     seen = set()
@@ -387,6 +409,25 @@ def find_shotsync_binary(
         if candidate and exists(candidate):
             return candidate
     return None
+
+
+def find_shotsync_for_data(context: Optional[str] = "studio") -> Optional[str]:
+    """El ejecutable de la base que se esta leyendo: el que la sincroniza y escribe por ella.
+
+    En studio es find_shotsync_binary(). En client lo elige LGA_NKS_ProjectBackend
+    junto con la base: en Windows la base vive al lado del ejecutable, y tomar cada
+    uno de una instalacion distinta sincronizaria una base y leeria otra.
+    """
+    if _normalize_context(context) == "client":
+        try:
+            from LGA_NKS_Shared.LGA_NKS_ProjectBackend import SHOTSYNC, client_apps
+        except ImportError:
+            from LGA_NKS_ProjectBackend import SHOTSYNC, client_apps
+
+        exe = client_apps()[SHOTSYNC].exe
+        if exe:
+            return exe
+    return find_shotsync_binary(context=context)
 
 
 def invalidate_session_cache() -> None:
@@ -456,7 +497,7 @@ def _run_shotsync_process(
     action: str = "",
     context: Optional[str] = "studio",
 ) -> Tuple[int, Dict[str, Any]]:
-    exe = exe_path or find_shotsync_binary(context=context)
+    exe = exe_path or find_shotsync_for_data(context=context)
     if not exe:
         checked = ", ".join(get_shotsync_binary_candidates(context=context))
         raise ShotSyncCliError(
@@ -530,7 +571,7 @@ def get_session_info(
 ) -> Any:
     """Consulta `ShotSync.exe --session-info` (cache breve salvo force_refresh)."""
     norm_ctx = _normalize_context(context)
-    resolved_exe = exe_path or find_shotsync_binary(context=norm_ctx)
+    resolved_exe = exe_path or find_shotsync_for_data(context=norm_ctx)
     if not resolved_exe:
         checked = ", ".join(get_shotsync_binary_candidates(context=norm_ctx))
         raise ShotSyncCliError(

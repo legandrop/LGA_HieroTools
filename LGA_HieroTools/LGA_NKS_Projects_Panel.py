@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.60 | Lega
+  LGA_NKS_Projects_Panel v2.61 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.61: En client, el aviso de datos viejos sale solo si algun proyecto de la
+         lista depende de ShotSync.
   v2.60: Al abrir y al refrescar pone al dia la base local de ShotSync, sin
          frenar la interfaz, y avisa arriba de la lista si se esta leyendo una
          base que no lo esta. El toggle PipeSync | ShotSync sale solo si en la
@@ -563,6 +565,7 @@ class ProjectsPanel(QtWidgets.QWidget):
 
         # Estado
         self.proyectos_encontrados = []
+        self._listed_context = None  # de que contexto es esa lista (ScanManager)
         self.proyectos_abiertos = {}
         self.project_items = {}
         self.content_stack = None
@@ -2404,7 +2407,11 @@ class ProjectsPanel(QtWidgets.QWidget):
 
     def _refresh_data_notice(self):
         """Muestra u oculta el aviso de que se esta leyendo una base que no esta al dia."""
-        notice = local_sync.panel_notice()
+        # Recien cambiado el contexto, la lista todavia es la del otro.
+        listed = self.proyectos_encontrados if self._listed_context == get_context_mode() else []
+        notice = local_sync.panel_notice(
+            projects=[proyecto["vfx_folder"] for proyecto in listed]
+        )
         if notice is not None:
             self.data_notice_label.setText("\n".join(notice.sentences))
             for action, button in self.data_notice_buttons.items():
@@ -2443,6 +2450,7 @@ class ProjectsPanel(QtWidgets.QWidget):
         # se vea con un Refresh, sin reiniciar Hiero.
         load_project_colors()
         ProjectHandler.update_projects_display(self)
+        self._refresh_data_notice()  # en client depende de que proyectos hay en la lista
         # Siempre volver a la vista principal después de actualizar
         self.show_projects_view()
 

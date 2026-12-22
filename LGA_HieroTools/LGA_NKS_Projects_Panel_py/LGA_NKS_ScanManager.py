@@ -3,10 +3,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ScanManager v1.02 | Lega
+  LGA_NKS_ScanManager v1.03 | Lega
 
   Gestor de escaneo para el panel de proyectos LGA.
 
+  v1.03: Anota de que contexto es la lista que se muestra (panel._listed_context).
   v1.02: Solo se aplica el escaneo mas reciente: los anteriores se descartan.
          Si el escaneo termina mientras un switch de secuencia tiene congelado
          el repintado de la ventana principal, el resultado se aplica recien
@@ -19,6 +20,7 @@ ____________________________________________________________________
 """
 
 import hiero.ui
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
 
@@ -60,6 +62,7 @@ class ScanManager:
         # Numero de escaneo: si se largan varios seguidos, solo se aplica el ultimo.
         panel._scan_generation = getattr(panel, "_scan_generation", 0) + 1
         generation = panel._scan_generation
+        panel._scan_context = get_context_mode()
 
         debug_print(f"👷 Creando ScanWorker #{generation}...")
         worker = ScanWorker()
@@ -97,6 +100,8 @@ class ScanManager:
         debug_print(f"   📂 Grupos de proyectos abiertos: {len(proyectos_abiertos)}")
 
         panel.proyectos_encontrados = proyectos_encontrados
+        if generation is not None:
+            panel._listed_context = getattr(panel, "_scan_context", None)
         panel.proyectos_abiertos = proyectos_abiertos
 
         # Obtener información de proyectos con versiones más nuevas

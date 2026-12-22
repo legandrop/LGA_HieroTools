@@ -1,6 +1,6 @@
-"""Los paneles con PipeSync Client y ShotSync Client en la misma PC.
+"""Los paneles con PipeSync Client y ShotSync en la misma PC.
 
-PROJA es de PipeSync Client (Flow) y PROJB de ShotSync Client. Se simula lo de mas
+PROJA es de PipeSync Client (Flow) y PROJB de ShotSync. Se simula lo de mas
 abajo, el proceso que se lanza, y se mira a que servidor salio cada cosa. Los ids se
 repiten en las dos bases a proposito: un cambio que tome el id de una base y el
 servidor de la otra le cae a un plano ajeno.
@@ -236,7 +236,7 @@ class Push(TwoAppsTest):
         errors = []
         worker.signals.error.connect(errors.append)
         worker.run()
-        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync Client", errors[0])
+        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync on this computer", errors[0])
         self.assertEqual(self.processes.calls, [])
 
     def test_una_escritura_que_se_olvido_del_proyecto_no_sale(self):

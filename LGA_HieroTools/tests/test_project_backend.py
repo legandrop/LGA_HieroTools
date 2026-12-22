@@ -12,6 +12,7 @@ import sys
 import threading
 import unittest
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -98,7 +99,7 @@ class LasDosApps(ClientPcTest):
     def test_si_no_esta_en_ninguna_no_se_sabe_y_no_se_escribe(self):
         target = pb.resolve_project_backend("PROJZ")
         self.assertFalse(target.certain)
-        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync Client", target.reason)
+        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync on this computer", target.reason)
         self.assertIn("Nothing was changed", pb.not_written_message(target))
         self.assertFalse(pb.resolve_project_backend("").certain)
 
@@ -148,7 +149,7 @@ class LasDosApps(ClientPcTest):
         # De uno que nadie conoce no se puede afirmar nada.
         target = pb.resolve_project_backend("PROJZ")
         self.assertFalse(target.certain)
-        self.assertIn("Could not read the local database of ShotSync Client", target.reason)
+        self.assertIn("Could not read the local database of ShotSync", target.reason)
         # Alcanza con que PipeSync lo tenga, aunque ninguna le haya cargado un bucket.
         self.pc.write_config(PIPESYNC, {})
         self.pc.refresh()
@@ -255,26 +256,142 @@ class Disco(ClientPcTest):
         self.assertEqual(paths.get_alt_work_root(), os.path.normpath(str(self.pc.root)))
 
 
-class BinarioDeShotSync(ClientPcTest):
-    def test_client_usa_la_shotsync_registrada_como_client(self):
-        self.pc.install(SHOTSYNC, projects=[])
-        found = cli.find_shotsync_binary(context="client")
-        self.assertEqual(Path(found), self.pc.folder(SHOTSYNC) / "ShotSync.exe")
-        self.assertNotIn(found, cli.get_shotsync_binary_candidates(context="studio"))
+class UnaSolaShotSync(ClientPcTest):
+    """Client usa la misma ShotSync que studio. La edicion aparte, solo si no hay otra."""
 
-    def test_sin_registro_client_sirve_la_de_studio(self):
-        studio = self.pc.root / "ShotSync" / "ShotSync.exe"
-        studio.parent.mkdir()
-        studio.write_bytes(b"")
-        (self.pc.appdata / "LGA" / "ShotSync.json").write_text(
-            json.dumps({"executable": str(studio)}), encoding="utf-8"
+    def used(self):
+        """(ejecutable que se consulta, base que se lee, ejecutable que se abre)."""
+        app = pb.client_apps(refresh=True)[SHOTSYNC]
+        return (
+            Path(cli.find_shotsync_for_data(context="client") or ""),
+            Path(app.db_path),
+            Path(cli.find_shotsync_binary(context="client") or ""),
         )
-        candidates = cli.get_shotsync_binary_candidates(context="client")
-        self.assertIn(str(studio), candidates)
-        self.assertLess(
-            candidates.index(r"C:\Portable\LGA\ShotSync_Client\ShotSync.exe"),
-            candidates.index(str(studio)),
-        )
+
+    def folders(self):
+        exe, db_path, window = self.used()
+        self.assertEqual(db_path, exe.parent / "cacheClient" / "pipesync.db")
+        return exe.parent.name, window.parent.name
+
+    def test_solo_la_unica(self):
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+
+    def test_las_dos_y_nadie_ingreso_en_client(self):
+        # El registro client apunta a la edicion aparte, que no bajo nada.
+        self.pc.install_studio_shotsync()
+        for projects in (None, []):
+            with self.subTest(projects=projects):
+                self.pc.install_old_edition(projects=projects)
+                self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+
+    def test_quien_trabajaba_con_la_edicion_aparte_no_pierde_su_base(self):
+        self.pc.install_studio_shotsync()
+        self.pc.install_old_edition(projects=["PROJB"])
+        self.assertEqual(self.folders(), ("ShotSync_Client", "ShotSync"))
+        self.assertEqual(pb.resolve_project_backend("PROJB").backend, "shotsync")
+        # La unica bajo los suyos: desde ahi, todo es de ella.
+        self.pc.write_projects(SHOTSYNC, ["PROJB"])
+        self.pc.refresh()
+        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+
+    def test_con_la_1_12_nunca_se_usa_la_edicion_aparte(self):
+        self.pc.install_old_edition(projects=["PROJB"])
+        for version, folder in (
+            ("1.031", "ShotSync_Client"), ("1.11", "ShotSync_Client"), ("", "ShotSync_Client"),
+            ("1.12", "ShotSync"), ("1.2", "ShotSync"), ("2.0", "ShotSync"),
+        ):
+            with self.subTest(version=version):
+                self.pc.install_studio_shotsync(version)
+                self.assertEqual(self.folders(), (folder, "ShotSync"))
+
+    def test_una_pc_solo_con_la_edicion_aparte_sigue_andando(self):
+        self.pc.install_old_edition(projects=["PROJB"])
+        self.assertEqual(self.folders(), ("ShotSync_Client", "ShotSync_Client"))
+        self.assertEqual(ctx.get_backend_mode(), "shotsync")
+
+    def test_el_registro_client_quedo_apuntando_a_una_carpeta_que_ya_no_esta(self):
+        self.pc.install(SHOTSYNC, projects=["PROJB"], register=False)
+        self.pc.register("ShotSyncClient", self.pc.root / "borrada" / "ShotSync.exe")
+        self.pc.refresh()
+        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+
+    def test_shotsync_solo_de_studio_no_cuenta_como_app_client(self):
+        # Si contara, un proyecto que no esta en ninguna base quedaria en duda.
+        self.pc.install(PIPESYNC, projects=["PROJA"])
+        self.pc.install_studio_shotsync()
+        self.assertFalse(pb.both_client_apps_present())
+        self.assertEqual(pb.resolve_project_backend("PROJZ")[2:4], ("pipesync", True))
+
+    def test_sin_pipesync_client_la_app_es_shotsync(self):
+        self.pc.install_studio_shotsync()
+        self.assertEqual(ctx.get_backend_mode(), "shotsync")
+
+    def test_la_del_repo_solo_si_no_hay_ninguna_instalada(self):
+        build = self.pc.root / "repo" / "build" / "ShotSync.exe"
+        build.parent.mkdir(parents=True)
+        build.write_bytes(b"")
+        self.pc.refresh()
+        exe, db_path, _window = self.used()
+        self.assertEqual(exe, build)
+        self.assertEqual(db_path, self.pc.root / "repo" / "cacheClient" / "pipesync.db")
+        self.pc.install_studio_shotsync()
+        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+
+    def test_shotsync_exe_manda(self):
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        other = self.pc.root / "otra" / "ShotSync.exe"
+        other.parent.mkdir()
+        other.write_bytes(b"")
+        with mock.patch.dict(os.environ, {"SHOTSYNC_EXE": str(other)}):
+            self.assertEqual(self.folders(), ("otra", "otra"))
+
+    def test_en_mac_cuenta_la_ultima_que_se_abrio_en_client(self):
+        # Las dos comparten la base, y la edicion aparte guarda su sesion para ella.
+        one, old = Path("/Applications/una"), Path("/Applications/aparte")
+        with mock.patch.object(pb.sys, "platform", "darwin"):
+            self.assertEqual(pb._pick_shotsync([one, old], str(old)), old)
+            self.assertEqual(pb._pick_shotsync([one, old], str(one)), one)
+            self.assertEqual(pb._pick_shotsync([one, old], ""), one)
+
+    def test_el_orden_en_las_dos_plataformas(self):
+        for platform, one, old in (
+            ("win32", r"C:\Portable\LGA\ShotSync\ShotSync.exe",
+             r"C:\Portable\LGA\ShotSync_Client\ShotSync.exe"),
+            ("darwin", "/Applications/LGA ShotSync.app/Contents/MacOS/LGA ShotSync",
+             "/Applications/LGA ShotSync Client.app/Contents/MacOS/LGA ShotSync Client"),
+        ):
+            with self.subTest(platform=platform):
+                for patch in self.pc._patches[-2:]:
+                    patch.stop()
+                try:
+                    found = cli.get_shotsync_binary_candidates(
+                        environ={"HOME": str(self.pc.root)}, platform_name=platform, context="client"
+                    )
+                    studio = cli.get_shotsync_binary_candidates(
+                        environ={"HOME": str(self.pc.root)}, platform_name=platform
+                    )
+                finally:
+                    for patch in self.pc._patches[-2:]:
+                        patch.start()
+                self.assertEqual(found[0], one)
+                self.assertLess(found.index(one), found.index(old))
+                self.assertNotIn(old, studio)
+
+
+class ProyectosDeShotSync(ClientPcTest):
+    def test_se_separan_los_de_shotsync_y_los_que_no_estan_en_ninguna(self):
+        self.pc.install(PIPESYNC, projects=["PROJA"])
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        found = pb.shotsync_projects(["VFX-PROJA", "VFX-PROJB", "VFX-PROJZ", "VFX-PROJZ", ""])
+        self.assertEqual(found, (["PROJB"], ["PROJZ"]))
+
+    def test_con_una_base_ilegible_no_se_afirma_nada(self):
+        self.pc.install(PIPESYNC, projects=["PROJA"])
+        self.pc.install(SHOTSYNC, projects=[])
+        self.pc.db_path(PIPESYNC).write_bytes(b"esto no es una base" * 100)
+        self.pc.refresh()
+        self.assertEqual(pb.shotsync_projects(["PROJZ"]), ([], []))
 
 
 class Studio(unittest.TestCase):

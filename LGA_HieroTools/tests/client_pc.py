@@ -1,7 +1,7 @@
 """Una PC de mentira en contexto client, para los tests del backend por proyecto.
 
 Arma en una carpeta temporal el APPDATA, el registro de apps LGA, la base local
-y las claves de PipeSync Client y ShotSync Client. Ninguna prueba mira las
+y las claves client de PipeSync y de ShotSync. Ninguna prueba mira las
 instalaciones reales de la maquina: las rutas fijas quedan apuntando a la
 carpeta temporal.
 """
@@ -21,11 +21,15 @@ for _path in (PACK, PACK / "LGA_NKS_Shared"):
         sys.path.insert(0, str(_path))
 
 import LGA_NKS_ProjectBackend as project_backend_plain
+import LGA_NKS_ShotSyncCli as cli_plain
 import LGA_NKS_Shared.LGA_NKS_ProjectBackend as project_backend
+import LGA_NKS_Shared.LGA_NKS_ShotSyncCli as cli
 
 PIPESYNC = project_backend.PIPESYNC
 SHOTSYNC = project_backend.SHOTSYNC
-FOLDERS = {PIPESYNC: "PipeSync_Client", SHOTSYNC: "ShotSync_Client"}
+FOLDERS = {PIPESYNC: "PipeSync_Client", SHOTSYNC: "ShotSync"}
+# Hasta la 1.11 el lado client de ShotSync era ademas otra instalacion.
+OLD_EDITION = "ShotSync_Client"
 EXES = {PIPESYNC: "PipeSync_Client.exe", SHOTSYNC: "ShotSync.exe"}
 PROFILES = {PIPESYNC: "PipeSyncClient", SHOTSYNC: "ShotSyncClient"}
 KEY = b"clave-de-prueba"
@@ -52,13 +56,21 @@ class ClientPC:
         self.ini = self.root / "LGA_HieroTools_context.ini"
         (self.appdata / "LGA").mkdir(parents=True)
         self.set_mode(mode)
+        self.old_edition = False
+        installed = self.root / "instaladas"
         apps = {
-            name: dict(
-                spec,
-                win_roots=(str(self.root / "instaladas" / FOLDERS[name]),),
+            PIPESYNC: dict(
+                project_backend._APPS[PIPESYNC],
+                win_roots=(str(installed / FOLDERS[PIPESYNC]),),
                 mac_bundle=str(self.root / "sin_app"),
             )
-            for name, spec in project_backend._APPS.items()
+        }
+        shotsync = {
+            "WIN_EXES": (str(installed / FOLDERS[SHOTSYNC] / "ShotSync.exe"),),
+            "OLD_CLIENT_WIN_EXES": (str(installed / OLD_EDITION / "ShotSync.exe"),),
+            "WIN_DEV_EXES": (str(self.root / "repo" / "build" / "ShotSync.exe"),),
+            "MAC_EXES": (),
+            "OLD_CLIENT_MAC_EXES": (),
         }
         self._patches = [
             mock.patch.dict(
@@ -76,6 +88,8 @@ class ClientPC:
             # El modulo se carga con dos nombres: hay que correr las dos copias.
             mock.patch.dict(project_backend._APPS, apps),
             mock.patch.dict(project_backend_plain._APPS, apps),
+            mock.patch.multiple(cli, **shotsync),
+            mock.patch.multiple(cli_plain, **shotsync),
         ]
 
     def __enter__(self):
@@ -104,10 +118,34 @@ class ClientPC:
         state.merged.clear()
 
     def folder(self, app):
+        if app == SHOTSYNC and self.old_edition:
+            return self.root / "instaladas" / OLD_EDITION
         return self.root / "instaladas" / FOLDERS[app]
 
     def db_path(self, app, name="pipesync.db"):
         return self.folder(app) / "cacheClient" / name
+
+    def install_old_edition(self, projects=None):
+        """La ShotSync del lado client que hasta la 1.11 se instalaba aparte."""
+        self.old_edition = True
+        try:
+            self.install(SHOTSYNC, projects=projects)
+        finally:
+            self.old_edition = False
+
+    def install_studio_shotsync(self, version="1.11"):
+        """ShotSync instalada y abierta solo en studio: en client nadie la uso."""
+        self.install(SHOTSYNC, register=False)
+        self.register("ShotSync", self.folder(SHOTSYNC) / "ShotSync.exe", version)
+        self.refresh()
+
+    def register(self, name, exe, version="1.11"):
+        (self.appdata / "LGA" / (name + ".json")).write_text(
+            json.dumps(
+                {"executable": str(exe), "installPath": str(Path(exe).parent), "version": version}
+            ),
+            encoding="utf-8",
+        )
 
     def install(self, app, projects=None, buckets=None, config=None, register=True):
         """Instala una app. `projects` en None: todavia no hizo su primer sync."""
@@ -116,10 +154,7 @@ class ClientPC:
         exe = folder / EXES[app]
         exe.write_bytes(b"")
         if register:
-            (self.appdata / "LGA" / (PROFILES[app] + ".json")).write_text(
-                json.dumps({"executable": str(exe), "installPath": str(folder)}),
-                encoding="utf-8",
-            )
+            self.register(PROFILES[app], exe)
         if projects is not None:
             self.write_projects(app, projects)
         if buckets is not None or config is not None:

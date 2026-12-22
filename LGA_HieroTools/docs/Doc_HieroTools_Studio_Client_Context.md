@@ -15,7 +15,7 @@ HieroTools, qué scripts quedaron adaptados y cuáles requieren revisión adicio
   marca adentro del pack; el switch escribe un INI suelto local. Ver
   `Docu_Context_Profile.md`.
 - Resolución de `config.secure/.key` y de cache/DB por contexto activo y, en client,
-  por la app que tiene el proyecto (PipeSync Client o ShotSync Client): la regla, los
+  por la app que tiene el proyecto (PipeSync Client o ShotSync): la regla, los
   frenos y qué hace cada tool están en
   [Docu_Backend_por_Proyecto.md](Docu_Backend_por_Proyecto.md).
 - Preflight bloqueante en Pull/Push con mensajes UI cuando faltan prerequisitos.

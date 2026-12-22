@@ -39,7 +39,7 @@
 
 ## Flujo y funcionalidades
 - Escaneo automatico al abrir y en cada Refresh (`QRunnable` + `QThreadPool`, no bloquea UI).
-- En el mismo momento se pone al dia la base local de ShotSync, si paso su limite (`_scan()` -> `LGA_NKS_LocalSync.request_update()`, en otro hilo). Mientras dura, el renglon de abajo dice `Updating ShotSync...`. Si se esta leyendo una base que no esta al dia, sale un aviso arriba de la lista (`UIManager._build_data_notice()`). Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
+- En el mismo momento se pone al dia la base local de ShotSync, si paso su limite (`_scan()` -> `LGA_NKS_LocalSync.request_update()`, en otro hilo). Mientras dura, el renglon de abajo dice `Updating ShotSync...`. Si se esta leyendo una base que no esta al dia, sale un aviso arriba de la lista (`UIManager._build_data_notice()`); en client, sólo si algún proyecto de la lista depende de ShotSync. Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
 - Nuke 16: se usa `QTimer.singleShot(500ms)` para esperar que Qt este completamente inicializado antes de ejecutar threads.
 - Proyectos: se listan alfabeticamente con version mas alta. Click abre con `hiero.core.openProject()`.
 - Nombre visible: `obtener_nombre_display_proyecto()` saca el bloque `_SUP` y la version, pero conserva lo que venga despues (`PROJA_SUP` -> `PROJA`, `PROJA_SUP_Previa` -> `PROJA_Previa`). No cortar en `_SUP` con `split()`: se come el sufijo y dos proyectos distintos se ven iguales.
