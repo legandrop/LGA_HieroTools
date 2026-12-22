@@ -207,7 +207,7 @@ def _check_cache_no_envenena():
     )
 
     vendors_config.refresh_vendors_cache()
-    vendors_config._load_vendors_uncached = lambda: ({}, False)  # lectura fallida
+    vendors_config._load_vendors_uncached = lambda **_kw: ({}, False)  # lectura fallida
     try:
         _expect(
             vendors_config.get_vendor_codes("PROJA") == set(),

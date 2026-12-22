@@ -77,7 +77,7 @@ class PanelReviewReorganizationTests(unittest.TestCase):
 
         self.assertEqual(
             names[names.index("Self ReplaceClip") : names.index("Clear Tag") + 1],
-            ["Self ReplaceClip", "Fix Zombies", "Check Frames", "Clear Tag"],
+            ["Self ReplaceClip", "Fix Zombies", "Check Frames", "Convert to DWAA", "Clear Tag"],
         )
         self.assertNotIn("Match Rev Ver", names)
         self.assertNotIn("Compare Rev EdRef", names)
