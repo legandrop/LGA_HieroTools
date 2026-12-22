@@ -18,6 +18,8 @@ ____________________________________________________________________
          El conector de Flow anda tambien con PipeSync Client sola.
          El estado y la nota quedan en la base local en la version del clip,
          como en el servidor. Iban siempre a la ultima.
+         La nota local de ShotSync guarda su numero (note_sg_id): sin el, el
+         sync siguiente la agregaba otra vez y quedaba repetida.
   v4.28: push_from_selected_clips() reutiliza el resultado de preflight al
          llamar Push_Task_Status() en push simple y multiple, evitando
          invocaciones repetidas de ShotSync.exe --session-info en hilo UI.
@@ -1072,8 +1074,12 @@ class DBManager:
             debug_print(f"Error al obtener assignee de task_id {task_id}: {e}")
             return None
 
-    def add_version_note(self, version_id, content, created_by=None):
-        """Añade una nota a una versión en la base de datos."""
+    def add_version_note(self, version_id, content, created_by=None, note_sg_id=None):
+        """Añade una nota a una versión en la base de datos.
+
+        note_sg_id: numero que le puso ShotSync. Su sync reconoce la nota por ese numero;
+        sin el la agrega otra vez y queda repetida.
+        """
         if not self.conn:
             debug_print("No hay conexión a la base de datos")
             return False
@@ -1085,12 +1091,21 @@ class DBManager:
         )
         try:
             cur = self.conn.cursor()
+            columns = {
+                "version_id": version_id, "content": content,
+                "created_by": created_by, "created_on": created_on,
+            }
+            if note_sg_id:
+                if cur.execute(
+                    "SELECT 1 FROM version_notes WHERE note_sg_id = ?", (int(note_sg_id),)
+                ).fetchone():
+                    debug_print(f"La nota {note_sg_id} ya llegó con el sync; no se repite")
+                    return True
+                columns["note_sg_id"] = int(note_sg_id)
             cur.execute(
-                """
-                INSERT INTO version_notes (version_id, content, created_by, created_on) 
-                VALUES (?, ?, ?, ?)
-                """,
-                (version_id, content, created_by, created_on),
+                "INSERT INTO version_notes (%s) VALUES (%s)"
+                % (", ".join(columns), ", ".join("?" * len(columns))),
+                tuple(columns.values()),
             )
             self.conn.commit()
             debug_print(
@@ -2889,7 +2904,9 @@ class Worker(QRunnable):
                     debug_print(
                         f"Worker: Añadiendo nota a versión local (ID: {target_version['id']})"
                     )
-                    db_manager.add_version_note(target_version["id"], self.message)
+                    db_manager.add_version_note(
+                        target_version["id"], self.message, note_sg_id=applied.get("note_id")
+                    )
                 elif self.message:
                     debug_print(
                         "Worker: Flow no creó la nota; no se agrega a la DB local "

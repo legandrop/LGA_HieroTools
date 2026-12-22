@@ -37,8 +37,8 @@ CREATE TABLE tasks (id INTEGER PRIMARY KEY, shot_id INTEGER, task_type TEXT, tas
                     task_status TEXT);
 CREATE TABLE versions (id INTEGER PRIMARY KEY, task_id INTEGER, version_number INTEGER,
                        version_sg_id INTEGER, version_code TEXT, status TEXT, created_on TEXT);
-CREATE TABLE version_notes (id INTEGER PRIMARY KEY, version_id INTEGER, content TEXT,
-                            created_by TEXT, created_on TEXT);
+CREATE TABLE version_notes (id INTEGER PRIMARY KEY, version_id INTEGER, note_sg_id INTEGER,
+                            content TEXT, created_by TEXT, created_on TEXT);
 """
 
 

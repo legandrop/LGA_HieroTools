@@ -55,7 +55,7 @@ def load_with_loose_qt(name, path):
         return flows._load_module(name, path)
 
 FLOW_CONFIG = {
-    "Flow": {"FlowUrl": "https://flow.test", "FlowLogin": "x@y.z", "FlowPassword": "p"}
+    "Flow": {"Url": "https://flow.test", "Login": "x@y.z", "Password": "p"}
 }
 
 
@@ -206,6 +206,28 @@ class Push(TwoAppsTest):
             con.close()
             self.run_worker(project)
             self.assertEqual(self.pc.notes(app), [(5, "vwd", "nota")])
+
+    def note_numbers(self, app):
+        con = sqlite3.connect(str(self.pc.db_path(app)))
+        numbers = [row[0] for row in con.execute("SELECT note_sg_id FROM version_notes")]
+        con.close()
+        return numbers
+
+    def test_la_nota_local_de_shotsync_lleva_el_numero_del_servidor(self):
+        # El sync de ShotSync reconoce una nota por ese numero: sin el, la agrega otra vez.
+        self.run_worker("PROJB")
+        self.assertEqual(self.note_numbers(SHOTSYNC), [777])
+        # PipeSync borra y vuelve a escribir las notas de la version en cada sync.
+        self.run_worker("PROJA")
+        self.assertEqual(self.note_numbers(PIPESYNC), [None])
+
+    def test_si_el_sync_ya_trajo_la_nota_no_se_repite(self):
+        con = sqlite3.connect(str(self.pc.db_path(SHOTSYNC)))
+        con.execute("INSERT INTO version_notes (version_id, note_sg_id, content) VALUES (1, 777, 'nota')")
+        con.commit()
+        con.close()
+        self.run_worker("PROJB")
+        self.assertEqual(self.note_numbers(SHOTSYNC), [777])
 
     def test_si_no_se_sabe_de_quien_es_no_sale_nada(self):
         self.assertFalse(self.push.Push_Task_Status("Corrections", **clip("PROJZ")))

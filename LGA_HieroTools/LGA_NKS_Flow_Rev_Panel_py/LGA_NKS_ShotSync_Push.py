@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Push v1.01 | Lega
+  LGA_NKS_ShotSync_Push v1.02 | Lega
 
   Ejecutor de operaciones de Flow Push para el backend `ShotSync`
   (`ShotSync.exe --cmd` y `--upload-file`), sin `shotgun_api3`.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   Devuelve exactamente el mismo contrato de diccionarios que
   `LGA_NKS_Flow_Push_connector.py` espera en `LGA_NKS_Flow_Push.py`.
 
+  v1.02: Informa el numero de la nota creada (applied["note_id"]).
   v1.01: _extract_version_number toma el ultimo _vN; _filter_versions soporta
          _cmp_ y TASK_NAME_ALIASES; _pick_version no salta al listado sin
          filtrar si el stream ya tenia versiones y valida expected_code en
@@ -761,8 +762,9 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                 note_payload["recipient_ids"] = recipients
 
             try:
-                sp_run_command("note.create", note_payload, context=context)
+                created = sp_run_command("note.create", note_payload, context=context)
                 applied["note"] = True
+                applied["note_id"] = created.data.get("id")
             except ShotSyncCliError as exc:
                 if (
                     exc.http_status == 400
@@ -771,8 +773,11 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                 ):
                     try:
                         fallback_payload = dict(note_payload, content="[Attachment]")
-                        sp_run_command("note.create", fallback_payload, context=context)
+                        created = sp_run_command(
+                            "note.create", fallback_payload, context=context
+                        )
                         applied["note"] = True
+                        applied["note_id"] = created.data.get("id")
                     except ShotSyncCliError as fallback_exc:
                         warnings.append(f"No se pudo crear la nota en ShotSync ({fallback_exc})")
                         images_attached = 0

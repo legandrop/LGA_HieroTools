@@ -26,6 +26,7 @@ platforms: [win, mac]
 - [fixed] Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel.
 - [fixed] Shot Info muestra la hora correcta en las notas que vienen de ShotSync: antes salían tres horas adelantadas.
 - [fixed] Si mandás una nota con el clip en una versión anterior, Shot Info la muestra sólo en esa versión. Antes aparecía también en la última.
+- [fixed] Una nota mandada desde el Flow Panel ya no aparece dos veces en ShotSync y en Shot Info después de sincronizar.
 - [fixed] Modify Shot ya no crea una segunda task Comp cuando la del shot está escrita en minúsculas.
 - [fixed] Modify Shot conserva los reviewers que la ventana no muestra. Antes, al aceptar, los quitaba.
 - [fixed] Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
