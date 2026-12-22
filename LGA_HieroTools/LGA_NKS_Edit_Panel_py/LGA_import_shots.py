@@ -1,13 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots v1.53 | Lega
+  LGA_import_shots v1.54 | Lega
 
   Importa shots al proyecto de Nuke Studio.
   Analiza la carpeta _input del shot, detecta plates/editrefs/seqrefs
   y versiones en publish, y los coloca en el timeline en la posicion
   alfabeticamente correcta.
 
+  v1.54: El SeqRef tildado se importa a su bin, como dice su tooltip: antes se
+         salteaba sin avisar. Un shot cuyo nombre es el comienzo de otro
+         (PROJA_0010 y PROJA_0010_SUP) ya no se da por existente.
   v1.53: Todo plate sale con track sugerido (LGA_import_shots_tracks): los que
          no tienen letra van al siguiente track libre, los cortos comparten
          track dentro del largo del aPlate y los tracks que faltan se crean en
@@ -1549,12 +1552,30 @@ def _collect_timeline_shots(seq):
     return shots
 
 
+def _is_seqref(item):
+    """SeqRef de _input: sin track. Un render publicado puede llevar _SeqRef y no lo es."""
+    return item.get("track") is None and "seqref" in (item.get("name") or "").lower()
+
+
+def _import_seqrefs(items, target_bin, errors):
+    """Suma los SeqRef al bin del shot, con su color. Lo usan los dos imports."""
+    for item in items:
+        clip, error = bin_mod.import_item_to_bin(item, target_bin)
+        if error:
+            errors.append("Bin: %s — %s" % (item.get("name") or "?", error))
+            continue
+        bin_item = clip.binItem()
+        if bin_item is not None:
+            bin_item.setColor(QtGui.QColor(_CLR_REFS))
+
+
 def _shot_exists_in_timeline(seq, shot_name, shot_root):
     """
-    Doble criterio: nombre del TrackItem Y path de la media contiene el shot root.
+    Doble criterio: nombre del TrackItem O media dentro de la carpeta del shot.
     """
     shot_name_lower = shot_name.lower()
-    shot_root_norm = shot_root.replace("\\", "/").rstrip("/").lower()
+    # Con la barra final: sin ella PROJA_0010 tambien coincidia con PROJA_0010_SUP.
+    shot_root_norm = shot_root.replace("\\", "/").rstrip("/").lower() + "/"
 
     for track in seq.videoTracks():
         for item in track.items():
@@ -3052,8 +3073,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
         is_input_exr = (source == "input" and item.get("kind") == "exr_seq")
         is_latest    = item.get("is_latest", True)
-        is_seqref    = (source == "input" and item.get("track") is None
-                        and "seqref" in item.get("name", "").lower())
+        is_seqref    = source == "input" and _is_seqref(item)
 
         # Col 0: barra de color (indica tipo/task de la fila)
         if section == "publish":
@@ -3482,16 +3502,22 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             placed += [(row, key) for row in rows]
         return sorted(placed), sorted(skipped)
 
+    def seqref_items(self):
+        """SeqRef tildados sin track: van solo a su bin, no al timeline."""
+        items = [self._table_rows[row]["item"] for row in self._split_checked_rows()[1]]
+        return [item for item in items if _is_seqref(item)]
+
     def skipped_lines(self):
         """
         Items tildados que el import no va a colocar, para avisar. No cuenta los
-        que nunca van al timeline: el SeqRef y el MOV de un plate que esta en EXR.
+        que nunca van al timeline: el SeqRef (va al bin) y el MOV de un plate
+        que esta en EXR.
         """
         lines = []
         for row in self._split_checked_rows()[1]:
             item = self._table_rows[row]["item"]
             name = item.get("name") or item.get("version_name") or "?"
-            if "seqref" in name.lower() or tracks_mod.is_mov_proxy(item, self.input_items):
+            if _is_seqref(item) or tracks_mod.is_mov_proxy(item, self.input_items):
                 continue
             track = item.get("track")
             lines.append("%s  →  %s" % (name, track) if track and track != "?" else name)
@@ -5846,6 +5872,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             debug_print("_do_import → PASO 2: import al bin y colocación en timeline")
 
             target_bin = bin_mod.find_or_create_shot_bin(self.seq, self.shot_name)
+            _import_seqrefs(self.seqref_items(), target_bin, errors)
 
             master = _master_frames(_items_to_import)
             for old_key, entries in items_by_track.items():
@@ -7642,6 +7669,7 @@ class BulkImportDialog(QtWidgets.QDialog):
                         keep_names=_shot_names_before(self.seq, panel.shot_name),
                     )
                 target_bin = bin_mod.find_or_create_shot_bin(self.seq, panel.shot_name)
+                _import_seqrefs(panel.seqref_items(), target_bin, errors)
                 placements = []
                 for old_key, entries in items_by_track.items():
                     offsets = _timeline_offsets(

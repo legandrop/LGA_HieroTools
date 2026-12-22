@@ -1,10 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_bin v1.00 | Lega
+  LGA_import_shots_bin v1.01 | Lega
 
   Helpers de bin para la importacion real de LGA_import_shots.
 
+  v1.01: El bin del shot se busca en el proyecto de la secuencia. Con dos
+         proyectos abiertos se usaba el primero, y los clips podian quedar en
+         el bin del otro.
+  v1.00: Version inicial.
 ____________________________________________________________________
 """
 
@@ -52,7 +56,9 @@ def find_or_create_shot_bin(seq, shot_name: str):
         return None
 
     try:
-        project = hiero.core.projects()[0]
+        project = seq.project()
+        if project is None:
+            raise ValueError("la secuencia no tiene proyecto")
     except Exception as exc:
         _log("find_or_create_shot_bin: no se pudo obtener el proyecto → %s" % exc,
              level="error")

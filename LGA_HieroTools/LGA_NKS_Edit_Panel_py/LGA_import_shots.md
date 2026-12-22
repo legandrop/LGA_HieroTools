@@ -475,8 +475,8 @@ Los mismos colores se usan en los titulos de las secciones.
 
 ### Comportamiento de checkboxes
 
-- EXR de `_input` con `is_latest=True` → checked por defecto.
-- Todo lo demas (publish, versiones anteriores, MOVs) → unchecked por defecto.
+- La version mas alta de cada item (`_input` y publish) → checked por defecto.
+- Las versiones anteriores → unchecked por defecto.
 - Click en cualquier celda de la fila (excepto la barra de color y el checkbox) togglea el checkbox.
 - Shift+click en cualquier fila o checkbox deja checked solo esa fila y deselecciona las demas.
 
@@ -656,7 +656,7 @@ Ver documentación detallada en [`LGA_import_shots_do.md`](LGA_import_shots_do.m
 |-----------|-----------|
 | No hay sequence activa | Warning y salida |
 | Usuario cancela el file browser | Salida silenciosa |
-| El shot ya existe en el timeline | Error critico, solo opcion Cancelar |
+| El shot ya existe en el timeline | Pregunta si seguir igual o cancelar; en bulk se omite |
 | No hay EXR en `_input/` | `max_frames` fallback a 100, continua |
 | Track destino no existe en timeline | Error por clip, continua con los demas |
 

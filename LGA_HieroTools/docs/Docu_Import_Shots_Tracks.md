@@ -32,7 +32,7 @@ va un clip solo. Una fila que se tilda y no entra en su track lo pierde ella.
 
 **Lo que no entra se avisa.** Antes de importar se listan los ítems tildados que se van a quedar afuera (un comp
 sin track `_comp_` en el timeline, un plate sin lugar) y se pregunta si seguir. No cuentan el SeqRef ni el MOV de
-un plate que está en EXR, que nunca van al timeline. El preview muestra la misma selección que se importa.
+un plate que está en EXR, que nunca van al timeline: el SeqRef tildado se importa a su bin (`_import_seqrefs()`). El preview muestra la misma selección que se importa.
 
 **Letras corridas.** El track de un extra se elige contando también los plates destildados: si se destilda uno
 puede quedar un track nuevo vacío en el medio. El preview lo muestra, y es a propósito: las letras no saltean.
@@ -85,16 +85,19 @@ proyecto cerrado, y la inserción de tracks de Import, Create New Track, Create 
   `plate_letter()`, `mark_plates()`, `plate_capacity()`, `assign_tracks()`, `tracks_to_create()`,
   `can_share()`, `pack_offsets()`, `merged_stack()`, `remap_keys()`, `rekey()`, `same_plate()`, `is_mov_proxy()`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots.py`: `_scan_input_folder()`,
-  `_create_missing_tracks()`, `_master_frames()`, `_timeline_offsets()`, `_placed_span()`, `_confirm_skipped()`,
+  `_shot_exists_in_timeline()`, `_is_seqref()`, `_import_seqrefs()`, `_create_missing_tracks()`, `_master_frames()`, `_timeline_offsets()`, `_placed_span()`, `_confirm_skipped()`,
   `_set_cell_tooltip()`, `_TrackComboBox`; en `ImportShotDialog`, `_plan_input_tracks()`, `_track_options()`,
   `_refresh_track_combo_options()`, `_track_conflicts()`, `_split_checked_rows()`, `_on_track_combo_changed()`,
   `_build_clips_cell()`, `_do_import()`; en el bulk, `_do_bulk_import()`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_timeline.py`: `ensure_sequence_open()`,
   `place_clip_in_timeline()`, `set_viewer_to_shot()`.
+- `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_bin.py`: `find_or_create_shot_bin()` (en el proyecto de la
+  secuencia, no en el primero abierto), `import_item_to_bin()`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_preview.py`: `build_import_preview_data()`,
   `classify_track_type()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_TrackStack.py`
-  (`from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks`): también `warn_lost_links()`.
+  (`from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks`): también `warn_lost_links()`. Desbloquea un
+  momento los tracks bloqueados: sobre ellos, reponer un efecto tira error.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_SequenceTab.py`
   (`from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open`): también `has_timeline_tab()`.
 - `LGA_HieroTools/LGA_NKS_Review_Panel_py/LGA_NKS_Compare_Versions.py`: `reorder_tracks_and_add_compare()`.
