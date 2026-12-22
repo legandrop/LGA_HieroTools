@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Shots v1.02 | Lega
+  LGA_NKS_ShotSync_Shots v1.03 | Lega
 
   Manager equivalente a `ShotGridManager` (Create Shot y Modify Shot)
   para operar contra ShotSync CLI (`ShotSync.exe --cmd` / `--upload-file`)
   sin `shotgun_api3`.
 
+  v1.03: Un reviewer tildado que no esta en el proyecto se informa: antes se
+         salteaba y la operacion figuraba como completa.
   v1.02: update_task_reviewers() conserva los reviewers que el dialogo no
          ofrece: guardar Modify Shot los borraba.
   v1.01: Verifica resultado de carpetas (y shot_base_path None), separa
@@ -77,6 +79,7 @@ class ShotSyncShotManager:
         self.sg = self  # truthiness check usado por callers de Create/ModifyShot
         self.last_create_result: Optional[Dict[str, Any]] = None
         self.last_resolved_reviewer_ids: List[int] = []
+        self.last_error = ""
         self._last_created_tasks: List[Dict[str, Any]] = []
         self._project_cache: Dict[str, Dict[str, Any]] = {}
         self._inspect_cache: Dict[int, Dict[str, Any]] = {}
@@ -202,6 +205,16 @@ class ShotSyncShotManager:
                 if pid not in ids:
                     ids.append(pid)
         return ids
+
+    def _reviewers_not_found(self, project_id: int, reviewers_config: Dict[str, Any]) -> str:
+        """Texto para el usuario con los reviewers tildados que el proyecto no tiene ("" si estan todos)."""
+        labels = {r["key"]: r["label"] for r in REVIEWERS}
+        missing = [
+            labels.get(key, key)
+            for key, enabled in (reviewers_config or {}).items()
+            if enabled and not self._resolve_reviewer_ids(project_id, {key: True})
+        ]
+        return f"{', '.join(missing)} no está en este proyecto" if missing else ""
 
     def _resolve_vendor_id(self, project_id: int, vendor_token: str) -> Optional[int]:
         tok = _norm_text(vendor_token).upper()
@@ -359,12 +372,16 @@ class ShotSyncShotManager:
     def update_task_reviewers(self, task_id: int, reviewers_config: Dict[str, Any]) -> bool:
         tid = int(task_id)
         self.last_resolved_reviewer_ids = []
+        self.last_error = ""
         pid = None
         for cached_pid, inspect_data in self._inspect_cache.items():
             if any(int(t.get("id") or 0) == tid for t in (inspect_data.get("tasks") or [])):
                 pid = cached_pid
                 break
         if pid is None:
+            return False
+        self.last_error = self._reviewers_not_found(pid, reviewers_config)
+        if self.last_error:
             return False
         # El dialogo ofrece una lista fija de reviewers y el comando reemplaza a
         # todos: los que la task tenga por afuera de esa lista se conservan.
@@ -470,9 +487,11 @@ class ShotSyncShotManager:
 
         task_result: Dict[str, Any] = {"type": "Task", "id": task_id, "content": task_name}
         try:
-            reviewer_ids = self._resolve_reviewer_ids(
-                int(project_id), task_config.get("reviewers", {})
-            )
+            reviewers_config = task_config.get("reviewers", {})
+            reviewer_ids = self._resolve_reviewer_ids(int(project_id), reviewers_config)
+            missing = self._reviewers_not_found(int(project_id), reviewers_config)
+            if missing:
+                task_result["_reviewers_error"] = missing
             if reviewer_ids:
                 sp_run_command(
                     "task.set_people",

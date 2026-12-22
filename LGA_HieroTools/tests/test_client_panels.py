@@ -445,6 +445,32 @@ class PanelS3(TwoAppsTest):
             manager.update_task_reviewers(400, {"Lega": False})
         self.assertEqual(sent[0][1]["reviewer_ids"], [9])
 
+    def test_un_reviewer_que_no_esta_en_el_proyecto_se_avisa_y_no_se_escribe(self):
+        import LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots as shots
+
+        manager = shots.ShotSyncShotManager(context_mode="client")
+        manager._inspect_cache[10] = {
+            "tasks": [{"id": 400}],
+            "task_people": [{"task_id": 400, "person_id": 9, "relation": "reviewer"}],
+            "people": [{"id": 9, "name": "Otra Persona"}],
+        }
+        key = shots.REVIEWERS[0]["key"]
+        sent = []
+
+        def run(action, payload, **_kw):
+            sent.append(action)
+            return mock.Mock(data={"id": 500})
+
+        with mock.patch.object(shots, "sp_run_command", run):
+            self.assertFalse(manager.update_task_reviewers(400, {key: True}))
+            self.assertEqual(sent, [])
+            self.assertIn(shots.REVIEWERS[0]["label"], manager.last_error)
+            created = manager.create_task_for_shot(
+                10, 1, "Comp", {"reviewers": {key: True}}, ""
+            )
+        self.assertEqual(sent, ["task.create"])
+        self.assertIn(shots.REVIEWERS[0]["label"], created["_reviewers_error"])
+
 
 class ShotInfo(unittest.TestCase):
     def test_las_dos_apps_muestran_la_misma_hora_para_la_misma_nota(self):

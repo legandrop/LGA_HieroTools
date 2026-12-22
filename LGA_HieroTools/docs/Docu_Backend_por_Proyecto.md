@@ -107,7 +107,8 @@ de `project.inspect`.
 
 - **Los reviewers se conservan.** `task.set_people` reemplaza la lista entera, y en client
   el diálogo sólo ofrece a Lega: aceptar borraba a los demás reviewers.
-  `update_task_reviewers()` deja a los que el diálogo no ofrece.
+  `update_task_reviewers()` deja a los que el diálogo no ofrece. Si un reviewer tildado no está
+  entre las personas del proyecto, no se escribe nada y la ventana dice quién falta.
 - **Un estado que el pack no conoce se muestra tal cual** en Create y Modify Shot. Si el
   dropdown se quedaba en su primer valor, aceptar escribía ese estado encima del real.
 - **Las fechas de ShotSync vienen en UTC** (`2026-12-01T13:00:00Z`) y las de PipeSync en

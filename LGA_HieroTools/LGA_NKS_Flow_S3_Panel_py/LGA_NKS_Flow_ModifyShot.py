@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ModifyShot v1.44 | Lega
+  LGA_NKS_Flow_ModifyShot v1.45 | Lega
 
   Script para modificar shots existentes en ShotGrid sin afectar estados.
   - Carga información actual del shot (descripción, tasks) desde Flow.
@@ -10,6 +10,7 @@ ____________________________________________________________________
   - Reutiliza los componentes de Create Shot sin compartir su versionado interno.
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
+  v1.45: Si un reviewer tildado no esta en el proyecto, lo dice.
   v1.44: Trabaja con la app que tiene el proyecto y apaga, diciendo por que,
          lo que ahi no se puede cambiar. tasks_by_name(): una task "comp" es
          la misma "Comp" del dialogo; antes se creaba otra al lado.
@@ -570,7 +571,10 @@ class ModifyShotWorker(QRunnable):
                         )
                         dual_task_diff["reviewers"] = dict(desired_rev or {})
                     else:
-                        failed_ops.append(f"reviewers de task '{task_name}'")
+                        reason = getattr(sg_manager, "last_error", "")
+                        failed_ops.append(
+                            f"reviewers de task '{task_name}'" + (f" ({reason})" if reason else "")
+                        )
                 if changed_here:
                     tasks_updated += 1
                     dual_updated_tasks.append(dual_task_diff)
