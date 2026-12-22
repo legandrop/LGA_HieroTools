@@ -11,7 +11,8 @@ ____________________________________________________________________
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
   v1.44: Trabaja con la app que tiene el proyecto y apaga, diciendo por que,
-         lo que ahi no se puede cambiar.
+         lo que ahi no se puede cambiar. tasks_by_name(): una task "comp" es
+         la misma "Comp" del dialogo; antes se creaba otra al lado.
   v1.43: Limpia temporales LGA_ModifyThumb_*.jpg al fallar o quedar vacios;
          acumula failed_ops en todos los mutadores, valida retorno de
          descripcion antes de reportar/replicar y respeta success en show_error.
@@ -91,9 +92,21 @@ from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     download_media as sp_download_media,
     run_command as sp_run_command,
 )
-from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS
+from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import AVAILABLE_TASKS, get_available_task_names
 from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
+
+
+def tasks_by_name(tasks):
+    """Las tasks del shot por el nombre con que las conoce el dialogo.
+
+    El servidor puede tener "comp" donde el pack dice "Comp". Comparadas tal cual, la
+    task figuraba como inexistente y Modify Shot creaba otra al lado.
+    """
+    known = {name.lower(): name for name in get_available_task_names()}
+    named = {known.get(task["content"].lower(), task["content"]): task for task in tasks}
+    named.update((task["content"], task) for task in tasks if task["content"] in named)
+    return named
 
 
 def _download_thumbnail(image_url):
@@ -377,7 +390,7 @@ class ModifyShotWorker(QRunnable):
                     return
 
             shot_id = self.shot_data["id"]
-            existing_task_map = {task["content"]: task for task in self.existing_tasks}
+            existing_task_map = tasks_by_name(self.existing_tasks)
             tasks_config = self.shot_config.get("tasks", {})
 
             tasks_to_create = []
@@ -754,7 +767,7 @@ def _launch_config_dialog(
         existing_thumb_path=shot_data.get("_local_thumb_path"),
     )
 
-    existing_tasks_map = {task["content"]: task for task in tasks}
+    existing_tasks_map = tasks_by_name(tasks)
     # Modify Shot: campos EDITABLES (estado, prioridad, reviewers) y prefilled con
     # los valores reales de Flow.
     dialog.prefill_from_existing_shot(

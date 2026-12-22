@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CG_Versions v1.02 | Lega
+  LGA_NKS_CG_Versions v1.03 | Lega
 
   Cual es la ULTIMA version de la task CG, y por que se decide distinto que
   en el resto de las tasks.
@@ -20,6 +20,8 @@ ____________________________________________________________________
   Este modulo NO importa hiero, asi que lo pueden usar los tests y las tools
   que corren fuera de NKS.
 
+  v1.03: Entiende la fecha de ShotSync tambien antes de Python 3.11: ahi la
+         ultima version de CG salia por numero.
   v1.02: carpeta_de_version_cg() resuelve que carpeta de 4_publish es una
          version de Flow. Busca primero por (disciplina, numero) y, si no
          hay ninguna, SOLO por numero y solo si hay una unica candidata:
@@ -106,7 +108,7 @@ def fecha_de_subida(version):
     que es cuando PipeSync escribio la fila local: dos versiones sincronizadas
     en la misma pasada comparten `created_at` y no se podrian ordenar.
 
-    Formato tipico: "2026-09-09 10:45:05-03:00".
+    Formatos: "2026-09-09 10:45:05-03:00" (PipeSync) y "2026-09-09T13:45:05Z" (ShotSync).
     """
     if not version:
         return None
@@ -114,7 +116,8 @@ def fecha_de_subida(version):
     if not crudo:
         return None
     try:
-        fecha = datetime.fromisoformat(crudo)
+        # Antes de Python 3.11 fromisoformat no acepta la 'Z'.
+        fecha = datetime.fromisoformat(crudo.replace("Z", "+00:00"))
     except (ValueError, TypeError):
         return None
     # Sin offset se asume UTC, para poder comparar contra las que si lo traen:

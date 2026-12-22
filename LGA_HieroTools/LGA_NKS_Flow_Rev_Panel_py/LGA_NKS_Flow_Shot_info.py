@@ -8,7 +8,8 @@ ____________________________________________________________________
 
   v2.09: En client lee la app que tiene el proyecto del timeline, y los
          adjuntos de las notas se piden a esa misma. Si la app todavia no
-         sincronizo lo dice, en vez de no abrir nada.
+         sincronizo lo dice, en vez de no abrir nada. Las fechas de ShotSync,
+         que vienen en UTC, se muestran en hora local.
   v2.08: ShotSyncRefreshNoteAttachmentsWorker con cancelacion y autoDelete=False,
          guard de doble Shift+Click por nota y limpieza en closeEvent; reporta
          errores reales de refresh_passes/mkdir/descarga vacia, mantiene
@@ -612,7 +613,9 @@ def _format_friendly_date(dt, include_time=False):
     """Reproduce DateUtils::formatFriendlyDate del PipeSync C++."""
     if dt is None:
         return "Fecha desconocida"
-    today = datetime.now(dt.tzinfo).date() if dt.tzinfo else datetime.now().date()
+    if dt.tzinfo:
+        dt = dt.astimezone()  # ShotSync guarda la hora en UTC
+    today = datetime.now().date()
     date_day = dt.date()
     days_diff = (today - date_day).days
 
@@ -814,9 +817,9 @@ def _assigned_then_html(spans, moment):
 
 
 def _parse_pipesync_datetime(value):
-    """Parsea el formato de fecha de pipesync.db ('YYYY-MM-DD HH:MM:SS[+/-HH:MM]').
+    """Parsea las fechas de las bases locales y devuelve un datetime con tzinfo, o None.
 
-    Retorna un datetime con tzinfo o None si no se puede parsear.
+    PipeSync guarda 'YYYY-MM-DD HH:MM:SS-03:00' y ShotSync 'YYYY-MM-DDTHH:MM:SSZ'.
     """
     if not value:
         return None
@@ -825,8 +828,8 @@ def _parse_pipesync_datetime(value):
     text = str(value).strip()
     if not text:
         return None
-    # SQLite suele guardar 'YYYY-MM-DD HH:MM:SS-03:00'. fromisoformat necesita 'T'.
-    iso = text.replace(" ", "T", 1)
+    # Antes de Python 3.11 fromisoformat no acepta ni el espacio ni la 'Z'.
+    iso = text.replace(" ", "T", 1).replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(iso)
     except ValueError:

@@ -6,9 +6,11 @@ repiten en las dos bases a proposito: un cambio que tome el id de una base y el
 servidor de la otra le cae a un plano ajeno.
 """
 
+import datetime
 import json
 import os
 import platform
+import sqlite3
 import sys
 import types
 import unittest
@@ -82,7 +84,10 @@ class FakeProcesses:
             self.calls.append(("flow", cmd[2], "", cmd[0]))
             answer = {
                 "success": True,
-                "applied": {"task_status": True, "version_status": True},
+                "applied": {
+                    "task_status": True, "version_status": True, "version_status_value": "vwd",
+                    "note": True,
+                },
                 "flow_ids": {"task_id": 400},
             }
             return types.SimpleNamespace(returncode=0, stdout=json.dumps(answer), stderr="")
@@ -187,6 +192,20 @@ class Push(TwoAppsTest):
         self.assertEqual(self.pc.task_status(PIPESYNC, "PROJA_010_020"), "corr")
         self.assertEqual(self.pc.task_status(SHOTSYNC, "PROJB_010_020"), "old")
         self.assertEqual(self.channels, [("PipeSync_Events_Client", "client")])
+
+    def test_la_nota_queda_en_la_version_del_clip_y_no_en_la_ultima(self):
+        for project, app in (("PROJA", PIPESYNC), ("PROJB", SHOTSYNC)):
+            shot = project + "_010_020"
+            con = sqlite3.connect(str(self.pc.db_path(app)))
+            con.execute(
+                "INSERT INTO versions (task_id, version_number, version_sg_id, version_code, status)"
+                " SELECT task_id, 6, 901, ?, 'old' FROM versions WHERE version_code = ?",
+                (shot + "_comp_v006", shot + "_comp_v005"),
+            )
+            con.commit()
+            con.close()
+            self.run_worker(project)
+            self.assertEqual(self.pc.notes(app), [(5, "vwd", "nota")])
 
     def test_si_no_se_sabe_de_quien_es_no_sale_nada(self):
         self.assertFalse(self.push.Push_Task_Status("Corrections", **clip("PROJZ")))
@@ -372,6 +391,17 @@ class PanelS3(TwoAppsTest):
         free = dialog_for("PROJA")
         self.assertTrue(free.shot_status_combo.enabled and not free.locked_note.visible)
 
+    def test_modificar_reconoce_la_task_aunque_este_en_minusculas(self):
+        # Sin esto Modify Shot la daba por inexistente y creaba otra "Comp" al lado.
+        module = self.load("LGA_NKS_Flow_ModifyShot")
+        tasks = [{"id": 1, "content": "comp"}, {"id": 2, "content": "Precomp"}]
+        self.assertEqual(
+            {name: task["id"] for name, task in module.tasks_by_name(tasks).items()},
+            {"Comp": 1, "Precomp": 2},
+        )
+        both = [{"id": 1, "content": "Comp"}, {"id": 2, "content": "comp"}]
+        self.assertEqual(module.tasks_by_name(both)["Comp"]["id"], 1)
+
     def test_los_reviewers_que_el_dialogo_no_ofrece_se_conservan(self):
         import LGA_NKS_Flow_S3_Panel_py.LGA_NKS_ShotSync_Shots as shots
 
@@ -394,15 +424,39 @@ class PanelS3(TwoAppsTest):
         self.assertEqual(sent[0][1]["reviewer_ids"], [9])
 
 
+class ShotInfo(unittest.TestCase):
+    def test_las_dos_apps_muestran_la_misma_hora_para_la_misma_nota(self):
+        # PipeSync guarda la hora local con su diferencia y ShotSync la guarda en UTC.
+        info = load_with_loose_qt("info_client", flows.REV_DIR / "LGA_NKS_Flow_Shot_info.py")
+        local = datetime.datetime(2026, 12, 1, 22, 47, 4).astimezone()
+        utc = local.astimezone(datetime.timezone.utc)
+        shown = [
+            info._format_friendly_date(info._parse_pipesync_datetime(text), include_time=True)
+            for text in (local.isoformat(sep=" "), utc.strftime("%Y-%m-%dT%H:%M:%SZ"))
+        ]
+        self.assertEqual(shown[0], shown[1])
+        self.assertTrue(shown[0].endswith("22:47"), shown[0])
+
+        from LGA_NKS_Shared.LGA_NKS_TaskAssignmentHistory import _parse_flow_date
+
+        self.assertEqual(
+            _parse_flow_date(utc.strftime("%Y-%m-%dT%H:%M:%SZ")), local.replace(tzinfo=None)
+        )
+
+
 class ImportShot(TwoAppsTest):
     def test_la_ultima_version_de_cg_sale_de_la_base_del_proyecto(self):
         module = load_with_loose_qt(
             "import_client", flows.REPO_ROOT / "LGA_NKS_Edit_Panel_py" / "LGA_import_shots.py"
         )
-        for app, shot in ((PIPESYNC, "PROJA_010_030"), (SHOTSYNC, "PROJB_010_030")):
+        # Cada app guarda la fecha a su manera.
+        for app, shot, stamp in (
+            (PIPESYNC, "PROJA_010_030", "2026-12-0%d 10:00:00-03:00"),
+            (SHOTSYNC, "PROJB_010_030", "2026-12-0%dT13:00:00Z"),
+        ):
             self.pc.add_shot(app, shot, task="CG", versions=[
-                (13, shot + "_animation_v013", "2026-12-01 10:00:00-03:00"),
-                (4, shot + "_lighting_v004", "2026-12-02 10:00:00-03:00"),
+                (13, shot + "_animation_v013", stamp % 1),
+                (4, shot + "_lighting_v004", stamp % 2),
             ])
             root = "N:/VFX-%s/010/%s" % (shot.split("_")[0], shot)
             self.assertEqual(module._ultima_version_cg_del_shot(root), shot + "_lighting_v004")

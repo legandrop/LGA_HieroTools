@@ -9,7 +9,8 @@ ____________________________________________________________________
   v1.65: Trabaja con la app que tiene el proyecto y avisa antes de empezar si
          ahi no se pueden crear shots. disable_not_allowed() apaga en Modify
          lo que no se puede cambiar. Un estado que no esta en la lista se
-         muestra tal cual en vez de quedar en el primero.
+         muestra tal cual en vez de quedar en el primero. La ventana de
+         estado ya no nombra ShotGrid.
   v1.64: Bucle de CreateShotWorker aislado por clip para tandas resilientes;
          ReverseBackup solo replica tasks realmente creadas en ShotSync y
          thumbnail solo si su subida no reporto error.
@@ -1841,8 +1842,8 @@ class FlowStatusWindow(QDialog):
 
         # Mensaje inicial
         task_text_map = {
-            "crear shot": "Creando shot en ShotGrid",
-            "modificar shot": "Modificando shot en ShotGrid",
+            "crear shot": "Creando shot",
+            "modificar shot": "Modificando shot",
         }
         task_text = task_text_map.get(task_type, "Procesando")
 
@@ -2931,7 +2932,7 @@ class CreateShotWorker(QRunnable):
             if shot and not was_created:
                 debug_print(f"Shot ya existe: {clip_info['shot_code']}")
                 self.signals.step_update.emit(
-                    f"Shot '{clip_info['shot_code']}' ya existía en ShotGrid. No se realizaron modificaciones."
+                    f"Shot '{clip_info['shot_code']}' ya existía. No se realizaron modificaciones."
                 )
                 return "failed", ["Shot '{0}' already exists.".format(clip_info["shot_code"])]
             if create_result.get("status") == "partial":

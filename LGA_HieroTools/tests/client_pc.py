@@ -37,6 +37,8 @@ CREATE TABLE tasks (id INTEGER PRIMARY KEY, shot_id INTEGER, task_type TEXT, tas
                     task_status TEXT);
 CREATE TABLE versions (id INTEGER PRIMARY KEY, task_id INTEGER, version_number INTEGER,
                        version_sg_id INTEGER, version_code TEXT, status TEXT, created_on TEXT);
+CREATE TABLE version_notes (id INTEGER PRIMARY KEY, version_id INTEGER, content TEXT,
+                            created_by TEXT, created_on TEXT);
 """
 
 
@@ -170,6 +172,16 @@ class ClientPC:
         ).fetchone()
         con.close()
         return row[0] if row else None
+
+    def notes(self, app):
+        """[(version, estado de esa version, texto)] de las notas de la base local."""
+        con = sqlite3.connect(str(self.db_path(app)))
+        rows = con.execute(
+            "SELECT v.version_number, v.status, n.content FROM version_notes n"
+            " JOIN versions v ON v.id = n.version_id"
+        ).fetchall()
+        con.close()
+        return rows
 
     def write_config(self, app, data):
         folder = self.appdata / "LGA" / PROFILES[app]

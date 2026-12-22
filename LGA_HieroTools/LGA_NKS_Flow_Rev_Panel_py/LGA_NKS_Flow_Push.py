@@ -16,6 +16,8 @@ ____________________________________________________________________
          base local, el servidor y el aviso salen de la misma eleccion
          (LGA_NKS_ProjectBackend). Si no se sabe, no escribe nada y avisa.
          El conector de Flow anda tambien con PipeSync Client sola.
+         El estado y la nota quedan en la base local en la version del clip,
+         como en el servidor. Iban siempre a la ultima.
   v4.28: push_from_selected_clips() reutiliza el resultado de preflight al
          llamar Push_Task_Status() en push simple y multiple, evitando
          invocaciones repetidas de ShotSync.exe --session-info en hilo UI.
@@ -2832,20 +2834,24 @@ class Worker(QRunnable):
                 stream_token = raw_stream.lower() if raw_stream else None
                 debug_print(f"Worker: stream CG del clip: '{stream_token}'")
 
-            # Obtener versión target (Shift+Click) o fallback a la más reciente.
+            # La misma versión que escribió el servidor: la elegida con Shift+Click
+            # o la del clip. Si no está en la DB local, la más reciente.
             target_version = None
-            if self.target_version_number is not None:
+            wanted_number = self.target_version_number
+            if wanted_number is None:
+                wanted_number = extract_version_number_from_string(self.original_file_name or "")
+            if wanted_number:
                 target_version = db_manager.find_version_by_number(
-                    db_task["id"], int(self.target_version_number),
+                    db_task["id"], int(wanted_number),
                     stream_token=stream_token,
                 )
                 if target_version:
                     debug_print(
-                        f"Worker: Usando versión target local v{target_version['version_number']} (ID: {target_version['id']})"
+                        f"Worker: Usando versión local v{target_version['version_number']} (ID: {target_version['id']})"
                     )
                 else:
                     debug_print(
-                        f"Worker: No se encontró versión target v{self.target_version_number} en DB local, fallback a latest"
+                        f"Worker: No se encontró la versión v{wanted_number} en DB local, fallback a latest"
                     )
 
             if not target_version:

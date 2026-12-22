@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TaskAssignmentHistory v1.00 | Lega
+  LGA_NKS_TaskAssignmentHistory v1.01 | Lega
 
   Historial de artistas de una task (quien estuvo asignado y cuando), leido
   de `task_assignment_history` en `pipesync_stats.db`.
@@ -12,6 +12,8 @@ ____________________________________________________________________
 
   Usado por:
   - LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py
+
+  v1.01: Entiende la fecha de ShotSync tambien antes de Python 3.11.
 ____________________________________________________________________
 
 """
@@ -49,8 +51,9 @@ def _parse_flow_date(raw: Optional[str]) -> Optional[datetime]:
     if not raw or not str(raw).strip():
         return None
     text = str(raw).strip()
-    # fromisoformat entiende "2026-05-28T09:50:59-03:00" y con milis.
-    iso = text.replace(" ", "T", 1)
+    # fromisoformat entiende "2026-05-28T09:50:59-03:00" y con milis. La 'Z' de
+    # ShotSync, recien desde Python 3.11.
+    iso = text.replace(" ", "T", 1).replace("Z", "+00:00")
     try:
         dt = datetime.fromisoformat(iso)
     except ValueError:
