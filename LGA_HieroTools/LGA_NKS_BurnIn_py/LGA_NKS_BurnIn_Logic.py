@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn_Logic v1.17 | Lega
+  LGA_NKS_BurnIn_Logic v1.18 | Lega
 
   Logica viva del soft effect LGA_BurnIn. Las expresiones [python ...]
   de los Text2 internos del gizmo llaman a bi_text() y bi_ok() en cada
@@ -13,6 +13,14 @@ ____________________________________________________________________
   proyecto; el modulo de registro invalida el cache en los eventos de
   load/save de proyecto.
 
+  v1.18: El campo cspace ya no recorre el bin en cada corte. Cada
+         recorrido deja en memoria un envoltorio de Python por item que
+         NKS no libera (3.103 objetos en un proyecto de 2.652 clips), y se
+         hacia uno por cada clip nuevo en el visor y otro cada 3 s. Los
+         clips se guardan por nombre (_find_project_clip): un recorrido por
+         proyecto, y el colorspace se le vuelve a pedir al mismo clip. Un
+         nombre nuevo (import, otra version tras un Pull) recorre una vez
+         mas; uno que no esta en el bin, a lo sumo una vez por minuto.
   v1.17: Menos trabajo en el hilo principal y padding parejo. Mapa de
          fondos para TCL (panel_map_text, knob bi_pm): frame, tc, res,
          fps, date y custom ya no llaman a python desde sus mensajes. El
@@ -228,6 +236,7 @@ def invalidate_cache():
     """Vacia los caches. Lo llama el registro en eventos de proyecto."""
     _config_cache.clear()
     _colorspace_cache.clear()
+    _clip_map_cache.clear()
     _measure_cache.clear()
     _geo_cache.clear()
     _fast[:] = [None, None, 0.0]
@@ -350,6 +359,62 @@ def _project_name(parent, meta=None):
 _colorspace_cache = {}
 _COLORSPACE_TTL = 3.0
 
+# Clips del proyecto por nombre:
+#   {proyecto: (momento del recorrido, {nombre: Clip}, {nombres que no estaban})}
+# Recorrer el bin deja en memoria un envoltorio de Python por cada item que
+# NKS no libera nunca (medido en NKS 17: 3.103 objetos por recorrido en un
+# proyecto de 2.652 clips, ~2,3 MB). Hasta v1.17 se recorria por cada clip
+# nuevo que pasaba por el visor y otra vez cada 3 s. Ahora se recorre una vez
+# por proyecto y el valor se le vuelve a pedir al MISMO clip cada 3 s.
+# Se recorre de nuevo solo cuando piden un nombre que no esta en el mapa:
+#   - un nombre nuevo (clip importado, renombrado o con otra version activa
+#     despues de un Pull): enseguida, salvo que el mapa tenga menos de
+#     _CLIP_MAP_NEW_SEC. Ese recorrido trae todos los nombres nuevos juntos.
+#   - un nombre que ya se busco y no estaba (un clip del timeline sin item en
+#     el bin): recien a los _CLIP_MAP_MISS_SEC. Sin esto, un solo clip asi a
+#     la vista haria recorrer el bin en cada consulta, como antes.
+_clip_map_cache = {}
+_CLIP_MAP_NEW_SEC = 1.0
+_CLIP_MAP_MISS_SEC = 60.0
+
+
+def _find_project_clip(proj_name, clip_name):
+    """Clip del proyecto con ese nombre (el primero del bin, como antes), o None."""
+    import hiero.core
+
+    proj = None
+    for candidate in hiero.core.projects():
+        if proj_name and candidate.name() != proj_name:
+            continue
+        proj = candidate
+        break
+    if proj is None:
+        return None
+
+    key = proj_name or ""
+    now = time.monotonic()
+    missing = ()
+    entry = _clip_map_cache.get(key)
+    if entry is not None:
+        built_at, clips, missing = entry
+        clip = clips.get(clip_name)
+        if clip is not None and clip.name() == clip_name:
+            return clip
+        if clip is None:
+            wait = _CLIP_MAP_MISS_SEC if clip_name in missing else _CLIP_MAP_NEW_SEC
+            if (now - built_at) < wait:
+                return None
+        # Si el clip guardado cambio de nombre, el mapa quedo viejo: se rehace.
+    clips = {}
+    for clip in hiero.core.findItemsInProject(proj, "Clips"):
+        clips.setdefault(clip.name(), clip)
+    still_missing = set(name for name in missing if name not in clips)
+    found = clips.get(clip_name)
+    if found is None:
+        still_missing.add(clip_name)
+    _clip_map_cache[key] = (now, clips, still_missing)
+    return found
+
 
 def _clip_colorspace(parent, clip_name):
     if not clip_name:
@@ -361,17 +426,12 @@ def _clip_colorspace(parent, clip_name):
     proj_name = _project_name(parent)
     value = ""
     try:
-        import hiero.core
-
-        for proj in hiero.core.projects():
-            if proj_name and proj.name() != proj_name:
-                continue
-            for clip in hiero.core.findItemsInProject(proj, "Clips"):
-                if clip.name() == clip_name:
-                    value = str(clip.sourceMediaColourTransform() or "")
-                    break
-            break
+        clip = _find_project_clip(proj_name, clip_name)
+        if clip is not None:
+            value = str(clip.sourceMediaColourTransform() or "")
     except Exception as exc:
+        # Un clip guardado que ya no sirve: el mapa se arma de nuevo.
+        _clip_map_cache.pop(proj_name or "", None)
         _log_error_once("cspace:" + str(clip_name), str(exc))
     _colorspace_cache[clip_name] = (value, now)
     return value

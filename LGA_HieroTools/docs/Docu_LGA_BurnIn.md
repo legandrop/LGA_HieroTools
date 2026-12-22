@@ -469,6 +469,26 @@ el texto de las expresiones (`[python bi_g(...)]` en vez de
 `__import__(...)`): 5 %, dentro del ruido; y2 de los fondos constante:
 Text2 trabaja mas con una caja enorme (414 ms contra 215).
 
+**El campo cspace no recorre el bin (v1.18, 22-12-2026).** Para saber el
+colorspace hay que encontrar el clip del bin por nombre, y hasta v1.17
+`_clip_colorspace` lo buscaba con `hiero.core.findItemsInProject(proj, "Clips")`
+por cada clip nuevo que pasaba por el visor y otra vez cada 3 s
+(`_COLORSPACE_TTL`). Cada recorrido tarda 19-32 ms en el hilo principal y deja
+en memoria un envoltorio de Python por item que NKS no libera nunca: 3.103
+objetos en un proyecto de 2.652 clips (detalle en `Docu_Fuga_Handles.md`).
+Medido en NKS 17.0v4: 25 clips, 806 ms y 77.575 objetos. Ahora
+`_find_project_clip` recorre una vez por proyecto y guarda los clips por
+nombre (`_clip_map_cache`); el colorspace se le vuelve a pedir al MISMO clip
+cada 3 s, asi que un cambio de colorspace se sigue viendo. Los 285 clips de
+un timeline: 13-27 ms con un solo recorrido. Se recorre de nuevo solo cuando
+piden un nombre que no esta en el mapa: uno nuevo (un import, otra version
+tras un Pull) enseguida, salvo que el mapa tenga menos de 1 s
+(`_CLIP_MAP_NEW_SEC`); uno que ya se busco y no estaba (un clip del timeline
+sin item en el bin), a lo sumo una vez por minuto (`_CLIP_MAP_MISS_SEC`): sin
+ese limite un solo clip asi a la vista haria recorrer el bin en cada
+consulta. Si el clip guardado cambio de nombre o ya no sirve, el mapa se
+rehace. `invalidate_cache()` lo vacia en los eventos de proyecto.
+
 Agregar CUALQUIER efecto por API con la reproduccion andando (tambien un
 Text2 comun) traba NKS 10 s exactos; parado tarda 5-20 ms: es de NKS.
 
@@ -576,7 +596,7 @@ duena (el pivote se fuerza con el formato del Read).
 |---|---|---|
 | `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick` (log de NKS trabado y resumen del render) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Layout.py` | `import LGA_NKS_BurnIn_Layout` | `line_height` (`CAP_HEIGHT_FS`, `TEXT_DY_FS`), `parse`, `dump`, `active`, `default_state`, `fresh_arrangement`, `move_to`, `move_next_to`, `slot_of`, `visible_fields`, `stack_state`, `set_stack`, `is_default`, `compute`, `mask_inset`, `side_pivot`, `line_height` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_text`, `bi_ok`, `field_geo`, `shape_msg`, `shape_geo`, `shape_message`, `_shapes`, `_frame_state` (con el memo `_fast` / `_FAST_TTL`), `_stream_id` (clave del cache: el cuadro que llega), `viewer_frame` (playhead, para el panel), `_plate_version`, `_res_targets` / `_res_matches` (varias resoluciones), `layout_text`, `mask_inset_px`, `line_height_px`, `_plate_tc_frames` (TC de aPlate), `invalidate_cache`, `TEXT_FAMILY`, `_measure_text`, `_measure_ink` (tinta, padding parejo), `panel_map_text` / `PM_OFF` / `_check_pm` / `pm_want` (lista `bi_pm` de los fondos TCL), `_font_path`, `_qt_family`, `_digit_template`, `_compute_state`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` (log [Perf]) |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_text`, `bi_ok`, `field_geo`, `shape_msg`, `shape_geo`, `shape_message`, `_shapes`, `_frame_state` (con el memo `_fast` / `_FAST_TTL`), `_stream_id` (clave del cache: el cuadro que llega), `viewer_frame` (playhead, para el panel), `_plate_version`, `_res_targets` / `_res_matches` (varias resoluciones), `layout_text`, `mask_inset_px`, `line_height_px`, `_plate_tc_frames` (TC de aPlate), `_clip_colorspace` / `_find_project_clip` (colorspace del clip sin recorrer el bin en cada corte), `invalidate_cache`, `TEXT_FAMILY`, `_measure_text`, `_measure_ink` (tinta, padding parejo), `panel_map_text` / `PM_OFF` / `_check_pm` / `pm_want` (lista `bi_pm` de los fondos TCL), `_font_path`, `_qt_family`, `_digit_template`, `_compute_state`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` (log [Perf]) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `apply_panel_map` (escribe `bi_pm`), `setup`, `schedule_update`, `update_now`, `is_busy`, `apply_layout`, `apply_rotation`, `apply_font`, `nudge`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_perf_update` |
 | `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Viewer_Mask.py` | `from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_Viewer_Mask` | `set_mask`, `apply_mask` (el boton 3:2; solo pone la mascara para LGA_BurnIn) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Panel.py` | `import LGA_NKS_BurnIn_Panel` | `show_panel`, `_perf_open`, `BurnInPanel`, `BurnInMap`, `TickSlider`, `Segmented`, `HieroController` |

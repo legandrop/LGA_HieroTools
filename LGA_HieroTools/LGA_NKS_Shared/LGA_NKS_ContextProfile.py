@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ContextProfile v1.02 | Lega
+  LGA_NKS_ContextProfile v1.03 | Lega
 
   Resolver de contexto Studio/Client para LGA_HieroTools: decide qué perfil
   de PipeSync se usa al resolver config.secure y bases locales.
@@ -18,6 +18,11 @@ ____________________________________________________________________
        viaja en el paquete client, donde lo pone el generador de release.
     4. Nada de lo anterior: studio.
 
+  v1.03: Consultar el contexto o el backend ya no relee los INI en cada
+         llamada: se vuelven a leer solo si el archivo cambio (_read_ini).
+         Un Pull de 95 clips preguntaba el backend 867 veces y se le iban
+         2,5 s de 3,75 en eso. La ruta del modulo se resuelve una sola vez y
+         ShotSync.json se lee solo si ninguna ruta fija tiene la base.
   v1.02: get_context_mode() recorre todos los INI candidatos hasta encontrar
          [Context] mode (un INI suelto solo con [Backend] nunca pisa la marca
          del build); write_backend_mode() usa escritura atomica con LF y
@@ -34,9 +39,24 @@ ____________________________________________________________________
 
 import configparser
 import os
+import stat
 import sys
 import tempfile
+import time
 from pathlib import Path
+
+# Ruta de este modulo, resuelta una sola vez. Resolverla en cada consulta
+# costaba ~0,15 ms y se hacia dos veces por lectura del contexto.
+_MODULE_PATH = Path(__file__).resolve()
+
+# INI ya leidos: ruta -> ((fecha de modificacion en ns, tamaño), ConfigParser).
+_ini_cache = {}
+# Un INI recien escrito no se recuerda: se relee en cada consulta hasta que
+# lleva este tiempo quieto. La fecha y el tamaño no alcanzan para detectar dos
+# escrituras seguidas ("studio" y "client" miden lo mismo, y hay discos que
+# guardan la fecha con 2 s de resolucion). Pasado ese tiempo, cualquier
+# escritura nueva cambia la fecha y se nota.
+_INI_SETTLE_SEC = 3.0
 
 MODE_STUDIO = "studio"
 MODE_CLIENT = "client"
@@ -73,13 +93,13 @@ def get_backend_label(backend=None):
 def _startup_root():
     # .../Startup/LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py
     # -> .../Startup
-    return Path(__file__).resolve().parents[2]
+    return _MODULE_PATH.parents[2]
 
 
 def _pack_root():
     # .../Startup/LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py
     # -> .../Startup/LGA_HieroTools
-    return Path(__file__).resolve().parents[1]
+    return _MODULE_PATH.parents[1]
 
 
 def get_override_ini_path():
@@ -139,25 +159,62 @@ def _extract_context_mode_from_parser(parser):
     return ""
 
 
-def get_context_mode():
+def _context_ini_paths():
+    """Rutas de los INI candidatos como texto, en orden de prioridad y sin repetir."""
     seen = set()
     for candidate in _candidate_context_paths():
         try:
-            ini_path = candidate.resolve()
+            path_text = os.path.abspath(str(candidate))
         except Exception:
             continue
-        if ini_path in seen:
+        key = os.path.normcase(path_text)
+        if key in seen:
             continue
-        seen.add(ini_path)
-        if not (ini_path.exists() and ini_path.is_file()):
-            continue
+        seen.add(key)
+        yield path_text
 
-        parser = configparser.ConfigParser()
-        try:
-            parser.read(ini_path, encoding="utf-8")
-        except Exception:
-            continue
 
+def _read_ini(path_text):
+    """ConfigParser del INI, o None si no existe o no se pudo leer.
+
+    Contexto y backend se consultan cientos de veces por operacion (cada
+    resolucion de una base, cada clip de un Pull). Leer y parsear el INI en
+    cada una costaba ~0,4 ms por archivo. Aca solo se mira la fecha y el
+    tamaño, y se relee cuando cambian. Un archivo recien escrito no se
+    recuerda (ver _INI_SETTLE_SEC), asi que un cambio de contexto o de
+    backend se ve siempre en la consulta siguiente.
+    """
+    try:
+        info = os.stat(path_text)
+    except OSError:
+        _ini_cache.pop(path_text, None)
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    signature = (info.st_mtime_ns, info.st_size)
+    cached = _ini_cache.get(path_text)
+    if cached is not None and cached[0] == signature:
+        return cached[1]
+
+    parser = configparser.ConfigParser()
+    try:
+        was_read = parser.read(path_text, encoding="utf-8")
+    except Exception:
+        _ini_cache.pop(path_text, None)
+        return None
+    if was_read and (time.time() - info.st_mtime) >= _INI_SETTLE_SEC:
+        _ini_cache[path_text] = (signature, parser)
+    else:
+        # Recien escrito, o no se pudo abrir justo ahora: no se recuerda.
+        _ini_cache.pop(path_text, None)
+    return parser
+
+
+def get_context_mode():
+    for path_text in _context_ini_paths():
+        parser = _read_ini(path_text)
+        if parser is None:
+            continue
         value = _extract_context_mode_from_parser(parser)
         if value:
             return _normalize_mode(value)
@@ -168,37 +225,7 @@ def is_client_context():
     return get_context_mode() == MODE_CLIENT
 
 
-def _has_local_shotsync_db(exists=os.path.isfile):
-    """True si existe una cache local de ShotSync Studio instalada en esta estacion."""
-    candidates = []
-    try:
-        candidates.append(get_shotsync_default_cache_dir() / "pipesync.db")
-    except Exception:
-        pass
-    if sys.platform == "win32":
-        candidates.append(Path("C:/Portable/LGA/ShotSync/cache/pipesync.db"))
-        candidates.append(Path("C:/Portable/LGA_ShotSync/cache/pipesync.db"))
-        local_app = (os.getenv("LOCALAPPDATA") or "").strip()
-        if local_app:
-            candidates.append(
-                Path(local_app) / "Programs" / "LGA" / "ShotSync" / "cache" / "pipesync.db"
-            )
-            candidates.append(
-                Path(local_app) / "LGA" / "ShotSync" / "cache" / "pipesync.db"
-            )
-        try:
-            reg_path = get_lga_appdata_root() / "ShotSync.json"
-            if exists(str(reg_path)):
-                import json
-
-                data = json.loads(reg_path.read_text(encoding="utf-8-sig"))
-                exe_raw = str((data or {}).get("executable") or "").strip()
-                if exe_raw:
-                    exe_parent = Path(exe_raw).parent
-                    candidates.append(exe_parent / "cache" / "pipesync.db")
-                    candidates.append(exe_parent.parent / "cache" / "pipesync.db")
-        except Exception:
-            pass
+def _any_exists(candidates, exists):
     for cand in candidates:
         try:
             if exists(str(cand)):
@@ -208,23 +235,64 @@ def _has_local_shotsync_db(exists=os.path.isfile):
     return False
 
 
+def _shotsync_json_db_candidates(exists):
+    """Bases candidatas que salen del `executable` de ShotSync.json (solo Windows)."""
+    candidates = []
+    try:
+        reg_path = get_lga_appdata_root() / "ShotSync.json"
+        if exists(str(reg_path)):
+            import json
+
+            data = json.loads(reg_path.read_text(encoding="utf-8-sig"))
+            exe_raw = str((data or {}).get("executable") or "").strip()
+            if exe_raw:
+                exe_parent = Path(exe_raw).parent
+                candidates.append(exe_parent / "cache" / "pipesync.db")
+                candidates.append(exe_parent.parent / "cache" / "pipesync.db")
+    except Exception:
+        pass
+    return candidates
+
+
+def _fixed_shotsync_db_candidates():
+    """Rutas fijas donde puede estar la base local de ShotSync, de a una."""
+    try:
+        yield get_shotsync_default_cache_dir() / "pipesync.db"
+    except Exception:
+        pass
+    if sys.platform == "win32":
+        yield Path("C:/Portable/LGA/ShotSync/cache/pipesync.db")
+        yield Path("C:/Portable/LGA_ShotSync/cache/pipesync.db")
+        local_app = (os.getenv("LOCALAPPDATA") or "").strip()
+        if local_app:
+            yield Path(local_app) / "Programs" / "LGA" / "ShotSync" / "cache" / "pipesync.db"
+            yield Path(local_app) / "LGA" / "ShotSync" / "cache" / "pipesync.db"
+
+
+def _has_local_shotsync_db(exists=os.path.isfile):
+    """True si existe una cache local de ShotSync Studio instalada en esta estacion.
+
+    Primero las rutas fijas, de a una y cortando en la primera que existe;
+    ShotSync.json se lee solo si ninguna tiene la base. El resultado es el
+    mismo que mirarlas todas juntas, pero esta funcion corre en cada consulta
+    del backend y armar todas las rutas y leer el JSON costaba mas que el resto.
+    """
+    if _any_exists(_fixed_shotsync_db_candidates(), exists):
+        return True
+    if sys.platform == "win32":
+        return _any_exists(_shotsync_json_db_candidates(exists), exists)
+    return False
+
+
 def get_configured_backend_mode():
     """Lee el backend configurado en env/INI sin aplicar el bloqueo de `client`."""
     env_backend = (os.getenv(ENV_BACKEND) or "").strip()
     if env_backend:
         return normalize_backend_mode(env_backend)
 
-    for ini_path in _candidate_context_paths():
-        try:
-            resolved = ini_path.resolve()
-        except Exception:
-            continue
-        if not (resolved.exists() and resolved.is_file()):
-            continue
-        parser = configparser.ConfigParser()
-        try:
-            parser.read(resolved, encoding="utf-8")
-        except Exception:
+    for path_text in _context_ini_paths():
+        parser = _read_ini(path_text)
+        if parser is None:
             continue
         candidates = [
             parser.get(INI_BACKEND_SECTION, INI_BACKEND_KEY, fallback=""),

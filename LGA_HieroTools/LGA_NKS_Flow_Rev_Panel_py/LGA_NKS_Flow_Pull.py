@@ -1,12 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.92 | Lega
+  LGA_NKS_Flow_Pull v3.93 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.93: En ShotSync, el login de quien esta sentado sale de
+         get_session_snapshot(): el Pull ya no espera al CLI de ShotSync
+         (~0,9 s con la interfaz frenada) cuando su cache de 30 s vencio.
+         Los hilos del historial de Pulls salen de python_thread_count():
+         la cuenta anterior subia sola con hilos ajenos ya terminados.
   v3.92: Click en una fila con la pestaña del timeline cerrada: se reabre antes
          de poner In/Out. activeSequence() sigue devolviendo la secuencia vieja
          y poner In/Out asi cierra NKS.
@@ -450,9 +455,10 @@ def _current_flow_user():
         from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
 
         if is_shotsync_backend():
-            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import get_session_info
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import get_session_snapshot
 
-            info = get_session_info(context="studio")
+            # Lo ultimo que se supo de la sesion: no espera al CLI.
+            info = get_session_snapshot(context="studio")
             login = (info.email or info.login or "").strip() or None
     except Exception as e:
         debug_print(f"No se pudo leer el login de ShotSync: {e}")
@@ -953,10 +959,14 @@ _pull_stats = {}
 def _process_counts():
     """(handles, hilos de Python), con None si no se pudo leer."""
     try:
-        import threading as _threading
-        from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_handle_count
+        from LGA_NKS_Shared.LGA_NKS_ProcessStats import (
+            process_handle_count,
+            python_thread_count,
+        )
 
-        return process_handle_count(), _threading.active_count()
+        # python_thread_count() y no threading.active_count(): esa suma los
+        # hilos ajenos que alguna vez corrieron Python, aunque ya no existan.
+        return process_handle_count(), python_thread_count()
     except Exception:
         return None, None
 

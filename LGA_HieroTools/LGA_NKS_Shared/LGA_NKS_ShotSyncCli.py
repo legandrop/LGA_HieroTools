@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.02 | Lega
+  LGA_NKS_ShotSyncCli v1.03 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,13 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.03: get_session_snapshot() y get_session_paths(): lo que se lee de la sesion
+         sin escribir nada (rutas de las bases, login) se consulta al CLI una sola
+         vez en espera; despues se devuelve lo ultimo que se supo y se renueva en
+         un hilo aparte. Resolver una ruta o empezar un Pull ya no frena la
+         interfaz ~0,8 s cada vez que vencia la cache de 30 s de --session-info.
+         Quien ve que lo guardado no le sirve vuelve a preguntar en espera con
+         get_session_snapshot(refresh=True).
   v1.02: Cache de --session-info subida a 30s con cache negativo corto de 5s
          para cortar cascadas en hilo UI, y newline='\n' al escribir payload temp.
   v1.01: Lee `ShotSync.json` del registro compartido LGA (macOS y Windows),
@@ -38,10 +45,16 @@ VALID_UPLOAD_KINDS = ("thumb", "slate_frame", "attachment")
 _CMDLINE_PAYLOAD_LIMIT = 6000
 _SESSION_CACHE_TTL_SEC = 30.0
 _SESSION_ERROR_TTL_SEC = 5.0
+# Foto de la sesion: pasado este tiempo se renueva en un hilo aparte, sin hacer
+# esperar a quien la pide (ver get_session_snapshot).
+_SNAPSHOT_FRESH_SEC = 60.0
 
 _session_cache_lock = threading.Lock()
 _session_cache = {}  # type: Dict[Tuple[str, str], Tuple[float, "ShotSyncSessionInfo"]]
 _session_error_cache = {}  # type: Dict[Tuple[str, str], Tuple[float, ShotSyncCliError]]
+# contexto -> (hora, sesion o None, error o None). Con sesion None, el error es el del CLI.
+_snapshot_cache = {}  # type: Dict[str, Tuple[float, Optional["ShotSyncSessionInfo"], Optional[Exception]]]
+_snapshot_refresh_threads = {}  # type: Dict[str, threading.Thread]
 
 
 class ShotSyncCliError(RuntimeError):
@@ -300,10 +313,11 @@ def find_shotsync_binary(
 
 
 def invalidate_session_cache() -> None:
-    """Limpia la cache en memoria de `--session-info`."""
+    """Limpia la cache en memoria de `--session-info` y la foto de la sesion."""
     with _session_cache_lock:
         _session_cache.clear()
         _session_error_cache.clear()
+        _snapshot_cache.clear()
 
 
 def _parse_json_stdout(stdout_text: str, stderr_text: str = "", action: str = "") -> Dict[str, Any]:
@@ -469,6 +483,135 @@ def get_session_info(
             _session_error_cache.pop(cache_key, None)
             _session_cache[cache_key] = (time.monotonic(), info)
     return info.to_dict() if as_dict else info
+
+
+def _paths_from_info(info: Any) -> Dict[str, str]:
+    return {
+        "db_path": str(getattr(info, "db_path", "") or ""),
+        "stats_db_path": str(getattr(info, "stats_db_path", "") or ""),
+        "playlists_db_path": str(getattr(info, "playlists_db_path", "") or ""),
+        "cache_dir": str(getattr(info, "cache_dir", "") or ""),
+    }
+
+
+def _query_session_snapshot(
+    norm_ctx: str,
+    force: bool = False,
+) -> Tuple[float, Optional[ShotSyncSessionInfo], Optional[Exception]]:
+    """Consulta el CLI en espera y deja el resultado (sesion o error) en la foto.
+
+    Con `force` saltea la cache de 30 s de `get_session_info()`: pregunta de verdad.
+    """
+    try:
+        entry = (
+            time.monotonic(),
+            get_session_info(context=norm_ctx, force_refresh=bool(force)),
+            None,
+        )
+    except ShotSyncCliError as exc:
+        entry = (time.monotonic(), None, exc)
+    with _session_cache_lock:
+        previa = _snapshot_cache.get(norm_ctx)
+        if entry[1] is None and previa is not None and previa[1] is not None:
+            # Un fallo del CLI no borra lo que ya se sabia: solo renueva la
+            # hora, para no reintentar en cada pedido.
+            entry = (entry[0], previa[1], None)
+        _snapshot_cache[norm_ctx] = entry
+    return entry
+
+
+def _refresh_session_snapshot_async(norm_ctx: str) -> None:
+    """Renueva la foto en un hilo aparte. Como mucho, una consulta en curso por contexto."""
+
+    def _run() -> None:
+        try:
+            _query_session_snapshot(norm_ctx)
+        except Exception:
+            pass
+        finally:
+            with _session_cache_lock:
+                _snapshot_refresh_threads.pop(norm_ctx, None)
+
+    with _session_cache_lock:
+        if norm_ctx in _snapshot_refresh_threads:
+            return
+        hilo = threading.Thread(target=_run, name="LGA_ShotSyncSnapshot", daemon=True)
+        _snapshot_refresh_threads[norm_ctx] = hilo
+    try:
+        hilo.start()
+    except Exception:
+        # El proceso no pudo crear el hilo: se suelta el turno, o este
+        # contexto no se renovaria nunca mas.
+        with _session_cache_lock:
+            if _snapshot_refresh_threads.get(norm_ctx) is hilo:
+                _snapshot_refresh_threads.pop(norm_ctx, None)
+
+
+def get_session_snapshot(
+    context: Optional[str] = "studio",
+    wait_on_error: bool = False,
+    refresh: bool = False,
+) -> ShotSyncSessionInfo:
+    """Lo ultimo que se supo de la sesion de ShotSync, sin frenar la interfaz.
+
+    Es la forma de leer la sesion desde el hilo de la interfaz cuando NO se va
+    a escribir nada: las rutas de las bases locales, el login de quien esta
+    sentado, el chequeo previo de un Pull. Con `get_session_info()` cada pedido
+    que caia despues de vencer su cache de 30 s esperaba al CLI: ~0,8 s de
+    interfaz frenada (medido: 0,87 s de los 1,86 s de un Pull), y hasta 8 s si
+    ShotSync no contestaba. Aca solo la PRIMERA consulta espera. Las siguientes
+    devuelven lo ultimo que se supo y, pasados `_SNAPSHOT_FRESH_SEC`, piden la
+    renovacion en un hilo aparte.
+
+    Si el CLI nunca pudo contestar, levanta `ShotSyncCliError`. Mientras siga
+    asi se reintenta cada `_SESSION_ERROR_TTL_SEC`: en un hilo aparte, o en
+    espera con `wait_on_error=True` (el chequeo de un Pull, donde la persona
+    acaba de arreglar ShotSync y vuelve a apretar el boton).
+
+    `refresh=True` es para quien ya vio que lo guardado no le sirve (la base
+    no esta donde decia la sesion): pregunta de nuevo en espera y salteando
+    la cache de 30 s, salvo que se haya preguntado hace menos de
+    `_SESSION_ERROR_TTL_SEC`. Sin esto, un dato viejo se podia devolver una
+    vez mas despues de cualquier rato sin consultas.
+
+    Lo que SI se escribe en ShotSync -Push, notas, uploads- necesita la sesion
+    y la aprobacion del equipo de este momento: eso se sigue pidiendo con
+    `get_session_info(force_refresh=True)`.
+    """
+    norm_ctx = _normalize_context(context)
+    with _session_cache_lock:
+        entry = _snapshot_cache.get(norm_ctx)
+    if entry is None:
+        entry = _query_session_snapshot(norm_ctx)
+    else:
+        age = time.monotonic() - entry[0]
+        if refresh:
+            if age >= _SESSION_ERROR_TTL_SEC:
+                entry = _query_session_snapshot(norm_ctx, force=True)
+        elif entry[1] is None:
+            if age >= _SESSION_ERROR_TTL_SEC:
+                if wait_on_error:
+                    entry = _query_session_snapshot(norm_ctx)
+                else:
+                    _refresh_session_snapshot_async(norm_ctx)
+        elif age >= _SNAPSHOT_FRESH_SEC:
+            _refresh_session_snapshot_async(norm_ctx)
+    if entry[1] is None:
+        raise entry[2] or ShotSyncCliError(
+            "ShotSync CLI no informo la sesion.", action="session_info"
+        )
+    return entry[1]
+
+
+def get_session_paths(context: Optional[str] = "studio") -> Dict[str, str]:
+    """Rutas de las bases locales de ShotSync: db_path, stats_db_path, playlists_db_path y cache_dir.
+
+    Salen de `get_session_snapshot()`, asi que pedirlas no frena la interfaz:
+    resolver la ruta de una base se hace en cada click (colores de proyecto,
+    usuarios, vendors, Pull, Shot Info). Si el CLI nunca pudo contestar,
+    levanta `ShotSyncCliError` y quien llama usa su ruta por defecto.
+    """
+    return _paths_from_info(get_session_snapshot(context))
 
 
 def run_command(

@@ -1,10 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_mediaMissingFrames v1.52 | Lega
+  LGA_NKS_mediaMissingFrames v1.53 | Lega
 
   Escanea los clips seleccionados en Hiero para secuencias EXR con frames faltantes o corruptos
 
+  v1.53: La accion y el menu "Herramientas" se registran una sola vez por
+         sesion. El Edit Panel vuelve a ejecutar este archivo en cada click de
+         Check Frames y cada click sumaba un menu y una accion a la barra de
+         menus, que nunca se quitaban.
   v1.52: La ventana de tabla y el QProgressDialog migran al modulo de
          estilo del pack (Style.WINDOW + Style.TABLE / Style.FORM + PROGRESS)
   v1.51: Actualizada la ruta de openexr a shared
@@ -234,14 +238,41 @@ def run_script():
         print(f"Error ejecutando el script: {str(e)}")
         print(traceback.format_exc())
 
-# Registrar la funcion como una accion en Hiero
-action = hiero.ui.createMenuAction("Mostrar Informacion de Clips EXR", run_script)
-hiero.ui.registerAction(action)
+def _register_menu_action():
+    """Deja UNA accion y UN menu por sesion de NKS, apuntando a esta copia del modulo.
 
-# Agregar la accion al menu de Hiero
-menuBar = hiero.ui.menuBar()
-toolsMenu = menuBar.addMenu("Herramientas")
-toolsMenu.addAction(action)
+    El Edit Panel vuelve a ejecutar este archivo en cada click de Check Frames
+    (spec_from_file_location), asi que el modulo es nuevo cada vez. La accion
+    se guarda en hiero.core, que es global del proceso: si ya existe, solo se
+    le cambia a donde apunta.
+    """
+    previous = getattr(hiero.core, "_lga_missing_frames_action", None)
+    if previous is not None:
+        try:
+            previous.text()  # RuntimeError si Qt ya destruyo la accion
+            alive = True
+        except Exception:
+            alive = False
+        if alive:
+            try:
+                previous.triggered.disconnect()
+            except Exception:
+                pass
+            previous.triggered.connect(run_script)
+            return
+
+    # Registrar la funcion como una accion en Hiero
+    action = hiero.ui.createMenuAction("Mostrar Informacion de Clips EXR", run_script)
+    hiero.ui.registerAction(action)
+
+    # Agregar la accion al menu de Hiero
+    menuBar = hiero.ui.menuBar()
+    toolsMenu = menuBar.addMenu("Herramientas")
+    toolsMenu.addAction(action)
+    hiero.core._lga_missing_frames_action = action
+
+
+_register_menu_action()
 
 # Ejecutar el script automaticamente al cargar
 run_script()

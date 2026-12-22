@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPaths v1.04 | Lega
+  LGA_NKS_PipeSyncPaths v1.05 | Lega
 
   Helpers de rutas de PipeSync para LGA_HieroTools.
   Centraliza resolución de DB/cache por contexto (studio/client).
@@ -13,6 +13,8 @@ ____________________________________________________________________
   desarrollo (C:/Portable/LGA_PipeSync_2/...) cuando se corrió el PipeSync de
   dev, y no queremos que HieroTools lea/escriba ahí.
 
+  v1.05: En ShotSync las rutas de las bases salen de get_session_paths(), que no
+         frena la interfaz: antes cada resolución podía esperar ~0,8 s al CLI.
   v1.04: Suma C:/Portable/LGA/ShotSync y C:/Portable/LGA_PipeSync en las rutas
          Windows del runtime de ShotSync.
   v1.03: Expone rutas absolutas del runtime y scripts instalados de PipeSync;
@@ -53,25 +55,27 @@ def _is_shotsync_active(mode=None, backend=None):
 
 
 def _shotsync_db_path(filename="pipesync.db", exists=os.path.exists):
-    """Resuelve DB de ShotSync usando `--session-info` con fallback a ContextProfile."""
+    """Resuelve DB de ShotSync con las rutas de `--session-info` y fallback a ContextProfile.
+
+    Usa `get_session_paths()` y no `get_session_info()`: esta funcion corre en el
+    hilo de la interfaz en cada click que abre una base, y la segunda espera al
+    CLI (~0,8 s) cada vez que vence su cache de 30 s.
+    """
     try:
         try:
-            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
-                ShotSyncCliError,
-                get_session_info,
-            )
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import get_session_paths
         except ImportError:
-            from LGA_NKS_ShotSyncCli import ShotSyncCliError, get_session_info
+            from LGA_NKS_ShotSyncCli import get_session_paths
 
-        info = get_session_info(context="studio")
-        if filename == "pipesync.db" and info.db_path:
-            return os.path.normpath(info.db_path)
-        if filename == "pipesync_stats.db" and info.stats_db_path:
-            return os.path.normpath(info.stats_db_path)
-        if filename == "playlists.db" and info.playlists_db_path:
-            return os.path.normpath(info.playlists_db_path)
-        if info.cache_dir:
-            return os.path.normpath(str(Path(info.cache_dir) / filename))
+        rutas = get_session_paths(context="studio")
+        if filename == "pipesync.db" and rutas.get("db_path"):
+            return os.path.normpath(rutas["db_path"])
+        if filename == "pipesync_stats.db" and rutas.get("stats_db_path"):
+            return os.path.normpath(rutas["stats_db_path"])
+        if filename == "playlists.db" and rutas.get("playlists_db_path"):
+            return os.path.normpath(rutas["playlists_db_path"])
+        if rutas.get("cache_dir"):
+            return os.path.normpath(str(Path(rutas["cache_dir"]) / filename))
     except Exception:
         pass
 

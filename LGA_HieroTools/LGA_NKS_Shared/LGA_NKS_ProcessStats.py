@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProcessStats v1.00 | Lega
+  LGA_NKS_ProcessStats v1.01 | Lega
 
   Devuelve un texto corto con la cantidad de handles del proceso de NKS
   y la de hilos de Python vivos, para escribirlo en el log de una tool
@@ -15,12 +15,37 @@ ____________________________________________________________________
   Nunca levanta una excepcion: si algo falla devuelve "handles=?".
   Detalle: docs/Docu_Fuga_Handles.md
 
+  v1.01: hilos_python cuenta solo los hilos que creo Python
+         (python_thread_count). threading.active_count() suma ademas una
+         entrada por cada hilo ajeno que alguna vez corrio codigo Python
+         -un QThread, un hilo de render de NKS- y no la saca nunca: medido
+         el 2026-12-22, 9 de 29 eran de esos y 7 ya no existian. Subia de
+         a uno por Pull y parecia una fuga de hilos que no habia.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
 
 import sys
 import threading
+
+
+def python_thread_count():
+    """Hilos vivos creados por Python (threading.Thread), o None si no se pudo leer.
+
+    No es threading.active_count(): esa cuenta incluye los _DummyThread, la
+    entrada que Python anota cuando un hilo que NO creo el (un QThread de
+    PySide, un hilo de render de NKS que evalua una expresion) ejecuta codigo
+    Python. Esas entradas no se borran cuando el hilo termina, asi que la
+    cuenta sube sola con el uso aunque no quede ningun hilo colgado.
+    """
+    try:
+        dummy_type = getattr(threading, "_DummyThread", None)
+        threads = threading.enumerate()
+        if dummy_type is None:
+            return len(threads)
+        return sum(1 for thread in threads if not isinstance(thread, dummy_type))
+    except Exception:
+        return None
 
 
 def process_handle_count():
@@ -53,10 +78,10 @@ def process_stats():
     """Texto para el log: 'handles=N hilos_python=M'. Nunca falla."""
     try:
         handles = process_handle_count()
-        try:
-            threads = threading.active_count()
-        except Exception:
-            threads = "?"
-        return "handles=%s hilos_python=%s" % (handles if handles is not None else "?", threads)
+        threads = python_thread_count()
+        return "handles=%s hilos_python=%s" % (
+            handles if handles is not None else "?",
+            threads if threads is not None else "?",
+        )
     except Exception:
         return "handles=?"

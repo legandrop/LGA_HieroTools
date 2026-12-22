@@ -20,6 +20,7 @@ platforms: [win, mac]
 - [improved] Al importar varios shots juntos, uno que no tiene nada para el timeline se saltea con un aviso. Antes frenaba el import de todos.
 - [new] En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z.
 - [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar.
+- [improved] Flow Pull termina antes: en un timeline de 100 clips, casi 3 segundos menos.
 - [fixed] Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`.
 - [fixed] Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel.
 - [fixed] Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
@@ -27,6 +28,8 @@ platforms: [win, mac]
 - [fixed] Después de importar dos shots seguidos, Ctrl+Z deshace los dos, uno por vez. Antes, tras deshacer el segundo, había que apretarlo varias veces más para llegar al primero.
 - [fixed] Import Shot ya no dice que un shot existe cuando el que está en el timeline sólo empieza con el mismo nombre.
 - [fixed] `Create New Track`, `Create v000` y Compare Versions ya no despegan los efectos de sus clips al agregar un track.
+- [fixed] El clic derecho del timeline ya no repite `Trim In to Playhead` y `Trim Out to Playhead` cada vez que usás `Trim In` o `Trim Out` del Edit Panel.
+- [fixed] `Check Frames` ya no suma un menú `Herramientas` a la barra de menús de Nuke Studio cada vez que lo usás.
 
 ## v4.031
 - [new][win] El Edit Panel suma `Convert to DWAA`: convierte a DWAA las secuencias EXR de los clips que seleccionaste, en su misma carpeta, y borra los originales al terminar, para liberar disco. Los suma en pausa a la `Transcode Queue`, que se abre sola: podés ir juntando clips sin que se toque nada en disco y convertirlos todos juntos con `Play`. Es el botón verde del panel.

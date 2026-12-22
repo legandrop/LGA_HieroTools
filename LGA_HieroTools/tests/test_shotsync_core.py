@@ -340,12 +340,19 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
             clear=False,
         )
         self.env_patch.start()
+        sp_cli.invalidate_session_cache()
 
     def tearDown(self):
         self.env_patch.stop()
+        sp_cli.invalidate_session_cache()
         cm_cfg.refresh_cache()
         vendors_cfg.refresh_vendors_cache()
         self.tmp.cleanup()
+
+    def _join_snapshot_refresh(self):
+        hilo = sp_cli._snapshot_refresh_threads.get("studio")
+        if hilo is not None:
+            hilo.join(5)
 
     def test_pipesync_paths_uses_shotsync_session_info_and_fallback(self):
         sp_cache = Path(self.tmp.name) / "sp_cache"
@@ -358,7 +365,7 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
             stats_db_path=str(sp_cache / "pipesync_stats.db"),
             cache_dir=str(sp_cache),
         )
-        with mock.patch.object(sp_cli, "get_session_info", return_value=fake_session):
+        with mock.patch.object(sp_cli, "get_session_info", return_value=fake_session) as info_mock:
             self.assertEqual(
                 os.path.normpath(ps_paths.get_pipesync_db_path("pipesync.db")),
                 os.path.normpath(str(sp_cache / "pipesync.db")),
@@ -367,17 +374,64 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
                 os.path.normpath(ps_paths.get_pipesync_db_path("pipesync_stats.db")),
                 os.path.normpath(str(sp_cache / "pipesync_stats.db")),
             )
+            # Resolver dos bases seguidas consulta el CLI una sola vez
+            self.assertEqual(info_mock.call_count, 1)
 
+        sp_cli.invalidate_session_cache()
         with mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotSyncCliError("no bin")):
             fallback_db = ps_paths.get_pipesync_db_path("pipesync.db")
             self.assertIn("ShotSync", fallback_db)
+
+    def test_session_paths_only_wait_for_cli_on_first_query(self):
+        first = sp_cli.ShotSyncSessionInfo(ok=True, db_path=r"C:\A\pipesync.db", cache_dir=r"C:\A")
+        second = sp_cli.ShotSyncSessionInfo(ok=True, db_path=r"C:\B\pipesync.db", cache_dir=r"C:\B")
+        with mock.patch.object(sp_cli, "get_session_info", return_value=first) as info_mock:
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\A\pipesync.db")
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\A\pipesync.db")
+            self.assertEqual(info_mock.call_count, 1)
+
+        # Vencidas: devuelve lo ultimo que se supo y renueva en un hilo aparte
+        with mock.patch.object(sp_cli, "_SNAPSHOT_FRESH_SEC", 0.0), \
+             mock.patch.object(sp_cli, "get_session_info", return_value=second) as info_mock:
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\A\pipesync.db")
+            self._join_snapshot_refresh()
+            self.assertEqual(info_mock.call_count, 1)
+
+        with mock.patch.object(sp_cli, "get_session_info", side_effect=AssertionError("no debe consultar")):
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\B\pipesync.db")
+
+        # Un fallo del CLI al renovar no borra las rutas que ya se conocian
+        with mock.patch.object(sp_cli, "_SNAPSHOT_FRESH_SEC", 0.0), \
+             mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotSyncCliError("down")):
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\B\pipesync.db")
+            self._join_snapshot_refresh()
+        with mock.patch.object(sp_cli, "get_session_info", side_effect=AssertionError("no debe consultar")):
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\B\pipesync.db")
+
+    def test_session_paths_error_is_not_retried_while_waiting(self):
+        calls = {"n": 0}
+
+        def failing(*args, **kwargs):
+            calls["n"] += 1
+            raise sp_cli.ShotSyncCliError("down", action="session_info", error_code="timeout")
+
+        with mock.patch.object(sp_cli, "get_session_info", side_effect=failing):
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_paths("studio")
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_paths("studio")
+            self.assertEqual(calls["n"], 1)
+            # Resolver una base cae a la ruta por defecto sin volver a esperar al CLI
+            self.assertIn("ShotSync", ps_paths.get_pipesync_db_path("pipesync.db"))
+            self.assertIn("ShotSync", ps_paths.get_pipesync_db_path("pipesync_stats.db"))
+            self.assertEqual(calls["n"], 1)
 
     def test_preflight_shotsync_without_flow_credentials(self):
         db_file = Path(self.tmp.name) / "pipesync.db"
         db_file.write_bytes(b"sqlite")
 
         approved_session = sp_cli.ShotSyncSessionInfo(
-            ok=True, has_session=True, device_approved=True, email="lega@wanka.tv"
+            ok=True, has_session=True, device_approved=True, email="artist@example.com"
         )
         with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
              mock.patch.object(sp_cli, "get_session_info", return_value=approved_session), \
@@ -398,6 +452,124 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
             ok_push, msg_push, _ = ps_preflight.validate_push_preflight()
             self.assertFalse(ok_push)
             self.assertIn("pendiente de aprobación", msg_push)
+
+    def test_pull_preflight_only_waits_for_cli_on_first_query(self):
+        db_file = Path(self.tmp.name) / "pipesync.db"
+        db_file.write_bytes(b"sqlite")
+        session = sp_cli.ShotSyncSessionInfo(
+            ok=True, has_session=True, device_approved=True, email="artist@example.com", db_path=str(db_file)
+        )
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
+             mock.patch.object(sp_cli, "get_session_info", return_value=session) as info_mock:
+            for _ in range(3):
+                ok, msg, st = ps_preflight.validate_pull_preflight()
+                self.assertTrue(ok, msg)
+                self.assertEqual(st["session_email"], "artist@example.com")
+            # Tres Pull seguidos: el CLI se consulto una sola vez
+            self.assertEqual(info_mock.call_count, 1)
+            self.assertEqual(sp_cli.get_session_snapshot("studio").email, "artist@example.com")
+            self.assertEqual(info_mock.call_count, 1)
+
+            # Un Push escribe: consulta la sesion de ese momento, siempre
+            ps_preflight.validate_push_preflight()
+            ps_preflight.validate_push_preflight()
+            self.assertEqual(info_mock.call_count, 3)
+            for llamada in info_mock.call_args_list[1:]:
+                self.assertTrue(llamada.kwargs.get("force_refresh"))
+
+        # Con la foto vencida, el Pull usa lo ultimo que se supo y no espera
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"), \
+             mock.patch.object(sp_cli, "_SNAPSHOT_FRESH_SEC", 0.0), \
+             mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotSyncCliError("down")):
+            ok, msg, _st = ps_preflight.validate_pull_preflight()
+            self.assertTrue(ok, msg)
+            self._join_snapshot_refresh()
+
+    def test_pull_preflight_retries_cli_after_error(self):
+        db_file = Path(self.tmp.name) / "pipesync.db"
+        db_file.write_bytes(b"sqlite")
+        session = sp_cli.ShotSyncSessionInfo(ok=True, has_session=True, device_approved=True, db_path=str(db_file))
+        calls = {"n": 0}
+
+        def failing(*args, **kwargs):
+            calls["n"] += 1
+            raise sp_cli.ShotSyncCliError("down", action="session_info", error_code="timeout")
+
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"):
+            with mock.patch.object(sp_cli, "get_session_info", side_effect=failing):
+                ok, msg, _st = ps_preflight.validate_pull_preflight()
+                self.assertFalse(ok)
+                self.assertIn("down", msg)
+                # Enseguida otra vez: no se vuelve a esperar al CLI
+                ok, msg, _st = ps_preflight.validate_pull_preflight()
+                self.assertFalse(ok)
+                self.assertEqual(calls["n"], 1)
+
+            # ShotSync ya contesta y paso el tiempo de reintento: el Pull lo
+            # consulta en espera y sigue, sin quedarse con el error viejo
+            with mock.patch.object(sp_cli, "_SESSION_ERROR_TTL_SEC", 0.0), \
+                 mock.patch.object(sp_cli, "get_session_info", return_value=session) as info_mock:
+                ok, msg, _st = ps_preflight.validate_pull_preflight()
+                self.assertTrue(ok, msg)
+                self.assertEqual(info_mock.call_count, 1)
+
+    def test_session_snapshot_error_retries_in_background_for_paths(self):
+        session = sp_cli.ShotSyncSessionInfo(ok=True, db_path=r"C:\A\pipesync.db", cache_dir=r"C:\A")
+        with mock.patch.object(sp_cli, "get_session_info", side_effect=sp_cli.ShotSyncCliError("down")):
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_paths("studio")
+        # Paso el tiempo de reintento: quien pide rutas NO espera; se renueva aparte
+        with mock.patch.object(sp_cli, "_SESSION_ERROR_TTL_SEC", 0.0), \
+             mock.patch.object(sp_cli, "get_session_info", return_value=session):
+            with self.assertRaises(sp_cli.ShotSyncCliError):
+                sp_cli.get_session_paths("studio")
+            self._join_snapshot_refresh()
+            self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\A\pipesync.db")
+
+    def test_pull_preflight_asks_again_when_db_is_not_where_session_said(self):
+        missing = Path(self.tmp.name) / "vieja" / "pipesync.db"
+        present = Path(self.tmp.name) / "nueva" / "pipesync.db"
+        present.parent.mkdir()
+        present.write_bytes(b"sqlite")
+        old = sp_cli.ShotSyncSessionInfo(ok=True, has_session=True, db_path=str(missing))
+        new = sp_cli.ShotSyncSessionInfo(ok=True, has_session=True, db_path=str(present))
+
+        with mock.patch.object(sp_cli, "find_shotsync_binary", return_value=r"C:\Fake\ShotSync.exe"):
+            with mock.patch.object(sp_cli, "get_session_info", return_value=old) as info_mock:
+                ok, msg, st = ps_preflight.validate_pull_preflight()
+                self.assertFalse(ok)
+                self.assertIn("no encontrada", msg)
+                # Se acaba de preguntar: no se espera al CLI dos veces seguidas
+                self.assertEqual(info_mock.call_count, 1)
+
+            # ShotSync paso a guardar la base en otra carpeta: el Pull vuelve a
+            # preguntar (salteando la cache) antes de dar el error
+            with mock.patch.object(sp_cli, "_SESSION_ERROR_TTL_SEC", 0.0), \
+                 mock.patch.object(sp_cli, "get_session_info", return_value=new) as info_mock:
+                ok, msg, st = ps_preflight.validate_pull_preflight()
+                self.assertTrue(ok, msg)
+                self.assertEqual(st["db_path"], str(present))
+                self.assertEqual(info_mock.call_count, 1)
+                self.assertTrue(info_mock.call_args.kwargs.get("force_refresh"))
+
+            # Con la base en su lugar no se vuelve a preguntar
+            with mock.patch.object(sp_cli, "_SESSION_ERROR_TTL_SEC", 0.0), \
+                 mock.patch.object(sp_cli, "get_session_info", side_effect=AssertionError("no debe consultar")):
+                ok, msg, _st = ps_preflight.validate_pull_preflight()
+                self.assertTrue(ok, msg)
+
+    def test_snapshot_refresh_gives_turn_back_if_thread_cannot_start(self):
+        session = sp_cli.ShotSyncSessionInfo(ok=True, db_path=r"C:\A\pipesync.db", cache_dir=r"C:\A")
+        with mock.patch.object(sp_cli, "get_session_info", return_value=session):
+            sp_cli.get_session_paths("studio")
+            with mock.patch.object(sp_cli, "_SNAPSHOT_FRESH_SEC", 0.0):
+                with mock.patch.object(sp_cli.threading.Thread, "start", side_effect=RuntimeError("sin hilos")):
+                    # No se cae y devuelve lo ultimo que se supo
+                    self.assertEqual(sp_cli.get_session_paths("studio")["db_path"], r"C:\A\pipesync.db")
+                # El turno quedo libre: el pedido siguiente si renueva
+                self.assertNotIn("studio", sp_cli._snapshot_refresh_threads)
+                sp_cli.get_session_paths("studio")
+                self._join_snapshot_refresh()
 
     def test_config_caches_invalidate_when_db_path_changes(self):
         db1 = Path(self.tmp.name) / "ps_stats.db"

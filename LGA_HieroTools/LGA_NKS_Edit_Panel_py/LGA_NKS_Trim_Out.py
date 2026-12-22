@@ -4,11 +4,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Trim_Out v1.00 | Lega
+  LGA_NKS_Trim_Out v1.01 | Lega
 
   Script para cortar el punto de salida de clips seleccionados en la posición del playhead.
   Modifica tanto el Source Out como el Destination Out para evitar crear retimes.
   Si el playhead excede los límites, se ajusta al máximo posible automáticamente.
+
+  v1.01: El menú contextual del timeline se registra una sola vez por sesión.
+         El Edit Panel vuelve a ejecutar este archivo en cada click del botón
+         y cada click sumaba dos handlers y dos entradas "Trim Out to Playhead"
+         al menú, que nunca se quitaban.
 ____________________________________________________________________
 
 """
@@ -80,12 +85,30 @@ class TrimOutToPlayhead:
         self.trim_out_action.triggered.connect(self.trim_out_to_playhead)
 
         # Registrar acción en el menú Timeline
-        hiero.core.events.registerInterest(
-            "kShowContextMenu/kTimeline", self.timeline_context_menu
-        )
+        self._register_context_menu()
 
         # También podemos agregar un atajo de teclado si es necesario
         # self.trim_out_action.setShortcut("Ctrl+T")
+
+    def _register_context_menu(self):
+        """Deja UN solo handler del menú contextual por sesión de NKS.
+
+        El Edit Panel vuelve a ejecutar este archivo en cada click del botón
+        (spec_from_file_location), así que el módulo es nuevo cada vez. La
+        referencia al handler vive en hiero.core, que es global del proceso:
+        se da de baja el anterior antes de registrar este.
+        """
+        previous = getattr(hiero.core, "_lga_trim_out_context_handler", None)
+        if previous is not None:
+            try:
+                hiero.core.events.unregisterInterest(
+                    "kShowContextMenu/kTimeline", previous
+                )
+            except Exception:
+                pass
+        handler = self.timeline_context_menu
+        hiero.core.events.registerInterest("kShowContextMenu/kTimeline", handler)
+        hiero.core._lga_trim_out_context_handler = handler
 
     def timeline_context_menu(self, event):
         """Añade nuestra acción al menú contextual del timeline."""
@@ -387,8 +410,9 @@ trim_tool = TrimOutToPlayhead()
 # Función para testing/depuración
 def test_trim_out():
     """Función de prueba para ejecutar manualmente desde la consola de Python."""
-    trimmer = TrimOutToPlayhead()
-    trimmer.trim_out_to_playhead()
+    # La instancia del módulo, no una nueva: cada instancia registra su
+    # handler del menú contextual.
+    trim_tool.trim_out_to_playhead()
     return "Test completado"
 
 

@@ -1,12 +1,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPreflight v1.01 | Lega
+  LGA_NKS_PipeSyncPreflight v1.02 | Lega
 
   Preflight checks para integración HieroTools <-> PipeSync / ShotSync.
   Centraliza validaciones visibles para Pull/Push y utilidades de identidad
   del usuario en el perfil normal de PipeSync.
 
+  v1.02: El chequeo de un Pull en ShotSync usa get_session_snapshot(): ya no
+         espera ~0,9 s al CLI cada vez que vencia la cache de 30 s (medido:
+         0,87 s de los 1,86 s de un Pull). El de un Push sigue consultando la
+         sesion en el momento, porque escribe. Si la base no esta donde
+         decia la sesion guardada, el Pull vuelve a preguntar antes de dar
+         el error.
   v1.01: _build_shotsync_state() reutiliza session_info.db_path /
          stats_db_path con fallback directo a get_shotsync_default_cache_dir(),
          evitando re-ejecutar --session-info si falla la primera consulta.
@@ -68,12 +74,14 @@ def _build_shotsync_state(require_remote_session=False):
             ShotSyncCliError,
             find_shotsync_binary,
             get_session_info,
+            get_session_snapshot,
         )
     except ImportError:
         from LGA_NKS_ShotSyncCli import (
             ShotSyncCliError,
             find_shotsync_binary,
             get_session_info,
+            get_session_snapshot,
         )
 
     context_mode = get_context_mode()
@@ -82,10 +90,13 @@ def _build_shotsync_state(require_remote_session=False):
     session_error = ""
     if exe_path:
         try:
-            session_info = get_session_info(
-                context=context_mode,
-                force_refresh=bool(require_remote_session),
-            )
+            if require_remote_session:
+                # Push: se escribe en ShotSync, hace falta la sesion de ahora.
+                session_info = get_session_info(context=context_mode, force_refresh=True)
+            else:
+                # Pull: solo lee la base local. Alcanza con lo ultimo que se supo
+                # de la sesion, que no hace esperar a la interfaz por el CLI.
+                session_info = get_session_snapshot(context=context_mode, wait_on_error=True)
         except ShotSyncCliError as exc:
             session_error = str(exc)
 
@@ -100,27 +111,40 @@ def _build_shotsync_state(require_remote_session=False):
                     return alt
         return primary
 
-    if session_info is not None:
-        if session_info.db_path:
-            db_path = Path(session_info.db_path)
-        elif session_info.cache_dir:
-            db_path = Path(session_info.cache_dir) / "pipesync.db"
+    def _db_paths(info):
+        if info is None:
+            return _default_shotsync_db("pipesync.db"), _default_shotsync_db("pipesync_stats.db")
+        if info.db_path:
+            db = Path(info.db_path)
+        elif info.cache_dir:
+            db = Path(info.cache_dir) / "pipesync.db"
         else:
-            db_path = Path(get_pipesync_db_path("pipesync.db"))
+            db = Path(get_pipesync_db_path("pipesync.db"))
 
-        if session_info.stats_db_path:
-            stats_db_path = Path(session_info.stats_db_path)
-        elif session_info.cache_dir:
-            stats_db_path = Path(session_info.cache_dir) / "pipesync_stats.db"
-        elif session_info.db_path:
-            stats_db_path = Path(session_info.db_path).parent / "pipesync_stats.db"
+        if info.stats_db_path:
+            stats = Path(info.stats_db_path)
+        elif info.cache_dir:
+            stats = Path(info.cache_dir) / "pipesync_stats.db"
+        elif info.db_path:
+            stats = Path(info.db_path).parent / "pipesync_stats.db"
         else:
-            stats_db_path = Path(get_pipesync_db_path("pipesync_stats.db"))
-    else:
-        db_path = _default_shotsync_db("pipesync.db")
-        stats_db_path = _default_shotsync_db("pipesync_stats.db")
+            stats = Path(get_pipesync_db_path("pipesync_stats.db"))
+        return db, stats
 
+    db_path, stats_db_path = _db_paths(session_info)
     has_db = db_path.exists()
+    if not has_db and session_info is not None and not require_remote_session:
+        # Pull, y la base no esta donde decia lo ultimo que se supo de la
+        # sesion. Puede ser un dato viejo (ShotSync cambio de carpeta): se
+        # pregunta de nuevo, esperando, antes de dar el error.
+        try:
+            session_info = get_session_snapshot(
+                context=context_mode, wait_on_error=True, refresh=True
+            )
+            db_path, stats_db_path = _db_paths(session_info)
+            has_db = db_path.exists()
+        except ShotSyncCliError as exc:
+            session_error = str(exc)
 
     return {
         "mode": context_mode,
