@@ -21,7 +21,8 @@ faltan se muestran como `fPlate (new)` y se crean dentro del mismo undo que el i
 5. **Sin aPlate en disco**, el extra más largo ocupa `aPlate`, salvo que el nombre diga que es referencia
    (`_REFERENCE_WORDS`: ref, ball, chart, witness...).
 6. **Un publish va al track de su task**, y si el timeline no lo tiene se propone: `_comp_ (new)`, `_roto_ (new)`.
-   Sólo se crean los de lo que está tildado. Un EditRef sin track sigue en rojo: ese no se crea.
+   Lo mismo el EditRef: `EditRef (new)`. Sólo se crean los tracks de lo que está tildado. Un `EditRefClean` sin
+   track sigue en rojo: ese no se crea, porque ningún timeline real de los medidos lo tiene (0 de 32).
 7. **Lo que no va al timeline sale como `Bin only`** (`goes_to_bin()`): el SeqRef, el MOV de un plate que está en
    EXR y un MOV que no es plate ni EditRef (un turntable). Tildado, se importa al bin del shot
    (`_import_bin_only()`). Antes salían en rojo, igual que un error, y salvo el SeqRef no se importaban.
@@ -37,7 +38,7 @@ todos en el largo del aPlate; si no, quedan sin track. Sólo un track de plates 
 va un clip solo. Una fila que se tilda y no entra en su track lo pierde ella.
 
 **Lo que no entra se avisa.** Antes de importar se listan los ítems tildados que se van a quedar afuera (un plate
-sin lugar, un EditRef sin track) y se pregunta si seguir. Lo que va `Bin only` no cuenta. El preview muestra la
+sin lugar, un EditRefClean sin track) y se pregunta si seguir. Lo que va `Bin only` no cuenta. El preview muestra la
 misma selección que se importa, con `BIN ONLY` y `NO TRACK` como secciones aparte debajo de los tracks.
 
 **En el bulk, un shot sin nada para el timeline se saltea.** Antes uno solo vacío frenaba a todos. Los botones
@@ -51,7 +52,8 @@ puede quedar un track nuevo vacío en el medio. El preview lo muestra, y es a pr
 
 El aPlate es el **más alto** de los plates y cada letra va debajo de la anterior: `EditRef`, `fPlate` ...
 `bPlate`, `aPlate`, `_cleanup_`, `_roto_`, `_comp_`, `BurnIn`, de abajo hacia arriba. `merged_stack()` ubica los
-nuevos ahí. El orden de las tasks sale de `TRACK_TASKS` de TaskScope, más `_dmp_`, que publica pero no figura ahí.
+nuevos ahí. El EditRef va abajo de todo; en los timelines reales sólo puede tener debajo un track `SeqRef`
+(`_editref_position()`). El orden de las tasks sale de `TRACK_TASKS` de TaskScope, más `_dmp_`, que publica pero no figura ahí.
 
 En los timelines reales el track de review va pegado **debajo** del suyo (`_roto_`, `_compRev_`, `_comp_`): cuenta
 como parte de esa task, y un `_roto_` nuevo entra debajo de `_compRev_`, no en el medio (`_task_position()`).

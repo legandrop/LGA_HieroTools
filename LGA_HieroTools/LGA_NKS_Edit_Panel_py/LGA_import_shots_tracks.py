@@ -14,13 +14,15 @@ ____________________________________________________________________
   3. El aPlate manda: los extras cortos que entran uno detras del otro en
      su duracion comparten track, y un extra mas largo se coloca recortado
      a esa duracion.
-  4. Un track de task que falta (_comp_, _roto_...) se propone como nuevo.
+  4. El EditRef o un track de task (_comp_, _roto_...) que falta se propone como
+     nuevo.
   5. Lo que no va al timeline (SeqRef, el MOV de un plate en EXR) va solo al
      bin.
 
   Aca no se crea nada: los tracks nuevos se proponen y los crea el import.
 
-  v1.01: Tracks de task nuevos, con su lugar en el stack, y destino Bin only.
+  v1.01: Tracks de task y EditRef nuevos, con su lugar en el stack, y destino
+         Bin only.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -36,6 +38,7 @@ BIN_ONLY_KEY = TRACK_KEY_SEP + "bin"
 
 # Tracks de task, de arriba hacia abajo. DMP publica pero no figura en TaskScope.
 _TASK_TRACKS = tuple(exr_track_for_task(t) for t in all_track_task_names()) + ("_dmp_",)
+_EDITREF_TRACK = "EditRef"
 
 # Un tramo de letras faltantes mas largo que esto no se completa: un xPlate
 # suelto en un timeline que llega a jPlate no tiene que crear 13 tracks vacios.
@@ -129,8 +132,9 @@ def _letter_track(letter):
 
 
 def can_create(track_name):
-    """True si el import sabe crear ese track: un <letra>Plate o uno de task."""
-    return bool(_exact_letter(track_name)) or track_name in _TASK_TRACKS
+    """True si el import sabe crear ese track: <letra>Plate, EditRef o uno de task."""
+    return (bool(_exact_letter(track_name)) or track_name == _EDITREF_TRACK
+            or track_name in _TASK_TRACKS)
 
 
 # ── duracion ──────────────────────────────────────────────────────────────────
@@ -236,7 +240,8 @@ def tracks_to_create(existing_names, wanted_names):
     """Tracks que faltan para que existan los pedidos, huecos de letras incluidos."""
     existing = {n.strip().lower() for n in existing_names}
     return ([_letter_track(c) for c in _missing_letters(existing_names, wanted_names)]
-            + [t for t in _TASK_TRACKS if t in wanted_names and t not in existing])
+            + [t for t in (_EDITREF_TRACK,) + _TASK_TRACKS
+               if t in wanted_names and t.lower() not in existing])
 
 
 def next_free_track(existing_names, taken_names=()):
@@ -280,7 +285,7 @@ def assign_tracks(items, existing_names):
         promoted = _exact_letter(track) and not plate_letter(item["name"])
         track = ((own_track(item) if promoted else None)
                  or (track if track in existing_names else by_lower.get(track.lower()))
-                 or (track if _exact_letter(track) else None))
+                 or (track if can_create(track) else None))
         if track:
             claims.setdefault(track, []).append(index)
     for track, indexes in claims.items():
@@ -415,13 +420,23 @@ def _task_position(names, track):
                  if re.sub(r"[ _]", "", n) == "burnin"), len(names))
 
 
+def _editref_position(names):
+    """El EditRef va abajo de todo; en los timelines reales solo tiene debajo un SeqRef."""
+    return next((i for i, n in enumerate(names) if _norm(n) != "seqref"), len(names))
+
+
 def merged_stack(existing_names, new_names):
     """Stack final, de abajo hacia arriba: [(nombre, indice viejo o None)]."""
     stack = [(name, i) for i, name in enumerate(existing_names)]
-    # Primero las letras, en orden; despues las tasks.
+    # Primero las letras, en orden; despues el EditRef y las tasks.
     for track in sorted(new_names, key=lambda t: _exact_letter(t) or "~"):
         names, letter = [name for name, _ in stack], _exact_letter(track)
-        position = _insert_position(names, letter) if letter else _task_position(names, track)
+        if letter:
+            position = _insert_position(names, letter)
+        elif track == _EDITREF_TRACK:
+            position = _editref_position(names)
+        else:
+            position = _task_position(names, track)
         stack.insert(position, (track, None))
     return stack
 

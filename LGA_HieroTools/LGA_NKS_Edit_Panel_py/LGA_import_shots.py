@@ -9,9 +9,9 @@ ____________________________________________________________________
   alfabeticamente correcta.
 
   v1.55: Destino Bin only: el SeqRef, el MOV de un plate en EXR y los MOV
-         desconocidos van al bin y dejan de salir en rojo. Un publish cuyo track
-         de task no existe (_comp_, _roto_...) lo propone como nuevo y se crea al
-         importar. En el bulk, un shot sin nada para el timeline se saltea con
+         desconocidos van al bin y dejan de salir en rojo. Un EditRef o un publish
+         cuyo track no existe (_comp_, _roto_...) lo propone como nuevo y se crea
+         al importar. En el bulk, un shot sin nada para el timeline se saltea con
          aviso en vez de frenar a los demas. Abrir un segundo Bulk Import ya no
          cierra los dos (_keep_open).
   v1.54: El SeqRef tildado se importa a su bin, como dice su tooltip: antes se

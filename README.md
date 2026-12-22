@@ -294,7 +294,7 @@ indicators.
   Imports shots into the project: plates and references into the shot bin and onto their tracks.
   Every plate gets a suggested track: the ones named after a track go there, and any other plate
   (crown ball, witness, chart, ref...) goes to the next free plate track. Missing tracks are listed
-  as `(new)` and created in the right place when you import, task tracks such as `_comp_` included.
+  as `(new)` and created in the right place when you import, `EditRef` and task tracks such as `_comp_` included.
   Short plates that fit one after another within the aPlate share a single track.
   Items that do not belong in the timeline (SeqRef, the MOV of a plate that is also in EXR) are set to
   `Bin only`: they are imported into the shot bin. In a bulk import, shots with nothing for the

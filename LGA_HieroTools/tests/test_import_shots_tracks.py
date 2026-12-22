@@ -102,6 +102,14 @@ class AssignTests(unittest.TestCase):
         self.assertEqual(["aPlate"], _assign([_plate("FgPlate", 80)], self.STACK))
         self.assertEqual(["bPlate"], _assign([_plate("refPlate", 80)], self.STACK))
 
+    def test_editref_is_suggested_even_without_its_track(self):
+        def ref(name):
+            return {"kind": "mov", "name": "%s_%s_v001" % (SHOT, name), "track": name,
+                    "frame_count": 60, "version_num": 1, "is_latest": True}
+        self.assertEqual(["EditRef", None],
+                         _assign([ref("EditRef"), ref("EditRefClean")], ["aPlate"]))
+        self.assertEqual(["editRef"], _assign([ref("EditRef")], ["editRef", "aPlate"]))
+
     def test_editref_and_unknown_items_are_left_alone(self):
         editref = {"kind": "mov", "name": SHOT + "_EditRef_v001", "track": "EditRef",
                    "frame_count": 60, "version_num": 1, "is_latest": True}
@@ -160,8 +168,19 @@ class StackTests(unittest.TestCase):
         self.assertEqual([], tracks.tracks_to_create(["aPlate", "_Comp_"], ["_comp_"]))
 
     def test_only_known_tracks_can_be_created(self):
-        self.assertTrue(tracks.can_create("dPlate") and tracks.can_create("_roto_"))
-        self.assertFalse(tracks.can_create("EditRef") or tracks.can_create("REFS"))
+        for name in ("dPlate", "_roto_", "EditRef"):
+            self.assertTrue(tracks.can_create(name), name)
+        for name in ("EditRefClean", "SeqRef", "REFS"):
+            self.assertFalse(tracks.can_create(name), name)
+
+    def test_missing_editref_goes_to_the_bottom_above_seqref(self):
+        self.assertEqual(["EditRef", "bPlate", "aPlate", "_comp_"],
+                         self._names(["aPlate", "_comp_"], ["EditRef", "bPlate"]))
+        self.assertEqual(["SeqRef", "EditRef", "aPlate", "BurnIn"],
+                         self._names(["SeqRef", "aPlate", "BurnIn"], ["EditRef"]))
+        self.assertEqual(["EditRef", "aPlate", "_comp_"],
+                         self._names([], ["_comp_", "EditRef", "aPlate"]))
+        self.assertEqual([], tracks.tracks_to_create(["editRef", "aPlate"], ["EditRef"]))
 
     def test_nothing_to_create(self):
         self.assertEqual([], tracks.tracks_to_create(["aPlate"], ["APLATE"]))
