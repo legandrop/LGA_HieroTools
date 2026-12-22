@@ -21,6 +21,7 @@ platforms: [win, mac]
 - [new] En el Projects Panel, el clic derecho sobre un timeline suma `Rename Timeline...` y `Duplicate Timeline...`. La copia sale completa, con sus efectos y anotaciones, y los dos se deshacen con Ctrl+Z.
 - [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque no tiene track o no hay lugar.
 - [improved] Flow Pull termina antes: en un timeline de 100 clips, casi 3 segundos menos.
+- [improved] Nuke Studio ya no da un tirón por segundo cuando la máquina está ocupada con otra cosa (una compilación, un render): la barra de estado dejó de frenar la interfaz mientras consulta al Frame Server.
 - [fixed] Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`.
 - [fixed] Nuke Studio ya no se cierra si deshacés con Ctrl+Z la creación de un timeline que tenés abierto y después elegís otro en el Projects Panel.
 - [fixed] Con dos proyectos abiertos, Import Shot guarda los clips en el bin del proyecto donde estás importando. Antes podían quedar en el otro.
