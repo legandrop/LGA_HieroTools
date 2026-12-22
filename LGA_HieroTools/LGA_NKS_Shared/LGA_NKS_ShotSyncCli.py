@@ -15,7 +15,8 @@ ____________________________________________________________________
   v1.06: Hay una sola ShotSync: en client se usa la misma que en studio, con
          `--context client`. La edicion que hasta la 1.11 se instalaba aparte
          queda ultima, para quien solo tiene esa. find_shotsync_for_data() da
-         el ejecutable que corresponde a la base client que se esta leyendo.
+         el ejecutable que corresponde a la base client que se esta leyendo. Una
+         ShotSync anterior a la 1.12 no se lanza del lado client.
   v1.05: sync_local_db(): le pide a ShotSync que ponga al dia su base local
          (`sync.run`, desde la 1.11). run_command() acepta grace_sec.
   v1.04: En client usa la ShotSync registrada como client. Toda escritura pasa
@@ -95,6 +96,12 @@ _session_error_cache = {}  # type: Dict[Tuple[str, str], Tuple[float, ShotSyncCl
 # contexto -> (hora, sesion o None, error o None). Con sesion None, el error es el del CLI.
 _snapshot_cache = {}  # type: Dict[str, Tuple[float, Optional["ShotSyncSessionInfo"], Optional[Exception]]]
 _snapshot_refresh_threads = {}  # type: Dict[str, threading.Thread]
+
+
+# Una ShotSync de studio anterior a la 1.12 no se usa del lado client: abre como si
+# fuera otra app y pide ingresar de nuevo. Lo decide LGA_NKS_ProjectBackend.
+CLIENT_NEEDS_UPDATE = "client_needs_update"
+CLIENT_NEEDS_UPDATE_TEXT = "Client projects in ShotSync need ShotSync 1.12."
 
 
 class ShotSyncCliError(RuntimeError):
@@ -412,22 +419,45 @@ def find_shotsync_binary(
 
 
 def find_shotsync_for_data(context: Optional[str] = "studio") -> Optional[str]:
-    """El ejecutable de la base que se esta leyendo: el que la sincroniza y escribe por ella.
+    """El ejecutable de la base que se esta leyendo: el que la sincroniza y el que se abre.
 
     En studio es find_shotsync_binary(). En client lo elige LGA_NKS_ProjectBackend
     junto con la base: en Windows la base vive al lado del ejecutable, y tomar cada
-    uno de una instalacion distinta sincronizaria una base y leeria otra.
+    uno de una instalacion distinta sincronizaria una base y leeria otra. None si
+    no hay, o si la que hay no sirve para client (client_needs_update()).
+
+    Todo lo que lanza a ShotSync pasa por aca.
     """
     if _normalize_context(context) == "client":
-        try:
-            from LGA_NKS_Shared.LGA_NKS_ProjectBackend import SHOTSYNC, client_apps
-        except ImportError:
-            from LGA_NKS_ProjectBackend import SHOTSYNC, client_apps
-
-        exe = client_apps()[SHOTSYNC].exe
-        if exe:
-            return exe
+        return _client_app().exe or None
     return find_shotsync_binary(context=context)
+
+
+def _client_app():
+    try:
+        from LGA_NKS_Shared.LGA_NKS_ProjectBackend import SHOTSYNC, client_apps
+    except ImportError:
+        from LGA_NKS_ProjectBackend import SHOTSYNC, client_apps
+
+    return client_apps()[SHOTSYNC]
+
+
+def client_needs_update(context: Optional[str] = "client") -> bool:
+    """True si para el lado client de esta PC hace falta actualizar ShotSync."""
+    return _normalize_context(context) == "client" and _client_app().needs_update
+
+
+def _no_binary_error(context: Optional[str], action: str) -> ShotSyncCliError:
+    if client_needs_update(context):
+        return ShotSyncCliError(
+            CLIENT_NEEDS_UPDATE_TEXT, action=action, error_code=CLIENT_NEEDS_UPDATE
+        )
+    checked = ", ".join(get_shotsync_binary_candidates(context=context))
+    return ShotSyncCliError(
+        f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
+        action=action,
+        error_code="binary_not_found",
+    )
 
 
 def invalidate_session_cache() -> None:
@@ -499,12 +529,7 @@ def _run_shotsync_process(
 ) -> Tuple[int, Dict[str, Any]]:
     exe = exe_path or find_shotsync_for_data(context=context)
     if not exe:
-        checked = ", ".join(get_shotsync_binary_candidates(context=context))
-        raise ShotSyncCliError(
-            f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
-            action=action,
-            error_code="binary_not_found",
-        )
+        raise _no_binary_error(context, action)
 
     cmd = [exe] + list(args)
     runner = run_fn or subprocess.run
@@ -573,12 +598,7 @@ def get_session_info(
     norm_ctx = _normalize_context(context)
     resolved_exe = exe_path or find_shotsync_for_data(context=norm_ctx)
     if not resolved_exe:
-        checked = ", ".join(get_shotsync_binary_candidates(context=norm_ctx))
-        raise ShotSyncCliError(
-            f"No se encontro el binario de ShotSync. Rutas verificadas: {checked}",
-            action="session_info",
-            error_code="binary_not_found",
-        )
+        raise _no_binary_error(norm_ctx, "session_info")
 
     cache_key = (os.path.normcase(os.path.normpath(resolved_exe)), norm_ctx)
     now = time.monotonic()

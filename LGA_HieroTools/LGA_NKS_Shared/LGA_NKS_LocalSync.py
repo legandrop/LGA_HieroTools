@@ -29,7 +29,8 @@ ____________________________________________________________________
 
   v1.03: En client, con las dos apps en la PC, el aviso sale sólo si algún proyecto
          de la lista depende de ShotSync, y lo nombra. A quien usa ShotSync también
-         en studio le dice de qué lado falta ingresar.
+         en studio le dice de qué lado falta ingresar. Si ShotSync es anterior a la
+         1.12, en client no se la llama ni se la abre: el aviso lo dice, sin botón.
   v1.02: ShotSync se abre con el lado también en `--context`.
   v1.01: A una ShotSync anterior a la 1.11 se le pregunta cada vez: la respuesta
          dice si perdió la sesión, y abierta sin sesión no se actualiza.
@@ -55,15 +56,25 @@ try:
     from LGA_NKS_PipeSyncEvents import is_app_open
     from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
     from LGA_NKS_ProjectBackend import client_apps, shotsync_projects
-    from LGA_NKS_ShotSyncCli import ShotSyncCliError, find_shotsync_binary, sync_local_db
+    from LGA_NKS_ShotSyncCli import (
+        CLIENT_NEEDS_UPDATE,
+        CLIENT_NEEDS_UPDATE_TEXT,
+        ShotSyncCliError,
+        client_needs_update,
+        find_shotsync_for_data,
+        sync_local_db,
+    )
 except ImportError:
     from LGA_NKS_Shared import LGA_NKS_ContextProfile as _ctx
     from LGA_NKS_Shared.LGA_NKS_PipeSyncEvents import is_app_open
     from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
     from LGA_NKS_Shared.LGA_NKS_ProjectBackend import client_apps, shotsync_projects
     from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+        CLIENT_NEEDS_UPDATE,
+        CLIENT_NEEDS_UPDATE_TEXT,
         ShotSyncCliError,
-        find_shotsync_binary,
+        client_needs_update,
+        find_shotsync_for_data,
         sync_local_db,
     )
 
@@ -113,6 +124,7 @@ _REASONS = {
     "sync_busy": _REASON_STILL_UPDATING,
     "unknown_command": "Open ShotSync to update its data.",
     "binary_not_found": "ShotSync is not installed on this computer.",
+    CLIENT_NEEDS_UPDATE: CLIENT_NEEDS_UPDATE_TEXT,
     "no_projects": "Your ShotSync account has no projects yet.",
 }
 _REASON_DEFAULT = "ShotSync could not be updated."
@@ -227,6 +239,8 @@ def _bring_up_to_date(context, max_age_sec, by_user, on_start):
         db_path = get_pipesync_db_path(mode=context, backend=SHOTSYNC)
         if _is_fresh(_read_base(db_path)[0], max_age_sec):
             return "", ""
+        if client_needs_update(context):
+            return CLIENT_NEEDS_UPDATE, ""
         last = _state.attempts.get(context)
         if last is not None and last[1]:
             # Falló mientras se esperaba el turno, o recién y esto no lo pidió nadie.
@@ -453,6 +467,8 @@ def _missing_text(projects):
 
 def _unknown_sentences(projects, data, notice):
     """El aviso cuando un proyecto de la lista no está en ninguna de las dos apps."""
+    if data.error == CLIENT_NEEDS_UPDATE:
+        return _missing_text(projects), CLIENT_NEEDS_UPDATE_TEXT
     if data.error != "not_signed_in":
         return (_missing_text(projects),) + notice.sentences
     return (
@@ -568,7 +584,7 @@ def open_shotsync(context=None):
     Devuelve False si no se pudo abrir.
     """
     context = context or _ctx.get_context_mode()
-    exe = find_shotsync_binary(context=context)
+    exe = find_shotsync_for_data(context=context)
     if not exe:
         return False
     try:

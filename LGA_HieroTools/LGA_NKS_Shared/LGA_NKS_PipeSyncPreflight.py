@@ -36,6 +36,7 @@ from LGA_NKS_ContextProfile import (
     is_shotsync_backend,
 )
 from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+from LGA_NKS_ShotSyncCli import CLIENT_NEEDS_UPDATE_TEXT
 from SecureConfig_Reader import get_flow_credentials
 from SecureConfig_Reader import get_flow_login_for_profile
 
@@ -76,6 +77,7 @@ def _build_shotsync_state(require_remote_session=False):
     try:
         from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
             ShotSyncCliError,
+            client_needs_update,
             find_shotsync_for_data,
             get_session_info,
             get_session_snapshot,
@@ -83,6 +85,7 @@ def _build_shotsync_state(require_remote_session=False):
     except ImportError:
         from LGA_NKS_ShotSyncCli import (
             ShotSyncCliError,
+            client_needs_update,
             find_shotsync_for_data,
             get_session_info,
             get_session_snapshot,
@@ -162,6 +165,7 @@ def _build_shotsync_state(require_remote_session=False):
         "backend": "shotsync",
         "exe_path": exe_path or "",
         "has_binary": bool(exe_path),
+        "needs_update": not exe_path and client_needs_update(context_mode),
         "has_session": bool(session_info and session_info.has_session),
         "device_approved": bool(session_info and session_info.device_approved),
         "device_pending": bool(session_info and session_info.device_pending),
@@ -182,6 +186,8 @@ def _build_state(require_flow_credentials=False):
 
 def _build_shotsync_error_text(action_name, state, require_remote_session=False):
     missing = []
+    if state.get("needs_update"):
+        return CLIENT_NEEDS_UPDATE_TEXT
     if not state.get("has_binary"):
         missing.append("- No se encontró el ejecutable de ShotSync (ShotSync.exe / SHOTSYNC_EXE).")
     elif state.get("session_error"):

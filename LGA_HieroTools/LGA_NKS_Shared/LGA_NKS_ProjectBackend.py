@@ -30,8 +30,9 @@ ____________________________________________________________________
 
   v1.02: Hay una sola ShotSync para studio y client. Su base client se busca al
          lado de ella; la de la edición aparte de hasta la 1.11 se lee sólo si
-         la única todavía no tiene proyectos. shotsync_projects(): cuáles de
-         varios proyectos dependen de ShotSync.
+         la única todavía no tiene proyectos. Una anterior a la 1.12 que nunca
+         bajó proyectos de client no se usa ahí (`needs_update`). shotsync_projects(): cuáles de varios
+         proyectos dependen de ShotSync.
   v1.01: El alcance vale también en studio (scoped_backend), donde ahora la app
          puede cambiar sola en medio de una operación.
   v1.00: Versión inicial.
@@ -88,8 +89,11 @@ _APPS = {
 
 # Lo que se sabe de una app client en esta PC. `exe` es "" si no se encontro.
 # `projects` es un frozenset de claves de proyecto, o None si la base existe pero
-# no se pudo leer.
-ClientApp = namedtuple("ClientApp", "backend label profile db_path exe installed projects")
+# no se pudo leer. `needs_update`: esa ShotSync es anterior a la 1.12, en client
+# nunca bajó proyectos y no se la usa ahí, así que `exe` queda en "".
+ClientApp = namedtuple(
+    "ClientApp", "backend label profile db_path exe installed projects needs_update"
+)
 
 # La elección para un proyecto. `reason` es el texto para la persona cuando
 # `certain` es False; en ese caso no se escribe en ningún servidor.
@@ -275,7 +279,10 @@ def _build_shotsync(only_app):
     cli = _cli()
     candidates = [Path(path) for path in cli.get_shotsync_binary_candidates(context="client")]
     client_exe = cli.read_shotsync_registry_executable(context="client") or ""
+    studio = [Path(path) for path in cli.get_shotsync_binary_candidates(context="studio")]
     old_edition = [Path(path) for path in cli.OLD_CLIENT_WIN_EXES + cli.OLD_CLIENT_MAC_EXES]
+    if client_exe and Path(client_exe) not in studio:
+        old_edition.append(Path(client_exe))
     dev_builds = [Path(path) for path in cli.WIN_DEV_EXES]
 
     present = [path for path in candidates if path.is_file()]
@@ -295,16 +302,27 @@ def _build_shotsync(only_app):
 
     has_db = db_path.is_file()
     # Que ShotSync esté en la PC no dice que se use en client: puede ser de alguien
-    # que ahí trabaja sólo con PipeSync. Lo dicen su base o su registro de ese lado.
+    # que ahí trabaja sólo con PipeSync. Lo dicen su registro o su perfil de ese lado,
+    # que siguen estando si después se desinstaló la edición aparte.
     used_in_client = (
-        has_db
-        or (bool(client_exe) and Path(client_exe) in exes)
+        bool(client_exe)
         or any(path in exes for path in old_edition)
+        or (_ctx.get_lga_appdata_root() / spec["profile"] / "config.secure").is_file()
+    )
+    projects = _read_projects(db_path) if has_db else frozenset()
+    # Con proyectos bajados (o una base que no se pudo leer), en client ya se
+    # trabaja con esa ShotSync: anda, y no se le corta.
+    needs_update = (
+        exe is not None
+        and projects == frozenset()
+        and exe not in old_edition
+        and not _replaces_client_edition(exe)
     )
     return ClientApp(
         SHOTSYNC, spec["label"], spec["profile"], os.path.normpath(str(db_path)),
-        str(exe) if exe else "", used_in_client or (bool(exe) and only_app),
-        _read_projects(db_path) if has_db else frozenset(),
+        str(exe) if exe and not needs_update else "",
+        has_db or (exe is not None and (used_in_client or only_app)),
+        projects, needs_update,
     )
 
 
@@ -322,7 +340,7 @@ def _build_pipesync():
         projects = _read_projects(db_path)
     return ClientApp(
         PIPESYNC, spec["label"], spec["profile"], os.path.normpath(str(db_path)),
-        exe, installed, projects,
+        exe, installed, projects, False,
     )
 
 
@@ -429,6 +447,11 @@ def _resolve_client(key):
             PIPESYNC,
             "%s is in both PipeSync Client and ShotSync, so it is not "
             "clear which one it belongs to." % key,
+        )
+    if shotsync.needs_update:
+        return answer(
+            PIPESYNC,
+            "%s is not in PipeSync Client. %s" % (key, _cli().CLIENT_NEEDS_UPDATE_TEXT),
         )
     return answer(
         PIPESYNC,

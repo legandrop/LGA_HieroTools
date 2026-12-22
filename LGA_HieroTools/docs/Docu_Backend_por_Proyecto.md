@@ -41,18 +41,24 @@ Hasta la 1.11 había además otra instalación para el lado client. Va última e
 
 | En la PC | Qué base se lee | Qué ventana se abre |
 |---|---|---|
-| Sólo ShotSync | La suya | ShotSync |
-| Las dos, y la aparte sin proyectos | La de ShotSync | ShotSync |
-| Las dos, y sólo la aparte tiene proyectos | La de la aparte, hasta que ShotSync baje los suyos | ShotSync |
-| Las dos, y ShotSync es la 1.12 o posterior | La de ShotSync, siempre | ShotSync |
+| ShotSync 1.12 o posterior, con o sin la aparte | La de ShotSync, siempre | ShotSync |
+| ShotSync anterior, con proyectos de client bajados | La suya | ShotSync |
+| ShotSync anterior sin proyectos de client, y la aparte con proyectos | La de la aparte | La aparte |
+| ShotSync anterior, y nadie bajó proyectos de client | Ninguna | Ninguna: hace falta la 1.12 |
 | Sólo la aparte | La de la aparte | La aparte |
+
+La versión sale de `ShotSync.json` o `ShotSyncClient.json`, de la entrada que apunta a ese
+ejecutable; sin ese dato cuenta como anterior. `1.12` es `1.120`, mayor que `1.031`.
 
 - **La base y el ejecutable que la sincroniza salen de la misma instalación**
   (`find_shotsync_for_data()`). Tomarlos por separado sincronizaría una base y leería otra.
+- **`needs_update`: ShotSync es anterior a la 1.12 y en client nunca bajó proyectos.** Ahí
+  abriría como si fuera otra app y pediría ingresar de nuevo, así que `exe` queda vacío y
+  nada la lanza. El texto para la persona es `CLIENT_NEEDS_UPDATE_TEXT`.
 - **Que `ShotSync.exe` esté en la PC no dice que se use en client.** Con PipeSync Client al
   lado, ShotSync cuenta como app client sólo si ya tiene base client, si está
-  `ShotSyncClient.json` (la app lo crea al abrirse en client) o si está la instalación
-  aparte. Si contara siempre, a quien trabaja en client sólo con PipeSync le quedaría en
+  `ShotSyncClient.json` (la app lo crea al abrirse en client), si está el perfil client
+  (`config.secure`) o si está la instalación aparte. Si contara siempre, a quien trabaja en client sólo con PipeSync le quedaría en
   duda todo proyecto que no esté en su base, y no podría escribir.
 - En macOS las dos instalaciones comparten la base: se usa la última que se abrió en client.
 

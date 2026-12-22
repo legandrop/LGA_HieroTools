@@ -601,6 +601,31 @@ class ClientTests(unittest.TestCase):
             self.assertIsNone(local_sync.panel_notice(projects=["PROJB", "PROJZ"]))
             self.assertIsNotNone(local_sync.panel_notice(projects=["PROJA"]))
 
+    def test_la_pc_sin_la_edicion_aparte_y_con_la_1_11_no_lanza_nada(self):
+        """ShotSync 1.11 en studio y PipeSync Client; la edicion client, desinstalada."""
+        self.studio = True
+        for stale in (False, True):
+            with self.subTest(registro_viejo=stale), ClientPC() as pc:
+                pc.install(project_backend.PIPESYNC, projects=["PROJB"])
+                pc.install_studio_shotsync("1.11")
+                pc.write_config(project_backend.SHOTSYNC, {})
+                if stale:
+                    pc.register("ShotSyncClient", pc.root / "borrada" / "ShotSync.exe")
+                pc.refresh()
+                with mock.patch("subprocess.Popen") as popen:
+                    cli, data = self.collect(pc)
+                    self.assertFalse(local_sync.open_shotsync("client"))
+                    popen.assert_not_called()
+                self.assertEqual(cli.calls, [])
+                self.assertIsNone(local_sync.panel_notice(projects=["VFX-PROJB"]))
+                notice = local_sync.panel_notice(projects=["VFX-PROJB", "VFX-PROJZ"])
+                self.assertEqual(
+                    notice.sentences,
+                    ("PROJZ is not in PipeSync Client.",
+                     "Client projects in ShotSync need ShotSync 1.12."),
+                )
+                self.assertEqual(notice.actions, ())
+
     def test_varios_proyectos_sin_app(self):
         self.assertEqual(
             local_sync._missing_text(["PROJA", "PROJB", "PROJC", "PROJD"]),
@@ -625,7 +650,7 @@ class OpenShotSyncTests(unittest.TestCase):
             with self.subTest(context=context), \
                  mock.patch.dict(sys.modules, {name: adapter}), \
                  mock.patch.object(local_sync._state, "opened_for", None), \
-                 mock.patch.object(local_sync, "find_shotsync_binary", lambda context: "ShotSync.exe"), \
+                 mock.patch.object(local_sync, "find_shotsync_for_data", lambda context: "ShotSync.exe"), \
                  mock.patch("subprocess.Popen") as popen:
                 self.assertTrue(local_sync.open_shotsync(context))
                 self.assertEqual(popen.call_args[0][0], ["ShotSync.exe", "--context", context])

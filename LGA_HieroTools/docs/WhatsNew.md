@@ -13,7 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.033
-- [improved][client] Hiero Tools usa la ShotSync que ya tenés instalada. Ya no busca ni abre una segunda aplicación aparte.
+- [improved][client] Hiero Tools usa la ShotSync que ya tenés instalada. Ya no busca ni abre una segunda aplicación aparte. Si para un proyecto te hace falta ShotSync 1.12, te lo dice.
 - [improved][client] El Projects Panel avisa que falta entrar a ShotSync sólo si algún proyecto de la lista puede necesitarlo, y te dice cuál. Si todos son de PipeSync, no aparece nada.
 - [fixed] La barra de estado ya no muestra el Frame Server en OK cuando está caído: después de una pausa larga de Nuke Studio, como abrir un proyecto, escondía por un momento el botón de reiniciarlo.
 

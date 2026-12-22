@@ -154,7 +154,7 @@ class ClientPC:
         exe = folder / EXES[app]
         exe.write_bytes(b"")
         if register:
-            self.register(PROFILES[app], exe)
+            self.register(PROFILES[app], exe, "1.11" if self.old_edition else "1.12")
         if projects is not None:
             self.write_projects(app, projects)
         if buckets is not None or config is not None:

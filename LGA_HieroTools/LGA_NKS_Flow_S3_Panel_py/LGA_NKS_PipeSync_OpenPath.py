@@ -8,6 +8,7 @@ ____________________________________________________________________
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
   v1.05: En client abre la misma ShotSync que en studio, del otro lado.
+         Si es anterior a la 1.12 no la abre y lo dice.
   v1.04: ShotSync se abre con el lado también en `--context`.
   v1.03: En client abre la app que tiene el proyecto, del lado client. Si no
          se puede, lo dice: antes quedaba solo en el log.
@@ -39,7 +40,8 @@ if utils_path.exists():
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
-from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope, resolve_clip_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import SHOTSYNC, project_scope, resolve_clip_backend
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import CLIENT_NEEDS_UPDATE_TEXT, client_needs_update
 
 # Deteccion de la carpeta del shot: el helper central conoce los vendor codes de
 # la DB de PipeSync (naming PROYECTO_SEQ_SHOT_VENDOR). Si no se puede importar,
@@ -247,9 +249,9 @@ def build_pipesync_cmd(shot_path):
         )
 
         if is_shotsync_backend():
-            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import find_shotsync_binary
+            from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import find_shotsync_for_data
 
-            shotsync_exe = find_shotsync_binary(context=get_context_mode())
+            shotsync_exe = find_shotsync_for_data(context=get_context_mode())
             if shotsync_exe:
                 debug_print(f"Usando ejecutable ShotSync: {shotsync_exe}")
                 return [shotsync_exe, "--path", shot_path, "--context", get_context_mode()]
@@ -313,7 +315,10 @@ def main():
             app_label = get_backend_label()
         if not cmd:
             debug_print("No se pudo construir el comando para PipeSync")
-            show_warning(None, "Open Shot", f"Could not open {app_label} on this computer.")
+            reason = f"Could not open {app_label} on this computer."
+            if target.backend == SHOTSYNC and client_needs_update(target.mode):
+                reason = CLIENT_NEEDS_UPDATE_TEXT
+            show_warning(None, "Open Shot", reason)
             return
 
         debug_print(f"Ejecutando: {' '.join(cmd)}")

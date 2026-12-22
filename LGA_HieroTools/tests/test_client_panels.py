@@ -359,6 +359,23 @@ class PanelS3(TwoAppsTest):
                 self.assertEqual(popen.call_args[0][0][1:], ["--path", shot] + side)
                 self.assertEqual(popen.call_args[1]["env"]["SHOTSYNC_CONTEXT"], "client")
 
+    def test_abrir_el_shot_con_la_1_11_pide_la_1_12_y_no_lanza_nada(self):
+        module = self.load("LGA_NKS_PipeSync_OpenPath")
+        clip = mock.MagicMock()
+        clip.source().mediaSource().fileinfos.return_value = [
+            mock.Mock(filename=lambda: "N:/VFX-PROJB/010/PROJB_010_0010/Comp/2_review/x_v001.mov")
+        ]
+        with ClientPC() as pc:
+            pc.install_studio_shotsync("1.11")
+            with mock.patch.object(module, "get_clip_to_process", return_value=clip), \
+                 mock.patch.object(module, "show_warning") as warning, \
+                 mock.patch("subprocess.Popen") as popen:
+                module.main()
+        popen.assert_not_called()
+        self.assertEqual(
+            warning.call_args[0][2], "Client projects in ShotSync need ShotSync 1.12."
+        )
+
     def test_triple_check_compara_cada_proyecto_con_su_servidor(self):
         module = self.load("LGA_NKS_Flow_TripleCheck")
         seen = []

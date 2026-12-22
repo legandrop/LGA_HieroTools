@@ -58,6 +58,9 @@ cuenta como que no hay.
   ShotSync todavía no bajó nada. En ese caso lo nombra: `PROJB is not in PipeSync Client. If it
   is in ShotSync, sign in there on the Client side.` Antes salía siempre, también con la lista
   llena de proyectos de PipeSync.
+- **Si ShotSync es anterior a la 1.12 y nunca bajó proyectos de client, no se la llama ni se la
+  abre de ese lado.** El aviso dice `PROJB is not in PipeSync Client. Client projects in
+  ShotSync need ShotSync 1.12.`, sin botón (`CLIENT_NEEDS_UPDATE`).
 - **El lado se nombra sólo a quien usa ShotSync también en studio** (`_names_side()`). Esa persona
   ya ingresó ahí, y «You are not signed in to ShotSync» le decía algo falso. A quien trabaja
   sólo en client no se le nombra.

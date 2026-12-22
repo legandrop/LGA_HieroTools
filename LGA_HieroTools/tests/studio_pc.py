@@ -167,7 +167,7 @@ class StudioPC:
             ]
         for module in (local_sync, local_sync_plain):
             self._patches += [
-                mock.patch.object(module, "find_shotsync_binary", self._find_exe),
+                mock.patch.object(module, "find_shotsync_for_data", self._find_exe),
                 mock.patch.object(module, "is_app_open", lambda *_a: self.app_open),
             ]
         for name in ("LGA_NKS_ShotSyncCli", "LGA_NKS_Shared.LGA_NKS_ShotSyncCli"):

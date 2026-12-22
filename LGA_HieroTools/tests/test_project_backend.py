@@ -259,23 +259,27 @@ class Disco(ClientPcTest):
 class UnaSolaShotSync(ClientPcTest):
     """Client usa la misma ShotSync que studio. La edicion aparte, solo si no hay otra."""
 
-    def used(self):
-        """(ejecutable que se consulta, base que se lee, ejecutable que se abre)."""
+    def folder_used(self):
+        """La carpeta de la ShotSync que se usa en client. "" si no se usa ninguna."""
         app = pb.client_apps(refresh=True)[SHOTSYNC]
-        return (
-            Path(cli.find_shotsync_for_data(context="client") or ""),
-            Path(app.db_path),
-            Path(cli.find_shotsync_binary(context="client") or ""),
-        )
+        exe = cli.find_shotsync_for_data(context="client")
+        if not exe:
+            return ""
+        self.assertEqual(Path(app.db_path), Path(exe).parent / "cacheClient" / "pipesync.db")
+        return Path(exe).parent.name
 
-    def folders(self):
-        exe, db_path, window = self.used()
-        self.assertEqual(db_path, exe.parent / "cacheClient" / "pipesync.db")
-        return exe.parent.name, window.parent.name
+    def assert_blocked(self):
+        """No hay con que lanzar a ShotSync del lado client, y se dice por que."""
+        self.assertEqual(self.folder_used(), "")
+        self.assertTrue(cli.client_needs_update())
+        with mock.patch("subprocess.run") as run, self.assertRaises(cli.ShotSyncCliError) as caught:
+            cli.sync_local_db(context="client")
+        run.assert_not_called()
+        self.assertEqual(caught.exception.error_code, cli.CLIENT_NEEDS_UPDATE)
 
     def test_solo_la_unica(self):
         self.pc.install(SHOTSYNC, projects=["PROJB"])
-        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+        self.assertEqual(self.folder_used(), "ShotSync")
 
     def test_las_dos_y_nadie_ingreso_en_client(self):
         # El registro client apunta a la edicion aparte, que no bajo nada.
@@ -283,17 +287,43 @@ class UnaSolaShotSync(ClientPcTest):
         for projects in (None, []):
             with self.subTest(projects=projects):
                 self.pc.install_old_edition(projects=projects)
-                self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+                self.assert_blocked()
+                self.pc.install_studio_shotsync("1.12")
+                self.assertEqual(self.folder_used(), "ShotSync")
+                self.pc.install_studio_shotsync("1.11")
+
+    def test_la_1_11_de_studio_no_se_usa_en_client(self):
+        # Sin la edicion aparte: el registro client falta, o apunta a lo que se desinstalo.
+        for version in ("1.11", "1.031", "", "x"):
+            with self.subTest(version=version):
+                self.pc.install_studio_shotsync(version)
+                self.assert_blocked()
+        self.pc.register("ShotSyncClient", self.pc.root / "borrada" / "ShotSync.exe")
+        self.pc.refresh()
+        self.assert_blocked()
+
+    def test_quien_ya_trabaja_en_client_con_la_1_11_sigue(self):
+        self.pc.install(SHOTSYNC, projects=["PROJB"], register=False)
+        self.pc.install_studio_shotsync("1.11")
+        self.pc.refresh()
+        self.assertEqual(self.folder_used(), "ShotSync")
+        self.assertFalse(cli.client_needs_update())
+
+    def test_lo_que_queda_de_la_edicion_desinstalada_deja_en_duda_sus_proyectos(self):
+        self.pc.install(PIPESYNC, projects=["PROJA"])
+        self.pc.install_studio_shotsync()
+        self.pc.write_config(SHOTSYNC, {})
+        self.pc.refresh()
+        self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
+        target = pb.resolve_project_backend("PROJZ")
+        self.assertFalse(target.certain)
+        self.assertEqual(target.reason, "PROJZ is not in PipeSync Client. " + cli.CLIENT_NEEDS_UPDATE_TEXT)
 
     def test_quien_trabajaba_con_la_edicion_aparte_no_pierde_su_base(self):
         self.pc.install_studio_shotsync()
         self.pc.install_old_edition(projects=["PROJB"])
-        self.assertEqual(self.folders(), ("ShotSync_Client", "ShotSync"))
+        self.assertEqual(self.folder_used(), "ShotSync_Client")
         self.assertEqual(pb.resolve_project_backend("PROJB").backend, "shotsync")
-        # La unica bajo los suyos: desde ahi, todo es de ella.
-        self.pc.write_projects(SHOTSYNC, ["PROJB"])
-        self.pc.refresh()
-        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
 
     def test_con_la_1_12_nunca_se_usa_la_edicion_aparte(self):
         self.pc.install_old_edition(projects=["PROJB"])
@@ -303,18 +333,20 @@ class UnaSolaShotSync(ClientPcTest):
         ):
             with self.subTest(version=version):
                 self.pc.install_studio_shotsync(version)
-                self.assertEqual(self.folders(), (folder, "ShotSync"))
+                self.assertEqual(self.folder_used(), folder)
 
     def test_una_pc_solo_con_la_edicion_aparte_sigue_andando(self):
         self.pc.install_old_edition(projects=["PROJB"])
-        self.assertEqual(self.folders(), ("ShotSync_Client", "ShotSync_Client"))
+        self.assertEqual(self.folder_used(), "ShotSync_Client")
+        self.assertFalse(cli.client_needs_update())
         self.assertEqual(ctx.get_backend_mode(), "shotsync")
 
     def test_el_registro_client_quedo_apuntando_a_una_carpeta_que_ya_no_esta(self):
         self.pc.install(SHOTSYNC, projects=["PROJB"], register=False)
+        self.pc.register("ShotSync", self.pc.folder(SHOTSYNC) / "ShotSync.exe", "1.12")
         self.pc.register("ShotSyncClient", self.pc.root / "borrada" / "ShotSync.exe")
         self.pc.refresh()
-        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+        self.assertEqual(self.folder_used(), "ShotSync")
 
     def test_shotsync_solo_de_studio_no_cuenta_como_app_client(self):
         # Si contara, un proyecto que no esta en ninguna base quedaria en duda.
@@ -332,19 +364,24 @@ class UnaSolaShotSync(ClientPcTest):
         build.parent.mkdir(parents=True)
         build.write_bytes(b"")
         self.pc.refresh()
-        exe, db_path, _window = self.used()
-        self.assertEqual(exe, build)
-        self.assertEqual(db_path, self.pc.root / "repo" / "cacheClient" / "pipesync.db")
-        self.pc.install_studio_shotsync()
-        self.assertEqual(self.folders(), ("ShotSync", "ShotSync"))
+        self.assert_blocked()  # no se registra: no se sabe que version es
+        self.pc.register("ShotSync", build, "1.12")
+        self.pc.refresh()
+        self.assertEqual(cli.find_shotsync_for_data(context="client"), str(build))
+        self.assertEqual(
+            Path(pb.client_db_path(SHOTSYNC)), self.pc.root / "repo" / "cacheClient" / "pipesync.db"
+        )
+        self.pc.install_studio_shotsync("1.12")
+        self.assertEqual(self.folder_used(), "ShotSync")
 
     def test_shotsync_exe_manda(self):
         self.pc.install(SHOTSYNC, projects=["PROJB"])
         other = self.pc.root / "otra" / "ShotSync.exe"
         other.parent.mkdir()
         other.write_bytes(b"")
+        self.pc.register("ShotSync", other, "1.12")
         with mock.patch.dict(os.environ, {"SHOTSYNC_EXE": str(other)}):
-            self.assertEqual(self.folders(), ("otra", "otra"))
+            self.assertEqual(self.folder_used(), "otra")
 
     def test_en_mac_cuenta_la_ultima_que_se_abrio_en_client(self):
         # Las dos comparten la base, y la edicion aparte guarda su sesion para ella.
