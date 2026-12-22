@@ -100,7 +100,21 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
   vez: se vio en vivo con el puerto 54321, abierto al mismo tiempo por NKS y por un worker
   del frame server.
 - **Varios NKS abiertos:** contesta el primero que abrio el puerto. Es un limite aceptado
-  para esta version; la alternativa (rango de puertos) esta en `ROADMAP.md`.
+  para esta version; la alternativa (rango de puertos) esta en `ROADMAP.md`. El que llega
+  segundo NO reintenta: si el primero se cierra, nadie atiende hasta reiniciar NKS (o
+  correr `LGA_NKS_RemoteNav.start_server()` en el Script Editor).
+- **Una sesion oculta no puede quedarse con el puerto.** El 2026-12-22 una instancia de
+  prueba de NKS (abierta por el dev-link en un escritorio que nadie ve) estaba corriendo
+  cuando Lega abrio su NKS: el puerto era de la oculta y el NKS a la vista quedo `inactive`
+  toda la sesion, asi que un "Show shot in NukeStudio" habria navegado la sesion que nadie
+  ve. Se vio al cerrar la oculta: la siguiente pudo abrir el puerto, cosa imposible si el
+  NKS de Lega lo hubiera tenido. Ademas cada arranque de una sesion oculta pisaba el log,
+  que es uno solo por maquina. Por eso existe `LGA_HIEROTOOLS_REMOTENAV=0`: con esa
+  variable en el entorno, `_start_deferred()` no abre el puerto, no reintenta y no toca
+  el log; solo avisa en la consola (`LGA_NKS_RemoteNav off (...)`). La pone quien lanza
+  la sesion oculta (`+Building_Blocks/DevLink_Aparte/devlink_aparte.py`), nunca el pack.
+  Como comprobarlo desde afuera: `Get-NetTCPConnection -State Listen -LocalPort 54327`
+  dice que pid tiene el puerto.
 - **Solo en sesiones con ventana:** el arranque espera a que exista `hiero.ui.mainWindow()`
   (20 reintentos de 500 ms). Un Nuke `-t` o un worker del frame server no arranca nada.
 - **Nunca carteles en NKS:** todo resultado vuelve al cliente, que avisa en PipeSync. Un
@@ -120,7 +134,8 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
 - Consola del host, al arrancar (mismo estilo que OpenInNukeX): `LGA_NKS_RemoteNav active on
   port 54327`, o `LGA_NKS_RemoteNav inactive: port 54327 already in use (...)` si otro Hiero /
   NukeStudio ya lo tiene. Deja claro cual sesion atiende a PipeSync. Solo sale en Hiero y
-  NukeStudio: son los unicos que cargan `Python/Startup`.
+  NukeStudio: son los unicos que cargan `Python/Startup`. Con `LGA_HIEROTOOLS_REMOTENAV=0`
+  sale `LGA_NKS_RemoteNav off (LGA_HIEROTOOLS_REMOTENAV=0)` y nada mas.
 - `LGA_HieroTools/logs/DebugPy_RemoteNav.log`: sesion del server (arranque y una linea por
   pedido con su resultado). Se pisa al arrancar NKS.
 - `LGA_HieroTools/logs/DebugPy_ShotNavigation.log`: detalle del ultimo pedido (proyectos,
@@ -129,7 +144,8 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
 
 ## Referencias tecnicas
 
-- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_RemoteNav.py`: `RemoteNavServer` (`start()`, `dispatch()`, `_goto_shot()`, `_finish_request()`, `_on_watchdog()`), `_Connection` (`_on_ready_read()`, `send()`), `start_server()`, `_start_deferred()`, `_has_gui()`.
+- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_RemoteNav.py`: `RemoteNavServer` (`start()`, `dispatch()`, `_goto_shot()`, `_finish_request()`, `_on_watchdog()`), `_Connection` (`_on_ready_read()`, `send()`), `start_server()`, `_start_deferred()`, `disabled_by_env()` (constante `ENV_SWITCH`), `_has_gui()`.
+- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\tests\test_remote_nav.py`: `RemoteNavStartTest` (el arranque con y sin la variable).
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Shared\LGA_NKS_ShotNavigation.py`: `goto_shot()`, `open_projects_for()`, `find_shot()`, `_clip_matches_shot()`, `_clip_rank()`, `_ordered_sequences()`, `find_project_hrox()`, `_open_then_navigate()`, `_focus_clip()`, `_bring_main_window_to_front()`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel.py`: `ProjectsPanel.after_project_open()` (parametro `on_done`), `_call_post_open_done()`, `begin_project_open()`, `end_project_open()`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel_py\LGA_Projects_Panel_SwitchSequence.py`: `switch_to_sequence_hybrid()`.
