@@ -65,7 +65,6 @@ def reset_local_sync():
     """Olvida todo lo que se supo de las bases, como al abrir NKS."""
     state = local_sync._state
     state.attempts.clear()
-    state.too_old.clear()
     state.data.clear()
     state.no_answer.clear()
     state.use_pipesync = False

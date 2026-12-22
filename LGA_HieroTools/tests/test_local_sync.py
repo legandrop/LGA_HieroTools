@@ -6,7 +6,6 @@ los publish del equipo.
 """
 
 import ast
-import os
 import sys
 import threading
 import time
@@ -218,20 +217,13 @@ class AskingShotSyncTests(unittest.TestCase):
             pc.refresh(by_user=True)
             self.assertEqual(len(pc.cli.calls), 2)
 
-    def test_una_shotsync_anterior_se_pregunta_una_vez_y_no_molesta(self):
+    def test_una_shotsync_anterior_no_molesta(self):
         with StudioPC(pipesync=5 * MINUTE, shotsync=10 * MINUTE) as pc:
             pc.cli.answer = "unknown_command"
             for _ in range(3):
                 pc.refresh(by_user=True)
-            self.assertEqual(len(pc.cli.calls), 1)
             self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
             self.assertIsNone(local_sync.panel_notice())
-            # Al actualizarla cambia el archivo, y se vuelve a preguntar.
-            pc.cli.answer = ""
-            pc.exe.write_bytes(b"nueva")
-            os.utime(str(pc.exe), (time.time() + 10, time.time() + 10))
-            pc.refresh(by_user=True)
-            self.assertEqual(len(pc.cli.calls), 2)
 
     def test_una_shotsync_anterior_cerrada_hace_rato_si_se_avisa(self):
         with StudioPC(pipesync=10 * DAY, shotsync=2 * DAY) as pc:
@@ -258,6 +250,25 @@ class AskingShotSyncTests(unittest.TestCase):
             self.assertEqual(
                 local_sync.data_note(project_backend.resolve_project_backend("")), ""
             )
+
+    def test_una_shotsync_anterior_que_pierde_la_sesion_se_nota_aunque_este_abierta(self):
+        # La 1.10 contesta `unknown_command` con la sesión iniciada y `not_signed_in` sin ella.
+        with StudioPC(pipesync=5 * MINUTE, shotsync=2 * DAY) as pc:
+            pc.app_open = True
+            for answer, backend in (
+                ("unknown_command", SHOTSYNC),
+                ("not_signed_in", PIPESYNC),
+                ("unknown_command", SHOTSYNC),
+            ):
+                pc.cli.answer = answer
+                pc.refresh(by_user=True)
+                self.assertEqual(ctx.get_backend_mode(), backend, answer)
+                notice = local_sync.panel_notice()
+                if backend == SHOTSYNC:
+                    self.assertIsNone(notice)
+                else:
+                    self.assertIn("not signed in", notice.text)
+                    self.assertEqual(notice.actions, ("open_shotsync",))
 
     def test_si_no_contesto_la_vez_siguiente_se_espera_menos(self):
         # Sin red cada Pull esperaría el plazo entero para terminar igual.

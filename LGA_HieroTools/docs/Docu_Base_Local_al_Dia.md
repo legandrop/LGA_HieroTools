@@ -73,9 +73,10 @@ ingresara a ShotSync.
 - **De a un sync por contexto.** El segundo pedido espera el resultado del primero.
 - **El proceso nunca se corta antes de los 60 s del pedido más 60 s:** es lo que puede tardar
   ShotSync en cerrar sus bases. Dejar de esperar no lo corta.
-- **Hasta ShotSync 1.10 `sync.run` no existe** (`unknown_command`). Se pregunta una vez por
-  ejecutable. Si la app está abierta se da por al día: se actualiza sola, y mientras nada
-  cambia no anota la hora. Si está cerrada hace más de 30 min, el aviso pide abrirla.
+- **Hasta ShotSync 1.10 `sync.run` no existe**, pero se pide igual cada vez, porque la respuesta
+  dice cómo está la sesión: `unknown_command` si está iniciada y `not_signed_in` si no. Iniciada
+  y con la app abierta se da por al día: se actualiza sola, y mientras nada cambia no anota la
+  hora. Si está cerrada hace más de 30 min, el aviso pide abrirla.
 - **Que la app esté abierta se mira en la lista de canales** (`is_app_open()`), sin conectarse:
   una conexión de prueba le llega como un aviso vacío.
 - **Sin servidor, ShotSync 1.11 tarda unos 40 s en contestar `network`.** Por eso el pack no

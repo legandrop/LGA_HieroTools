@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_LocalSync v1.00 | Lega
+  LGA_NKS_LocalSync v1.01 | Lega
 
   Que la base local de ShotSync esté al día antes de leerla.
 
@@ -26,6 +26,9 @@ ____________________________________________________________________
   interfaz (_apply). Las consultas de get_backend_mode() sólo miran el resultado,
   y una operación ya empezada termina con la app con la que empezó
   (project_scope() de LGA_NKS_ProjectBackend).
+
+  v1.01: A una ShotSync anterior a la 1.11 se le pregunta cada vez: la respuesta
+         dice si perdió la sesión, y abierta sin sesión no se actualiza.
 
   v1.00: Versión inicial.
 ____________________________________________________________________
@@ -125,7 +128,6 @@ def _shared_state():
         # De a un sync por contexto: el que llega segundo espera ese resultado.
         state.locks = {mode: threading.Lock() for mode in (_ctx.MODE_STUDIO, _ctx.MODE_CLIENT)}
         state.attempts = {}  # contexto -> (hora, código, texto) del último intento
-        state.too_old = {}  # contexto -> firma de la ShotSync que no conoce sync.run
         state.data = {}  # contexto -> LocalData
         state.no_answer = set()  # contextos en los que ShotSync no contestó la última vez
         state.use_pipesync = False  # lo mira ContextProfile
@@ -214,15 +216,6 @@ def needs_update(target, max_age_sec):
 # ---------------------------------------------------------------------------
 
 
-def _shotsync_signature(context):
-    """Identifica la ShotSync de este contexto; cambia cuando se actualiza."""
-    exe = find_shotsync_binary(context=context)
-    try:
-        return (exe, os.stat(exe).st_mtime_ns) if exe else None
-    except OSError:
-        return None
-
-
 def _bring_up_to_date(context, max_age_sec, by_user, on_start):
     """Deja al día la base de ShotSync. Devuelve (código, texto), vacíos si quedó al día."""
     before = _state.attempts.get(context)
@@ -236,17 +229,12 @@ def _bring_up_to_date(context, max_age_sec, by_user, on_start):
             recent = time.monotonic() - last[0] < _RETRY_SEC
             if last is not before or (recent and not by_user):
                 return last[1:]
-        signature = _shotsync_signature(context)
-        if signature is not None and signature == _state.too_old.get(context):
-            return "unknown_command", ""
         on_start()
         code, detail = "", ""
         try:
             sync_local_db(context=context)
         except ShotSyncCliError as exc:
             code, detail = exc.error_code or "sync_failed", str(exc)
-        if code == "unknown_command":
-            _state.too_old[context] = signature
         _state.attempts[context] = (time.monotonic(), code, detail)
         return code, detail
 
@@ -259,6 +247,7 @@ def _collect(context, with_shotsync, max_age_sec, by_user=False, on_start=lambda
         if code == "unknown_command" and is_app_open(context, SHOTSYNC):
             # Hasta la 1.10 no se le puede pedir, pero abierta se actualiza sola
             # apenas cambia algo: una hora vieja quiere decir que no cambió nada.
+            # Sin la sesión iniciada no pasa por acá: contesta "not_signed_in".
             code = ""
     return _look(context, with_shotsync, code, detail)
 
