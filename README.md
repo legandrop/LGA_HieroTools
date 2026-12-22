@@ -545,6 +545,15 @@ Not a panel: a small local service that starts with the tools.
 
 Internal reference: [Remote Nav](LGA_HieroTools/docs/Docu_RemoteNav.md).
 
+### Status Bar Unblock
+
+Not a panel: it starts with the tools and has no controls.
+
+- **Smoother interface on a busy machine**  
+  Hiero / Nuke Studio asks the Frame Server whether it is alive once per second from the interface thread, and waits up to a quarter of a second for the answer. On a busy machine the answer comes late and the whole interface stutters once per second. This module answers the status bar immediately and asks the Frame Server from a background thread; the status icon and its restart button keep working as before.
+
+Internal reference: [Fresh install checklist](LGA_HieroTools/docs/Docu_NKS_Recien_Instalado.md), [Slowdowns and leaks](LGA_HieroTools/docs/Docu_Fuga_Handles.md).
+
 ## Standalone Tools
 
 - **Project Downgrade** creates a separate copy of a Nuke Studio/Hiero 16.1 or 17 project for 16.0, preserving the timeline, media and shared effects. New annotations require an explicit choice to discard them in the copy. Existing files are never overwritten. See [usage and limitations](LGA_HieroTools/docs/Docu_Project_Downgrade.md).

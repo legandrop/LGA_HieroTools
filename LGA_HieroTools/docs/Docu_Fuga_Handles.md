@@ -13,11 +13,15 @@ andaba bien un rato. Medido desde afuera del proceso (sin tocar NKS):
   Thread ~220, File ~125 (sólo ~50 de disco: logs, la base de PipeSync, un
   puñado de EXR/MOV del timeline). No es una fuga de archivos abiertos.
 
-El 2026-12-22 se encontraron las dos causas de la lentitud grande, ninguna del
-pack —un ajuste de NKS que vaciaba el caché al perder el foco, y el guardado del
-proyecto, que deja degradada la memoria del proceso—, y de paso cuatro cosas del
-pack que sumaban. Está todo en las tres secciones que siguen; lo del 12-17 y el
-12-18 queda más abajo como estaba.
+El 2026-12-22 se encontraron las tres causas de la lentitud grande, ninguna del
+pack —un ajuste de NKS que vaciaba el caché al perder el foco; el guardado del
+proyecto, que deja degradada la memoria del proceso; y la barra de estado de
+NKS, que espera al frame server en el hilo de la interfaz una vez por segundo—,
+y de paso cuatro cosas del pack que sumaban. Está todo en las cuatro secciones
+que siguen; lo del 12-17 y el 12-18 queda más abajo como estaba.
+
+Lo que hay que dejar ajustado en un Nuke Studio recién instalado, en limpio y
+sin las mediciones: `Docu_NKS_Recien_Instalado.md`.
 
 ## Causa principal (2026-12-22): NKS vaciaba el caché al perder el foco
 
@@ -168,19 +172,38 @@ de 0,8 a 1,0 GB de memoria privada durante 8 a 15 s.
 **Qué se puede hacer.** Desde el pack, nada: no hay forma de cambiarle el heap a
 un proceso ya arrancado ni de guardar sin pasar por ese código.
 
-- **Probar el segment heap para Nuke** (sin hacer; necesita permisos de
-  administrador). Windows deja elegirlo por ejecutable en el registro:
+- **Probar el segment heap para Nuke** (sin hacer: el cambio necesita permisos
+  de administrador). Windows deja elegirlo por ejecutable en el registro:
   `HKLM\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image File Execution Options\Nuke17.0.exe`,
   valor DWORD `FrontEndHeapDebugOptions` = `8`. Vale para todo proceso con ese
   nombre que arranque después (NKS, NukeX, los workers del frame server) y se
-  deshace borrando el valor. Hay que confirmarlo en una instancia aparte antes
-  de usarlo: la firma del heap, los números de la tabla de arriba después de
-  guardar, y que nada más empeore (arranque, reproducción, memoria retenida).
+  deshace borrando el valor. `Heap_Guardado/segment_heap_nuke.ps1` lo muestra,
+  lo pone y lo saca (`estado`, `activar`, `desactivar`) para todos los
+  `Nuke<versión>.exe` instalados. Hay que confirmarlo en una instancia aparte
+  antes de usarlo: la firma del heap, los números después de guardar, y que
+  nada más empeore (arranque, reproducción, memoria retenida). Contra qué se
+  compara: la «Serie de referencia» de más abajo.
 - **Cambiar el intervalo del autoguardado no sirve**: el daño llega con el
   primer guardado y un Ctrl+S hace lo mismo.
 - **Reiniciar NKS** lo deja como nuevo hasta el primer guardado.
 - **Avisarle a Foundry**: el borrador, con los números y el repro, está en
   `Heap_Guardado/Reporte_Foundry_borrador.md`.
+
+**Serie de referencia con el heap NT** (2026-12-22, 15:00; instancia aparte de
+NKS 17.0v4 con el caché al 3 %, un proyecto con dos timelines y dos guardados
+de la copia con `project.saveAs()` a una carpeta temporal). Es la serie que
+hay que repetir, en una instancia nueva, con el segment heap activado:
+
+| Cambio de timeline | Antes de guardar | Después de los dos guardados |
+|---|---|---|
+| Trabajo de fondo hasta quedar quieto | 10,1 y 7,5 s | 35,4, 26,6 y 35,6 s |
+| Repintar el timeline mientras dura (mediana) | 7,6 y 9,7 ms | 279, 193 y 304 ms |
+| 100 pedidos de 32 KB en el hilo de la interfaz | 0,7 y 1,2 ms | 647, 332 y 523 ms |
+| Un bloque de 300 KB, con NKS quieto | 10 a 14 µs | 258 a 268 µs |
+
+Con NKS quieto el repintado vuelve a 2 a 5 ms en los dos casos: el costo aparece
+sólo mientras lee cuadros de fondo. Es una segunda corrida, en otra instancia,
+de la tabla de arriba, y da lo mismo.
 
 Lo que costó medirlo, para no repetirlo:
 
@@ -197,11 +220,128 @@ Lo que costó medirlo, para no repetirlo:
   (cada `autosave/intervalSecs` de `uistate.ini`, 300 por defecto) y guarda sólo
   si el proyecto cambió desde el anterior. Cambiar de timeline no lo ensucia; un
   Pull sí, aunque no cambie nada.
-- **Una compilación con los 32 procesadores se confunde con esto.** El mismo día,
-  de 13:17 a 13:29, el NKS de Lega contestó en 150 a 300 ms estando quieto (CPU
-  del proceso en 0): no era NKS, era la PC sin procesadores libres.
-  `Monitor_Pasivo/resumen_latencia.py` los separa: latencia alta con el proceso
-  sin CPU es la PC; con el hilo de la interfaz ocupado, es NKS.
+- **Una traba con el proceso sin CPU es otra cosa, y tampoco es «la PC sin
+  procesadores».** El mismo día, de 13:17 a 13:29, el NKS de Lega contestó en
+  150 a 300 ms estando quieto (CPU del proceso en 0), y acá se anotó como una
+  compilación que usaba los 32 procesadores. Era la tercera causa (sección de
+  abajo): el hilo de la interfaz esperando la respuesta del frame server, que
+  con la PC ocupada llega tarde. Por eso el proceso figura sin CPU: espera, no
+  trabaja. `Monitor_Pasivo/resumen_latencia.py` separa una traba con el hilo de
+  la interfaz ocupado (NKS trabajando) de una con el proceso quieto, y
+  `Monitor_Pasivo/detectar_ticks.py` reconoce la de la barra por su firma.
+
+## Tercera causa (2026-12-22): la barra de estado espera al frame server en el hilo de la interfaz
+
+**Qué es.** La barra de estado de Nuke Studio (`hiero/ui/FnStatusBar.py`, código
+de Foundry, igual en 16.0v4 y 17.0v4) corre `updateStatusBar()` una vez por
+segundo en el hilo de la interfaz, y adentro llama a
+`frameServerInstance.isRunning(0.25)`: abre una conexión nueva al frame server
+—el proceso de Nuke que hace los renders de fondo—, le pide el estado y espera
+la respuesta hasta 250 ms. Mientras espera, la interfaz no atiende nada. No es
+del pack.
+
+**Por qué la respuesta llega tarde.** El frame server es uno solo para toda la
+PC, en puertos fijos de `localhost` (5558 a 5561): el primer Nuke Studio que
+arranca lo lanza como proceso hijo (`python.exe` con `runframeserver.py`, más
+sus workers) y los que arrancan después se enganchan a ese. Corre con prioridad
+por debajo de la normal, así que cuando la PC está ocupada —una compilación, un
+render de otra aplicación— Windows le da turno tarde y la respuesta no llega a
+tiempo. Y si el frame server se muere, cada consulta agota la espera entera
+hasta que alguno de los Nuke Studio enganchados lanza otro.
+
+**Medido en el NKS de Lega**, desde afuera y sin tocarlo
+(`Monitor_Pasivo/detectar_ticks.py` sobre el CSV de `monitor_proceso.py`), de
+12:19 a 15:11, con otras sesiones compilando de a ratos en la misma PC:
+
+| | |
+|---|---|
+| Segundos con la interfaz frenada por el tick | 781 de 10.305 (7,6 %) |
+| Tiempo de interfaz frenada en total | 114 s |
+| Peor tramo de 10 minutos | 200 de 597 s, frenada típica de 151 ms, 27 con la espera entera |
+| Peor tramo de 2 minutos | 79 de 120 s, frenada típica de 141 ms |
+| Tramos tranquilos | 1 a 4 segundos por cada 10 minutos |
+
+NKS estuvo en segundo plano casi todo ese rato: el tick corre igual.
+
+**Reproducido fuera de Nuke.** `Monitor_Pasivo/sonda_loopback.py` hace la misma
+pregunta —una conexión nueva, un mensaje y esperar la respuesta— contra un
+servidor propio, cuatro veces por segundo. Siete minutos con las dos variantes
+a la vez, mientras otras sesiones compilaban: contra un servidor de prioridad
+baja, 43 de 1.274 conexiones pasaron de 200 ms; contra uno de prioridad normal,
+ninguna de 1.677 pasó de 48 ms. Una carga de CPU sintética no lo reproduce; las
+compilaciones reales sí.
+
+**Qué se cambió.** `LGA_NKS_StatusBarUnblock` (nuevo; lo carga
+`LGA_HieroTools_Startup.py`) le cambia a la barra SU referencia al frame server
+(`hiero.ui.mainStatusBar.frameServerInstance`) por un intermediario,
+`FrameServerStatusProxy`. Su `isRunning()` contesta al instante con lo último
+que se supo y deja pedida una consulta nueva, que corre en un hilo propio
+(`_lga_loop()`), de a una por vez y con 1 s de espera. Todo lo demás que la
+barra le pide —la cola de renders, `stop()` y `start()` al reiniciarlo— pasa
+derecho al frame server real. No toca el módulo del host, ni el timer de la
+barra, ni el frame server que usan los renders y los exports.
+
+- El botón de reiniciar el frame server aparece igual que antes cuando no
+  contesta. Sin un dato de los últimos 3 s el intermediario informa «anda», y
+  da un «no se llega» sin haberlo comprobado sólo si un pedido lleva 5 s y 5
+  ticks de la barra sin respuesta: con una sola de las dos condiciones, una
+  pausa larga del hilo de la interfaz (abrir un proyecto) mostraría el botón
+  por error.
+- `restore()` deja la barra como estaba y corre en `kShutdown`, para que el
+  hilo propio no quede consultando mientras el host cierra el frame server.
+- Sin barra de estado, o con una que no tiene la forma esperada (otra versión
+  de Nuke), no cambia nada y lo anota en su log.
+- `LGA_HIEROTOOLS_STATUSBAR_UNBLOCK=0` en el entorno lo apaga, para comparar.
+- `logs/DebugPy_StatusBarUnblock.log` (se pisa en cada sesión) anota cuándo el
+  frame server deja de contestar o vuelve, y por minuto cuántas respuestas
+  tardaron más de 100 ms: es la forma de saber, desde adentro, cuánto habría
+  frenado la barra original.
+
+Medido en una instancia aparte con el frame server inalcanzable (la dirección
+cambiada sólo adentro de ese proceso):
+
+| | Barra original | Con el módulo |
+|---|---|---|
+| NKS 17.0v4: lo que tarda cada tick de la barra | 255 ms | 5 a 7 ms |
+| NKS 17.0v4: tirones de la interfaz en 12 s | 12 | 0 |
+| NKS 16.0v4: tirones de la interfaz en 6 s | 6 | 0 |
+
+Un NKS que ya estaba abierto cuando se actualizó el pack no tiene el módulo
+hasta reiniciarlo.
+
+**Las instancias de prueba arrancan sin frame server.** El frame server que
+lanza una instancia aparte queda adentro de su Job object de Windows y muere
+con ella, aunque otro Nuke Studio lo esté usando. Ese mismo día, el frame
+server que usa el NKS de Lega (abierto a las 12:19) resultó ser un proceso hijo
+suyo lanzado recién a las 13:20:35, y entre las 13:18:57 y las 13:22:40 hubo 26
+segundos con la espera entera, en rachas de hasta 7. No quedó registrado de
+quién era el anterior ni por qué dejó de usarse. Desde
+`devlink_aparte.py v1.08` la instancia arranca con `NUKE_DISABLE_FRAMESERVER=1`,
+una variable del host: ni lanza un frame server ni se engancha al que haya
+(comprobado: sin procesos hijos de frame server, y su barra lo muestra caído
+sin esperar nada). La prueba que necesite uno lo pide con `--con-frameserver`.
+
+Lo que costó, para no repetirlo:
+
+- **«La barra cuesta 10 a 20 ms por segundo» se midió con el frame server
+  contestando enseguida.** No es un costo fijo: es lo que tarde la respuesta,
+  hasta 250 ms.
+- **El hilo de la interfaz esperando no gasta CPU.** Una traba con el proceso
+  en 0 % parece «la PC sin procesadores» y es esto. La firma en el CSV del
+  monitor, muestreado cuatro veces por segundo: en un mismo segundo, una
+  muestra lenta y las demás rápidas.
+- **Un NKS que nunca arrancó su conexión al frame server contesta «no anda» al
+  instante**: `getStatus()` (de `foundry/frameserver/nuke/frameserver.py`) sólo
+  pregunta si ese proceso llamó antes a `FrameServer.start()`. Por eso una
+  instancia con `NUKE_DISABLE_FRAMESERVER=1` no reproduce el tick lento aunque
+  no haya ningún frame server. Para probar el módulo hace falta una instancia
+  con `--con-frameserver` y cambiarle la dirección sólo adentro de ese proceso
+  (`FrameServer.CLIENT_URL`).
+- **No se mata ni se frena el frame server real para probar**: es de toda la
+  PC, y los renders de quien esté trabajando pasan por ahí.
+- **El intermediario no puede tener métodos con nombres comunes.** Un `stop()`
+  propio taparía el del frame server, que la barra llama al reiniciarlo. Todo
+  lo propio lleva el prefijo `_lga_`.
 
 ## Lo que sumaba el pack (2026-12-22)
 
@@ -285,8 +425,11 @@ Para no volver a perseguirlo sin un dato nuevo:
   como ya se había visto el 12-17. No frenan nada.
 - **La barra de estado de Nuke Studio** (`hiero/ui/FnStatusBar.py`, de Foundry)
   corre cada segundo en el hilo de la interfaz y consulta el frame server y la
-  red. Con NKS quieto cuesta 10 a 20 ms por segundo
-  (`psutil.net_io_counters()` no suelta el GIL); no se nota.
+  red. Acá se anotó ese mismo día que «con NKS quieto cuesta 10 a 20 ms por
+  segundo; no se nota». Eso es lo que cuesta `psutil.net_io_counters()` (que no
+  suelta el GIL) y vale mientras el frame server contesta enseguida; cuando
+  tarda, la consulta espera hasta 250 ms. **No era para descartar: es la
+  tercera causa** (sección de arriba).
 - **Después de mover el playhead NKS sigue leyendo cuadros** (su caché de
   reproducción se llena hacia adelante: ~16 hilos, 150 a 300 MB leídos en 7 s).
   En la instancia aparte, mientras dura, repintar la ventana entera con
@@ -338,6 +481,14 @@ Dos trampas de medición que costaron tiempo:
    medir. Si 300 KB pasa de ~18 a ~200 µs, el heap sigue siendo el NT y sigue
    degradándose. `Heap_Guardado/repro_heap_guardado.py` lo reproduce sin abrir
    Nuke y compara con el segment heap.
+6. **Los tirones de la barra de estado**, sin tocar el NKS de Lega:
+   `Monitor_Pasivo/detectar_ticks.py <csv>` cuenta por tramo los segundos con la
+   firma del tick lento y cuánta interfaz frenada suman. Con el módulo del pack
+   cargado no debería quedar ninguno; si quedan, mirar
+   `logs/DebugPy_StatusBarUnblock.log` de esa sesión. Para saber si la PC hace
+   contestar tarde a un servidor de prioridad baja, `Monitor_Pasivo/sonda_loopback.py`
+   (las dos variantes a la vez), y para ver qué procesadores estaban ocupados,
+   `Monitor_Pasivo/cpu_grupos.py`.
 
 ## El caché de NKS en ciclo (2026-12-17): lo que se vio antes de saber la causa
 
@@ -647,14 +798,33 @@ Lo del 2026-12-22:
   `process_stats()`, `process_handle_count()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ProcessStats import python_thread_count`.
   Lo usa `_process_counts()` de `LGA_NKS_Flow_Pull.py` para el historial.
+- `LGA_HieroTools/LGA_NKS_StatusBarUnblock.py`: `FrameServerStatusProxy`
+  (`isRunning()`, `_lga_loop()`, `_lga_note()`, `_lga_shutdown()`), `install()`,
+  `restore()`, `is_enabled()`, `_start_deferred()`, `_register_shutdown()`,
+  `_on_shutdown()`, constante `ENV_SWITCH`.
+  Import: `import LGA_NKS_StatusBarUnblock` (nombre pelado: así lo carga el
+  arranque).
+- `LGA_HieroTools_Startup.py`: lista `MODULES`, que se recorre con
+  `importlib.import_module()` y carga el módulo anterior.
+- Del host, sin tocar: `hiero/ui/FnStatusBar.py` (`updateStatusBar()`,
+  `restartServer()`, `restartServerAsync()`, `startMonitoring()`,
+  `_handleServerUnreachable()`); `hiero/ui/nuke_bridge/initFrameServer.py`
+  (`isFrameServerEnabled()`, `startServerIfEnabled()`);
+  `hiero/ui/nuke_bridge/FnNsFrameServer.py` (`startServer()`, `stopServer()`,
+  `isServerRunning()`); `foundry/frameserver/nuke/frameserver.py`
+  (`FrameServer.start()`, `FrameServer.getStatus()`, `FrameServer.isRunning()`,
+  `FrameServer.CLIENT_URL`, `FrameServerSingleProcessConnection.attachToServer()`).
 - `LGA_HieroTools/+Building_Blocks/Monitor_Pasivo/`: `monitor_proceso.py`,
   `monitor_sistema.py`, `analizar_cache_fondo.py`, `detectar_guardados.py`
-  (`buscar_guardados()`), `resumen_latencia.py` (`por_tramos()`, `alrededor()`).
+  (`buscar_guardados()`), `resumen_latencia.py` (`por_tramos()`, `alrededor()`),
+  `detectar_ticks.py` (`clasificar()`, `por_tramos()`), `sonda_loopback.py`
+  (`medir()`, `resumen()`), `cpu_grupos.py` (`leer()`, `uso()`).
 - `LGA_HieroTools/+Building_Blocks/Heap_Guardado/`: `medir_heap_nks.py`
   (`costo_heap()`, `firma_heap()`, `medir()`; se manda por dev-link),
   `repro_heap_guardado.py` (`guardado()`, `costo()`, `correr()`; corre fuera de
   Nuke), `pila_nativa.py` (`caminar()`, `hilos_del_proceso()`),
-  `ver_pila_activos.py`, `Reporte_Foundry_borrador.md`.
+  `ver_pila_activos.py`, `segment_heap_nuke.ps1` (`estado`, `activar`,
+  `desactivar`), `Reporte_Foundry_borrador.md`.
 - `LGA_HieroTools/LGA_NKS_RemoteNav.py`: `disabled_by_env()` (constante
   `ENV_SWITCH`): una instancia de prueba no se queda con el puerto de Remote Nav.
   Detalle en `Docu_RemoteNav.md`.
@@ -663,10 +833,13 @@ Lo del 2026-12-22:
   `pull()`, `snap()`, `comparar()`, `regla()`, `lag()`, `procesos()`).
 - `LGA_HieroTools/+Building_Blocks/DevLink_Aparte/devlink_aparte.py`:
   `preparar_perfil()` (carpeta de usuario privada y caché al 3 %),
-  `bloque_entorno()` (apaga Remote Nav en la instancia), `borrar_latidos()`,
-  `puertos_escuchando()`.
+  `bloque_entorno()` (apaga Remote Nav y el frame server en la instancia),
+  `borrar_latidos()`, `puertos_escuchando()`.
 - Pruebas: `LGA_HieroTools/tests/test_shotsync_core.py`,
-  `LGA_HieroTools/tests/test_context_profile.py`.
+  `LGA_HieroTools/tests/test_context_profile.py`,
+  `LGA_HieroTools/tests/test_statusbar_unblock.py`.
+- La lista de lo que hay que ajustar en una instalación nueva:
+  `Docu_NKS_Recien_Instalado.md`.
 
 Lo anterior:
 

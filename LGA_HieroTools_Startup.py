@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_HieroTools_Startup v1.02 | Lega
+  LGA_HieroTools_Startup v1.03 | Lega
 
   Arranque del pack: suma las fuentes del pack al font path de Nuke y
   carga los modulos de MODULES.
 
+  v1.03: Carga LGA_NKS_StatusBarUnblock (la consulta al frame server de la
+         barra de estado del host, fuera del hilo de la interfaz).
   v1.02: _refresh_font_cache(): borra el cache de fuentes de Nuke si le
          falta alguna fuente del pack (Nuke no re-escanea una carpeta que
          ya conoce; la fuente LGA Shapes nueva no aparecia).
@@ -105,6 +107,7 @@ MODULES = [
     "LGA_NKS_Projects_Panel",
     "LGA_NKS_RemoteNav",
     "LGA_NKS_Heartbeat",
+    "LGA_NKS_StatusBarUnblock",
     "LGA_NKS_Review_Panel",
     "LGA_NKS_Shortcuts",
     "LGA_NKS_ViewerTL_Panel",
