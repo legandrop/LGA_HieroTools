@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Compare_Versions v1.21 | Lega
+  LGA_NKS_Compare_Versions v1.22 | Lega
 
   Crea un nuevo track con una version anterior del clip seleccionado
   y pone al track en modo difference
@@ -11,6 +11,8 @@ ____________________________________________________________________
   Colorspaces y el Flow Pull, en LGA_NKS_FixColorspaces), en todas sus
   versiones cargadas.
 
+  v1.22: El track COMPARE entra con insert_video_tracks(): los efectos de los
+         tracks de arriba ya no se despegan de sus clips.
   v1.21: El clip de COMPARE entraba con el colorspace por default del archivo:
          es un Clip nuevo (replaceClips + bajar version) y no pasaba por las
          reglas de color management, asi que en un proyecto ACES la version
@@ -23,6 +25,7 @@ ____________________________________________________________________
 
 import hiero.core
 import hiero.ui
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, warn_lost_links
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtGui
 from pathlib import Path
 import sys
@@ -88,22 +91,15 @@ def reorder_tracks_and_add_compare(seq):
         video_tracks = list(seq.videoTracks())
         print(f"Current video tracks: {[track.name() for track in video_tracks]}")
 
-        # Remover todos los tracks
-        for track in video_tracks:
-            seq.removeTrack(track)
-
-        # Crear el nuevo track llamado "COMPARE"
+        # Crear "COMPARE" justo debajo de TRACK_comp_EXR, sin despegar los
+        # efectos de sus clips
         compare_track = hiero.core.VideoTrack("COMPARE")
-
-        # Reinsertar los tracks en el orden deseado, incluyendo el nuevo track antes de TRACK_comp_EXR
-        reordered_tracks = (
-            video_tracks[:exr_index] + [compare_track] + video_tracks[exr_index:]
-        )
-        for track in reordered_tracks:
-            seq.addTrack(track)
+        stack = list(range(len(video_tracks)))
+        stack.insert(exr_index, compare_track)
+        warn_lost_links(insert_video_tracks(seq, stack), "Compare Versions")
 
         print(f"Track 'COMPARE' added and moved to index {exr_index}.")
-        print(f"Reordered video tracks: {[track.name() for track in reordered_tracks]}")
+        print(f"Reordered video tracks: {[track.name() for track in seq.videoTracks()]}")
     else:
         print("Track 'COMPARE' already exists.")
 

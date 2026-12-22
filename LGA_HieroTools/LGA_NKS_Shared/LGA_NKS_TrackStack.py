@@ -12,8 +12,8 @@ ____________________________________________________________________
   linkeados quedan sueltos entre si. No da error ni aviso.
 
   insert_video_tracks() mueve lo minimo y restaura los links. Medido con
-  +Building_Blocks/explore_insert_plate_tracks.py: el contenido queda
-  identico y un solo undo lo revierte.
+  +Building_Blocks/explore_insert_plate_tracks.py en NKS 16 y 17: run() mide
+  el problema y run_helper() el arreglo (contenido identico, un solo undo).
 
   v1.00: Version inicial.
 ____________________________________________________________________
@@ -38,7 +38,8 @@ def insert_video_tracks(seq, stack, log=None):
     elemento es el indice de un track existente o un VideoTrack nuevo. Los
     existentes tienen que estar todos y en su orden actual.
 
-    El caller abre el bloque de undo. Retorna la cantidad de tracks nuevos.
+    El caller abre el bloque de undo. Retorna los links que no se pudieron
+    reponer, como textos para mostrarle al usuario (vacia si salio todo bien).
     """
     log = log or (lambda *a, **k: None)
     existing = list(seq.videoTracks())
@@ -46,7 +47,7 @@ def insert_video_tracks(seq, stack, log=None):
         raise ValueError("El stack no respeta los tracks existentes: %s" % (stack,))
     new_count = len(stack) - len(existing)
     if not new_count:
-        return 0
+        return []
 
     # Los que estan por debajo del primer track nuevo no se tocan.
     first = next(i for i, s in enumerate(stack) if not isinstance(s, int))
@@ -69,17 +70,44 @@ def insert_video_tracks(seq, stack, log=None):
     # mismos tiempos que su clip, asi que se saca y se repone el MISMO efecto.
     # Sin eDontCollapseSubTracks la fila que queda vacia desaparece, las de
     # arriba bajan una, y al reponer se pisa (y se borra) lo que habia ahi.
-    keep_rows = hiero.core.VideoTrack.RemoveItemOptions.eDontCollapseSubTracks
+    # Sin eDontRemoveLinkedItems, sacar un efecto que siga linkeado se lleva
+    # tambien a su clip.
+    options = hiero.core.TrackBase.RemoveItemOptions
+    keep = options.eDontRemoveLinkedItems | options.eDontCollapseSubTracks
+    lost = []
     for track, sub_index, effect in effects:
-        track.removeSubTrackItem(effect, keep_rows)
+        track.removeSubTrackItem(effect, keep)
         track.addSubTrackItem(effect, sub_index)
         if not _linked_clips(effect):
-            log("insert_video_tracks: '%s' en '%s' quedo sin link"
-                % (effect.name(), track.name()), level="warning")
+            lost.append("%s (%s)" % (effect.name(), track.name()))
     for item, other in clip_links:
-        if not any(linked == other for linked in _linked_clips(item)):
+        if any(linked == other for linked in _linked_clips(item)):
+            continue
+        try:
             item.link(other)
+        except Exception as exc:
+            log("insert_video_tracks: link de '%s' → %s" % (item.name(), exc),
+                level="warning")
+        if not any(linked == other for linked in _linked_clips(item)):
+            lost.append("%s (%s)" % (item.name(), item.parentTrack().name()))
 
-    log("insert_video_tracks: %d nuevo(s), %d movido(s), %d efecto(s) y %d link(s) repuestos"
-        % (new_count, len(moving), len(effects), len(clip_links)))
-    return new_count
+    log("insert_video_tracks: %d nuevo(s), %d movido(s), %d efecto(s) y %d link(s);"
+        " sin reponer: %s"
+        % (new_count, len(moving), len(effects), len(clip_links), lost or "ninguno"))
+    return lost
+
+
+def lost_links_text(lost):
+    """Aviso para el usuario cuando insert_video_tracks() devuelve algo."""
+    return ("These items are no longer linked to their clip after adding the track:"
+            "\n%s" % "\n".join(sorted(set(lost))))
+
+
+def warn_lost_links(lost, title):
+    """Muestra lost_links_text() si hay algo. Sale cuando termina el click, para
+    no abrir un cartel modal con el undo del caller todavia abierto."""
+    if not lost:
+        return
+    from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+    from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+    QtCore.QTimer.singleShot(0, lambda: show_warning(None, title, lost_links_text(lost)))

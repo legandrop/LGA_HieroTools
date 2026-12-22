@@ -13,7 +13,7 @@ ____________________________________________________________________
 
 import hiero.core
 import hiero.ui
-from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, warn_lost_links
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
 
 DEBUG = False
@@ -233,7 +233,7 @@ def create_new_track(seq, track_index):
     # Encima del track seleccionado, sin despegar los efectos de sus clips
     stack = list(range(len(video_tracks)))
     stack.insert(track_index + 1, new_track)
-    insert_video_tracks(seq, stack)
+    warn_lost_links(insert_video_tracks(seq, stack), "Create New Track")
     
     # Imprimir tracks después de la operación
     print_tracks(seq, "DESPUÉS DE LA OPERACIÓN")

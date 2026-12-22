@@ -17,7 +17,8 @@ ____________________________________________________________________
   clips solapados por la nueva v000.
 
   v1.25: El track de task nuevo entra con insert_video_tracks(): los efectos
-         ya no se despegan de sus clips.
+         ya no se despegan de sus clips. Preview In/Out asegura la secuencia
+         abierta antes de tocarla.
   v1.24: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.23: La carpeta de la task se crea con la convencion del 2026-12-02
@@ -276,7 +277,8 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     safe_widget_call,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
-from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, warn_lost_links
+from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Style,
     Color,
@@ -1277,7 +1279,7 @@ def _insert_task_track(seq, task):
     )
 
     try:
-        insert_video_tracks(seq, stack)
+        warn_lost_links(insert_video_tracks(seq, stack), "Create v000")
     except Exception as exc:
         return None, "Failed to create track %s: %s" % (track_name, exc)
 
@@ -2911,6 +2913,13 @@ class CreateV000Dialog(QtWidgets.QDialog):
 
         params = params_list[0]
         seq = self.context["sequence"]
+        # La ventana no es modal: el timeline pudo cerrarse, y poner In/Out asi
+        # cierra NKS.
+        if not ensure_sequence_open(seq, log=debug_print):
+            message = "The sequence is no longer available. Open it in the timeline and try again."
+            self._set_warning(message)
+            show_warning(self, "Create v000", message)
+            return
         try:
             seq.setInTime(int(params["timeline_in"]))
             seq.setOutTime(int(params["timeline_out"]))

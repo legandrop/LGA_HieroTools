@@ -66,6 +66,29 @@ def plate_identity(name):
     return _norm(lower[:lower.rfind("plate") + 5]) if "plate" in lower else _norm(lower)
 
 
+def _full_identity(name):
+    """Como plate_identity, pero con lo que sigue a 'plate' antes de la version."""
+    base = re.split(r"[._-]v\d+", str(name or "").lower())[0]
+    return _norm(base) if "plate" in base else plate_identity(name)
+
+
+def same_plate(item, other):
+    """
+    True si son versiones del mismo plate. plate_A y plate_B, o aPlate y
+    aPlate_denoise, son distintos. Un MOV se compara solo hasta 'plate' contra
+    un EXR: su proxy suele llevar un sufijo propio (aPlate_H264).
+    """
+    if item.get("kind") == other.get("kind"):
+        return _full_identity(item["name"]) == _full_identity(other["name"])
+    return plate_identity(item["name"]) == plate_identity(other["name"])
+
+
+def is_mov_proxy(item, items):
+    """True si es el MOV de un plate que tambien esta en EXR."""
+    return (item.get("kind") == "mov" and "plate" in str(item.get("name", "")).lower()
+            and any(it.get("kind") == "exr_seq" and same_plate(item, it) for it in items))
+
+
 def _is_reference(name):
     """True si lo que dice antes de 'plate' es material de referencia."""
     # Desde el ultimo digito: asi el nombre del shot no cuenta.
@@ -99,13 +122,16 @@ def is_main_plate(item):
 
 
 def plate_capacity(items):
-    """Duracion que manda: el aPlate; si no hay, el plate mas largo."""
-    latest = [it for it in items if it.get("is_latest") and it.get("frame_count")]
+    """
+    Duracion que manda: el aPlate; si no hay, el plate mas largo. 0 si no se
+    sabe (un aPlate en MOV sin ffprobe): sin ese dato no se recorta ni se agrupa.
+    """
+    latest = [it for it in items if it.get("is_latest")]
     mains = [it for it in latest if is_main_plate(it)]
     group = ([it for it in mains if plate_letter(it["track"]) == "a"] or mains
              or [it for it in latest if it.get("extra_plate")])
     exrs = [it for it in group if it.get("kind") == "exr_seq"]
-    return max((it["frame_count"] for it in exrs or group), default=0)
+    return max((it.get("frame_count") or 0 for it in exrs or group), default=0)
 
 
 # ── clasificacion (al escanear _input) ────────────────────────────────────────
@@ -135,9 +161,10 @@ def mark_plates(items):
     for track in {it["track"] for it in plates if it["track"]}:
         claimants = [it for it in plates if it["track"] == track]
         winner = min(claimants, key=lambda it: (
-            it["kind"] != "exr_seq", len(plate_identity(it["name"]))))
+            it["kind"] != "exr_seq", len(plate_identity(it["name"])),
+            len(_full_identity(it["name"]))))
         for it in claimants:
-            if plate_identity(it["name"]) != plate_identity(winner["name"]):
+            if not same_plate(it, winner):
                 it["track"], it["extra_plate"] = None, True
 
     if not any(it["track"] == "aPlate" for it in plates):
@@ -149,7 +176,7 @@ def mark_plates(items):
         if candidates:
             main = max(candidates, key=lambda it: it["frame_count"])
             for it in plates:
-                if plate_identity(it["name"]) == plate_identity(main["name"]):
+                if same_plate(it, main):
                     it["track"], it["extra_plate"] = "aPlate", False
 
     limit = plate_capacity(plates)
@@ -207,6 +234,15 @@ def assign_tracks(items, existing_names):
         by_lower.setdefault(name.strip().lower(), name)
     result = [None] * len(items)
     capacity = plate_capacity(items)
+    # Tracks con nombre propio (refPlate, Denoised_aPlate), del mas largo al mas
+    # corto: el plate que se llama igual va ahi.
+    named = sorted((n for n in existing_names
+                    if _norm(n).endswith("plate") and not _exact_letter(n)),
+                   key=lambda n: -len(_norm(n)))
+
+    def own_track(item):
+        identity = plate_identity(item["name"])
+        return next((n for n in named if identity.endswith(_norm(n))), None)
 
     # 1. Los que tienen track propio: plates con letra y EditRef.
     claims = {}
@@ -214,7 +250,10 @@ def assign_tracks(items, existing_names):
         track = item.get("track")
         if not track or track == "?" or item.get("extra_plate"):
             continue
-        track = by_lower.get(track.lower()) or (track if _exact_letter(track) else None)
+        promoted = _exact_letter(track) and not plate_letter(item["name"])
+        track = ((own_track(item) if promoted else None)
+                 or (track if track in existing_names else by_lower.get(track.lower()))
+                 or (track if _exact_letter(track) else None))
         if track:
             claims.setdefault(track, []).append(index)
     for track, indexes in claims.items():
@@ -233,10 +272,6 @@ def assign_tracks(items, existing_names):
     pool = free + [c for c in filled if c not in taken and c != "a"]
     pool += [c for c in map(chr, range(ord("b"), ord("z") + 1))
              if c not in pool and c not in taken]
-    named = sorted((n for n in existing_names
-                    if _norm(n).endswith("plate") and not plate_letter(n)),
-                   key=lambda n: -len(_norm(n)))
-
     used = {}  # track -> frames ocupados por extras
 
     def fits(track, frames):
@@ -250,8 +285,7 @@ def assign_tracks(items, existing_names):
     latest.sort(key=lambda i: -(timeline_frames(items[i]) or float("inf")))
     for index in latest:
         frames = timeline_frames(items[index])
-        identity = plate_identity(items[index]["name"])
-        own = next((n for n in named if identity.endswith(_norm(n))), None)
+        own = own_track(items[index])
         if own and (own not in used or fits(own, frames)):
             place(index, own, frames)
             continue
@@ -280,7 +314,7 @@ def can_share(items, capacity):
         return False
     if not all(it.get("extra_plate") or is_main_plate(it) for it in items):
         return False
-    mains = [plate_identity(it["name"]) for it in items if not it.get("extra_plate")]
+    mains = [_full_identity(it["name"]) for it in items if not it.get("extra_plate")]
     return len(mains) == len(set(mains))  # dos versiones del mismo plate no
 
 
@@ -338,6 +372,26 @@ def merged_stack(existing_names, new_names):
         position = _insert_position([name for name, _ in stack], _exact_letter(track))
         stack.insert(position, (track, None))
     return stack
+
+
+def rekey(track_key, old_names, new_names):
+    """
+    Clave de track despues de un cambio del timeline hecho afuera de la ventana
+    (otra ventana importo, un undo). El indice de la clave ya no vale: se sigue
+    al mismo track por nombre y, si el nombre esta repetido, por cual de ellos
+    era. Un <letra>Plate que ya no existe vuelve a ser un track sugerido.
+    """
+    name, _sep, mark = str(track_key).rpartition(TRACK_KEY_SEP)
+    same = [i for i, n in enumerate(new_names)
+            if n.strip().lower() == name.strip().lower()]
+    if not same:
+        return new_track_key(name) if _exact_letter(name) else None
+    if mark == NEW_TRACK_MARK:
+        index = same[-1]  # el de mas arriba
+    else:
+        exact = [i for i in same if new_names[i] == name] or same
+        index = exact[min(old_names[:int(mark)].count(name), len(exact) - 1)]
+    return "%s%s%d" % (new_names[index], TRACK_KEY_SEP, index)
 
 
 def remap_keys(stack):

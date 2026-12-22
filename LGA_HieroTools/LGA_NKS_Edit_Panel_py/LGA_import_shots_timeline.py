@@ -460,43 +460,12 @@ def stretch_burnin(seq):
 
 # ── vista de timeline post-import ─────────────────────────────────────────────
 
-def _has_timeline_tab(seq) -> bool:
-    """True si hay una pestaña de timeline con el nombre de la secuencia."""
-    from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
-    return any(
-        "TimelineEditor" in w.metaObject().className() and w.windowTitle() == seq.name()
-        for w in QtWidgets.QApplication.allWidgets()
-    )
-
-
 def ensure_sequence_open(seq) -> bool:
-    """
-    Deja seq abierta y activa en el timeline. False si su proyecto se cerro.
-
-    setInTime() / setOutTime() sobre una secuencia que no esta abierta tira
-    abajo NKS 16.0v4 con un access violation que Python no puede atajar. La
-    ventana de Import no es modal: alcanza con cambiar de secuencia, o cerrar
-    la pestaña del timeline, antes de apretar Import.
-
-    activeSequence() y seq.project() no alcanzan para saberlo: siguen devolviendo
-    los objetos viejos despues de cerrar la pestaña o el proyecto. Y no se puede
-    llamar siempre a openInTimeline(): abre otra pestaña y otro visor aunque la
-    secuencia ya este abierta. Medido con explore_inout_seq_cerrada.py.
-    """
+    """Ver LGA_NKS_SequenceTab: sin la secuencia abierta, poner In/Out cierra NKS."""
     if not _HIERO_AVAILABLE:
         return False
-    try:
-        if seq.project() not in hiero.core.projects():
-            _log("ensure_sequence_open: el proyecto de la secuencia se cerro",
-                 level="warning")
-            return False
-        if hiero.ui.activeSequence() != seq or not _has_timeline_tab(seq):
-            _log("ensure_sequence_open: reabriendo '%s'" % seq.name())
-            hiero.ui.openInTimeline(seq.binItem())
-        return True
-    except Exception as exc:
-        _log("ensure_sequence_open: %s" % exc, level="warning")
-        return False
+    from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open as _ensure
+    return _ensure(seq, log=_log)
 
 
 def _zoom_and_restore(seq, tc_in: int, tc_out: int):
@@ -508,6 +477,11 @@ def _zoom_and_restore(seq, tc_in: int, tc_out: int):
     sea la activa cuando se dispare el comando de zoom.
     """
     try:
+        # Corre un instante despues del import: la pestaña pudo cerrarse.
+        from LGA_NKS_Shared.LGA_NKS_SequenceTab import has_timeline_tab
+        if not has_timeline_tab(seq):
+            _log("_zoom_and_restore: la secuencia ya no esta abierta", level="warning")
+            return
         action = hiero.ui.findMenuAction("Zoom to Fit")
         if action:
             action.trigger()

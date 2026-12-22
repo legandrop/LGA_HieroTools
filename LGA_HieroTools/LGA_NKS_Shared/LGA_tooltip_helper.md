@@ -155,6 +155,6 @@ Para cambiar el look globalmente, editar estas constantes antes de llamar a `app
 | Archivo | Función / Clase |
 |---------|----------------|
 | `LGA_NKS_Shared/LGA_tooltip_helper.py` | `apply_tooltip_stylesheet`, `set_clip_tooltip`, `set_rich_tooltip`, `make_tooltip_html`, `_clip_tooltip_html`, `_mix`, `_frames_to_seconds` |
-| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `ImportShotDialog._make_chip_label` (consume `set_clip_tooltip`), `_build_page_import` (consume `apply_tooltip_ss`) |
+| `LGA_NKS_Shared/LGA_NKS_TaskHistoryBand.py` | Único consumidor que queda; Import Shot ya usa el tooltip propio (`LGA_UI_CustomTooltip_HieroTools.py`) |
 | `LGA_NKS_Shared/README_StyleUtils.md` | Referencia de sistema de colores y estilos de paneles |
 | `docs/LGA_NKS_Panel_Style_Guide.md` | Guía general de estilos para paneles Hiero |

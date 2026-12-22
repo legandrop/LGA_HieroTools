@@ -15,8 +15,9 @@ platforms: [win, mac]
 ## v4.032
 - [new] Import Shot le sugiere un track a todos los plates, también a los que no llevan letra (crown ball, witness, chart, ref). Si faltan tracks, los muestra como `(new)` y los crea en su lugar recién cuando importás.
 - [new] Import Shot junta en un mismo track los plates cortos que entran uno detrás del otro en la duración del aPlate, así el timeline no se llena de tracks.
-- [fixed] Nuke Studio ya no se cierra si cambiás de secuencia o cerrás el timeline con la ventana de Import Shot abierta y después importás.
-- [fixed] `Create New Track`, `Create v000` e Import Shot ya no despegan los efectos de sus clips al agregar un track en el medio.
+- [improved] Import Shot te avisa antes de importar si algo que tildaste no va a entrar porque el timeline no tiene su track, por ejemplo un comp sin `_comp_`.
+- [fixed] Nuke Studio ya no se cierra si cerrás o cambiás el timeline con una ventana abierta y después seguís desde ahí: pasaba en Import Shot, en el preview de In/Out de `Create v000`, en las filas de Flow Pull y en el aviso `Task / Track Mismatch`.
+- [fixed] `Create New Track`, `Create v000` y Compare Versions ya no despegan los efectos de sus clips al agregar un track.
 
 ## v4.031
 - [new][win] El Edit Panel suma `Convert to DWAA`: convierte a DWAA las secuencias EXR de los clips que seleccionaste, en su misma carpeta, y borra los originales al terminar, para liberar disco. Los suma en pausa a la `Transcode Queue`, que se abre sola: podés ir juntando clips sin que se toque nada en disco y convertirlos todos juntos con `Play`. Es el botón verde del panel.

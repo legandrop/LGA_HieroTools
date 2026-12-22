@@ -126,53 +126,18 @@ Al hacer hover sobre cualquier chip, se muestra un tooltip estilizado con:
 - Nombre completo del clip (en accent color del track)
 - Duración en frames y segundos
 
-Implementado via `LGA_NKS_Shared/LGA_tooltip_helper.py` → `set_clip_tooltip()`. El CSS global de `QToolTip` se aplica una sola vez en `_build_page_import()` via `apply_tooltip_stylesheet()`.
+Implementado con el tooltip propio: `set_custom_tooltip()` de `LGA_NKS_Shared/LGA_UI_CustomTooltip_HieroTools.py`.
 
 ---
 
 ## Anchos proporcionales por columna (K = 1000)
 
-Cada columna usa `K = 1000` unidades de stretch. Los chips se arman con `QHBoxLayout`:
-`addWidget(label, chip_K)` y `addStretch(trail_K)`.
+`_build_clips_cell()` dibuja las tres columnas (y las del bulk): recibe los clips de un track dentro de un shot
+como `(offset, frames, nombre)` y reparte 1000 unidades de stretch según el largo total del shot. Un track puede
+llevar varios clips, uno detrás del otro. A un chip de menos de la mitad del ancho se le saca el nombre del shot.
 
-**Shot Anterior** (`_build_before_cell`):
-
-```
-shot_start = min(tl_in de todos los before clips del timeline)
-shot_dur   = max(tl_out) − shot_start + 1
-
-offset_K   = (clip.tl_in − shot_start) / shot_dur × K
-chip_K     = clip.duration / shot_dur × K
-trail_K    = K − offset_K − chip_K
-
-layout: [spacer(offset_K)] [chip(chip_K)] [spacer(trail_K)]
-```
-
-**Shot Nuevo** (`_build_new_cell`):
-
-```
-shot_dur = max(frame_count de todos los clips nuevos)
-
-chip_K   = clip.frame_count / shot_dur × K   (sin offset)
-trail_K  = K − chip_K
-
-layout: [chip(chip_K)] [spacer(trail_K)]
-```
-
-**Shot Siguiente** (`_build_after_cell`):
-
-```
-shot_start = min(tl_in de todos los after clips del timeline)
-shot_dur   = max(tl_out) − shot_start + 1
-
-offset_K   = (clip.tl_in − shot_start) / shot_dur × K
-chip_K     = clip.duration / shot_dur × K
-trail_K    = K − offset_K − chip_K
-
-layout: [spacer(offset_K)] [chip(chip_K)] [spacer(trail_K)]
-```
-
-Las métricas globales (`before_shot_start`, `before_shot_dur`, etc.) se calculan en `_populate_import_table` antes de iterar los tracks. Los cálculos se loguean con `debug_print`.
+- **Shot Anterior / Posterior:** el total va del primer `tl_in` al último `tl_out` de los clips de ese shot.
+- **Shot Nuevo:** el total sale de `_placed_span()`, el final de lo último que se coloca.
 
 ---
 
@@ -343,9 +308,10 @@ def build_import_preview_data(
     {
       "track_name": str,
       "track_type": "plate" | "editref" | "comp" | "roto" | "cleanup" | "dmp" | "other",
-      "before_clip": {"name": str, "tl_in": int, "tl_out": int, "duration": int} | None,
+      "is_new": bool,   # el import lo va a crear
+      "before_clips": [{"name": str, "tl_in": int, "tl_out": int, "duration": int}],
       "new_items":   [item_dict],
-      "after_clip":  {"name": str, "tl_in": int, "tl_out": int, "duration": int} | None,
+      "after_clips":  [{"name": str, "tl_in": int, "tl_out": int, "duration": int}],
     },
     ...
   ],
@@ -353,7 +319,7 @@ def build_import_preview_data(
 }
 ```
 
-El campo `"name"` en `before_clip`/`after_clip` proviene de `_clip_display_name(item)`: nombre del archivo fuente sin frame number ni extensión (ej. `TEST_013_010_aPlate_v01`).
+El campo `"name"` en `before_clips`/`after_clips` proviene de `_clip_display_name(item)`: nombre del archivo fuente sin frame number ni extensión (ej. `TEST_013_010_aPlate_v01`).
 
 ---
 
@@ -380,9 +346,8 @@ Orquesta la importación completa:
 | Archivo | Función / Clase |
 |---------|----------------|
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_preview.py` | `build_import_preview_data` (incl. `assigned_track_names` para dedup de tracks duplicados), `_find_adjacent_clips`, `_clip_display_name`, `classify_track_type`, `mix_colors`, `set_debug_print`, `_log` |
-| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `ImportShotDialog._build_page_import`, `_update_import_page`, `_populate_import_table`, `_populate_data_row`, `_build_before_cell`, `_build_new_cell`, `_build_after_cell`, `_build_burnin_row`, `_is_burnin_track`, `_chip_color`, `_make_chip_label`, `_build_track_combo`, `_on_track_combo_changed`, `_get_track_for_row`, `_inject_preview_logger`, `_track_bar_color`, `_item_section_color`, `_scan_input_folder`, `_find_insert_frame`, `_collect_timeline_shots` |
-| `LGA_NKS_Shared/LGA_tooltip_helper.py` | `apply_tooltip_stylesheet`, `set_clip_tooltip`, `set_rich_tooltip`, `make_tooltip_html` |
-| `LGA_NKS_Shared/LGA_tooltip_helper.md` | Documentación de uso del helper de tooltips |
+| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `ImportShotDialog._build_page_import`, `_update_import_page`, `_populate_import_table`, `_populate_data_row`, `_build_clips_cell`, `_build_burnin_row`, `_is_burnin_track`, `_chip_color`, `_make_chip_label`, `_build_track_combo`, `_on_track_combo_changed`, `_get_track_for_row`, `_inject_preview_logger`, `_track_bar_color`, `_item_section_color`, `_scan_input_folder`, `_find_insert_frame`, `_collect_timeline_shots` |
+| `LGA_NKS_Shared/LGA_UI_CustomTooltip_HieroTools.py` | `set_custom_tooltip`, `tooltip_label` |
 
 ### Documentación relacionada
 

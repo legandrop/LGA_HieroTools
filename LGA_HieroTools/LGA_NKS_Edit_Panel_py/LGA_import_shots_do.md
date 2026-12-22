@@ -329,53 +329,12 @@ El checkbox de cada fila de la tabla se inicializa con `chk.setChecked(is_latest
 
 ---
 
-## Combo de track — tracks existentes + opción "Crear"
+## Combo de track
 
-### Fuente de opciones
-
-`_build_track_combo()` ya **no** usa una lista hardcodeada. Las opciones son:
-
-1. `"— sin track —"` (siempre primero)
-2. Tracks de video existentes en `self.seq`, en orden visual top-to-bottom (excluyendo BurnIn), obtenidos por `_get_seq_track_names()`. Los nombres duplicados se deduplican: si el timeline tiene dos tracks llamados "EditRef", el dropdown solo muestra "EditRef" una vez.
-3. `"+ Crear track <name>"` (solo al final, solo si el track auto-detectado del ítem es un `*Plate` y todavía no existe en el timeline).
-
-La opción "?" fue eliminada. Los ítems que antes recibían `track="?"` ahora muestran `"— sin track —"` como valor inicial.
-
-### Selección inicial
-
-- Si el track auto-detectado existe en el timeline → se pre-selecciona.
-- Si no existe y es un plate → se pre-selecciona `"+ Crear track <name>"` (con `blockSignals=True`, sin crear nada todavía).
-- En cualquier otro caso → `"— sin track —"`.
-
-### Conflicto entre ítems del mismo track
-
-Cuando dos ítems quieren el mismo track al cargar la tabla:
-
-| Situación | Resultado |
-|-----------|-----------|
-| EXR actual vs MOV existente | EXR gana, MOV queda en `"— sin track —"` |
-| MOV actual vs EXR existente | MOV cede, queda en `"— sin track —"` |
-| Mismo tipo, `version_num` actual > existente | Actual gana, existente queda en `"— sin track —"` |
-| Mismo tipo, `version_num` actual ≤ existente | Actual cede, queda en `"— sin track —"` |
-
-### Creación de track desde el combo
-
-Cuando el usuario elige `"+ Crear track <name>"` manualmente (señal `currentTextChanged`):
-1. `_on_track_combo_changed` detecta el prefijo `_CREATE_TRACK_PREFIX`.
-2. Llama `_create_plate_track(track_name)` dentro de un `with project.beginUndo(...)`.
-3. `_create_plate_track` crea `hiero.core.VideoTrack(track_name)`, calcula la posición de inserción usando `_IMPORT_TRACK_ORDER` (bottom-to-top), y re-agrega todos los tracks en orden correcto.
-4. Llama `_refresh_track_combo_options(created_track_name)` para actualizar las opciones de **todos** los combos y seleccionar automáticamente el track recién creado en el combo actual.
-
-### `_IMPORT_TRACK_ORDER`
-
-Constante de módulo que define el orden canónico bottom-to-top (index 0 = fondo del stack):
-
-```
-aPlate, bPlate, cPlate, dPlate, ePlate, fgPlate, bgPlate,
-EditRef, EditRefClean, _comp_, _roto_, _cleanup_, _dmp_
-```
-
-BurnIn no figura en la lista (se trata como índice infinito, siempre en el tope).
+La sugerencia de track, los tracks nuevos y los conflictos entre plates están en
+[docs/Docu_Import_Shots_Tracks.md](../docs/Docu_Import_Shots_Tracks.md). `_do_import()` y `_do_bulk_import()`
+usan `_split_checked_rows()`, la misma selección que muestra el preview, y crean los tracks que faltan con
+`_create_missing_tracks()` dentro del undo del import.
 
 ---
 
@@ -390,7 +349,7 @@ BurnIn no figura en la lista (se trata como índice infinito, siempre en el tope
 
 | Archivo | Funciones / clases clave |
 |---------|--------------------------|
-| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `ImportShotDialog._do_import()`, `_item_hiero_color()`, `_item_section_color()`, `_chip_color()`, `_find_insert_frame()`, `_collect_timeline_shots()`, `_scan_input_folder()`, `_build_track_combo()`, `_get_seq_track_names()`, `_create_plate_track()`, `_refresh_track_combo_options()`, `_on_track_combo_changed()`, `_get_track_for_row()`, `_populate_data_row()` |
+| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `ImportShotDialog._do_import()`, `_item_hiero_color()`, `_item_section_color()`, `_chip_color()`, `_find_insert_frame()`, `_collect_timeline_shots()`, `_scan_input_folder()`, `_build_track_combo()`, `_get_seq_track_entries()`, `_create_missing_tracks()`, `_split_checked_rows()`, `_refresh_track_combo_options()`, `_on_track_combo_changed()`, `_get_track_for_row()`, `_populate_data_row()` |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_timeline.py` | `push_clips_right()`, `place_clip_in_timeline()`, `stretch_burnin()`, `set_viewer_to_shot()`, `_zoom_and_restore()`, `_find_video_track()`, `_get_last_timeline_out()`, `_is_burnin_track()`, `set_debug_print()` |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_bin.py` | `find_or_create_shot_bin()`, `import_item_to_bin()`, `set_debug_print()` |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_preview.md` | Documentación de la página de preview que precede al import |

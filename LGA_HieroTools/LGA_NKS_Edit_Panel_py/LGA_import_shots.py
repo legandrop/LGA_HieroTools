@@ -11,8 +11,10 @@ ____________________________________________________________________
   v1.53: Todo plate sale con track sugerido (LGA_import_shots_tracks): los que
          no tienen letra van al siguiente track libre, los cortos comparten
          track dentro del largo del aPlate y los tracks que faltan se crean en
-         su lugar al importar. Los dos imports reabren la secuencia si no esta
-         abierta: poner In/Out asi cerraba NKS. Tooltips propios.
+         su lugar al importar. Preview e import usan la misma seleccion
+         (_split_checked_rows) y se avisa lo tildado que no va a entrar. Los dos
+         imports aseguran la secuencia abierta: poner In/Out asi cerraba NKS.
+         Tooltips propios.
   v1.52: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.51: TASK_FOLDERS toma el nombre de carpeta de task_folder_name()
@@ -310,7 +312,7 @@ from LGA_NKS_Shared.LGA_NKS_MessageBox import (
     ask_question,
     styled_message_box,
 )
-from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks
+from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, lost_links_text
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import (
     set_custom_tooltip,
     tooltip_label,
@@ -740,6 +742,8 @@ REF_KEYWORDS = [
 
 # Color de un track que todavia no existe y se crea al importar.
 _NEW_TRACK_COLOR = "#7aba7a"
+# Y el de un item que se queda afuera porque no tiene track.
+_NO_TRACK_COLOR = "#e05b5b"
 
 # Carpeta con la que se crea cada task (`Comp`, `DMP`), de TaskScope. Leer
 # no depende del caso: _scan_publish_folders() resuelve contra el disco.
@@ -1290,9 +1294,13 @@ def _latest_plates(input_items):
 
 
 def _plate_frames(input_items):
-    """Frames del plate mas largo (ver _latest_plates)."""
-    return max((it.get("frame_count") or 0 for it in _latest_plates(input_items)),
-               default=0)
+    """
+    Frames del plate mas largo (ver _latest_plates). Nunca menos que el largo en
+    el que se agrupan los cortos: con el aPlate solo en MOV, _latest_plates no lo
+    ve y el grupo caia encima del shot siguiente.
+    """
+    return max([it.get("frame_count") or 0 for it in _latest_plates(input_items)]
+               + [tracks_mod.plate_capacity(input_items)])
 
 
 def _shot_frames(input_items, items):
@@ -1415,24 +1423,43 @@ _SEQUENCE_GONE_TEXT = (
 )
 
 
-def _create_missing_tracks(seq, track_keys):
+def _create_missing_tracks(seq, track_keys, errors):
     """
     Crea los tracks sugeridos que todavia no existen, cada uno en su lugar.
     Se llama dentro del undo del import. Retorna {clave vieja: clave nueva}:
-    al intercalar un track cambian los indices de los que quedan arriba.
+    al intercalar un track cambian los indices de los que quedan arriba. Los
+    links que no se pudieron reponer van a `errors`, para el cartel final.
     """
     new_names = _missing_track_names(seq, track_keys)
     if not new_names:
         return {}
     stack = tracks_mod.merged_stack([t.name() for t in seq.videoTracks()], new_names)
-    insert_video_tracks(
+    lost = insert_video_tracks(
         seq,
         [hiero.core.VideoTrack(name) if old is None else old for name, old in stack],
         log=debug_print,
     )
+    if lost:
+        errors.append(lost_links_text(lost))
     debug_print("_create_missing_tracks: creados %s → stack %s"
                 % (new_names, [name for name, _old in stack]))
     return tracks_mod.remap_keys(stack)
+
+
+def _confirm_skipped(parent, title, lines):
+    """
+    Pregunta antes de importar si hay items tildados que no van a entrar. Sin
+    esto el import cerraba como si estuviera completo. True para seguir.
+    """
+    if not lines:
+        return True
+    return ask_question(
+        parent, title,
+        "These checked items will not be imported, because their track does not "
+        "exist in the timeline or another clip already takes it:\n\n%s\n\n"
+        "Import the rest?" % "\n".join(lines),
+        yes_text="Import", no_text="Cancel",
+    )
 
 
 def _master_frames(items):
@@ -1450,6 +1477,15 @@ def _timeline_offsets(track_name, items, master):
         frames = [tracks_mod.timeline_frames(it) for it in items]
         return [max(0, master - f) // 2 if f else 0 for f in frames]
     return [0] * len(items)
+
+
+def _placed_span(groups, master):
+    """Frames desde el inicio del shot hasta el final de lo ultimo que se coloca.
+    groups: [(nombre de track, items)]."""
+    return max((offset + tracks_mod.timeline_frames(item)
+                for name, items in groups
+                for offset, item in zip(_timeline_offsets(name, items, master), items)),
+               default=0)
 
 
 def _get_shot_name_from_folder(folder_path):
@@ -1702,6 +1738,18 @@ def _cell_html_label(html, bg=Color.SURFACE):
     lbl.setStyleSheet("background:%s; padding:2px 6px;" % bg)
     lbl.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, True)
     return lbl
+
+
+def _set_cell_tooltip(lbl, text):
+    """
+    Tooltip para un _cell_html_label. Transparente al mouse nunca recibe el
+    Enter que lo dispara; sin interaccion de texto, el click sigue de largo
+    hasta la tabla igual que antes.
+    """
+    if text:
+        lbl.setAttribute(QtCore.Qt.WA_TransparentForMouseEvents, False)
+        lbl.setTextInteractionFlags(QtCore.Qt.NoTextInteraction)
+        set_custom_tooltip(lbl, text)
 
 
 def _comp_color(comp, greyed=False):
@@ -3022,6 +3070,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         # Col 1: checkbox — marcado por defecto solo para la versión más reciente
         chk = QtWidgets.QCheckBox()
         chk.setChecked(is_latest)
+        chk.stateChanged.connect(lambda _state, ri=row_i: self._on_row_check_changed(ri))
         chk.stateChanged.connect(self._update_action_btns)
         chk.clicked.connect(lambda _checked=False, ri=row_i: self._on_media_chk_clicked(ri))
         self._checkboxes[row_i] = chk
@@ -3053,13 +3102,12 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 % (shot_clr, _rn_escape(name[:shot_pfx_len]), name_color, rest_esc)
             )
             name_lbl = _cell_html_label(name_html)
-            if tooltip:
-                set_custom_tooltip(name_lbl, tooltip)
+            _set_cell_tooltip(name_lbl, tooltip)
             table.setCellWidget(row_i, 2, name_lbl)
         else:
             name_lbl = _cell_html_label(
                 "<span style='color:%s;'>%s</span>" % (name_color, _rn_escape(name)))
-            set_custom_tooltip(name_lbl, tooltip)
+            _set_cell_tooltip(name_lbl, tooltip)
             table.setCellWidget(row_i, 2, name_lbl)
 
         # Col 3: Tipo
@@ -3117,6 +3165,11 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         ff = item.get("first_frame")
         lf = item.get("last_frame")
         fc = item.get("frame_count")
+        limit = item.get("timeline_limit") or 0
+        cut_tooltip = (
+            "El aPlate define el largo del shot.<br>"
+            "Este plate se coloca recortado; el clip conserva todos sus frames."
+        )
         if ff is not None and lf is not None:
             fc_val = fc if fc is not None else (lf - ff + 1)
             fps_val = item.get("fps")
@@ -3132,17 +3185,19 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 # que el render trae slate y que no entra al timeline.
                 frames_html += "  <span style='color:%s;'>· slate %d cut</span>" % (
                     _dim, ff - slate)
-            limit = item.get("timeline_limit") or 0
             if 0 < limit < fc_val:
                 # El aPlate manda: el extra se coloca recortado a su largo.
                 frames_html += "  <span style='color:%s;'>· cut to %df</span>" % (
                     _dim, limit)
             frames_lbl = _cell_html_label(frames_html)
             if 0 < limit < fc_val:
-                set_custom_tooltip(frames_lbl, (
-                    "El aPlate define el largo del shot.<br>"
-                    "Este plate se coloca recortado; el clip conserva todos sus frames."
-                ))
+                _set_cell_tooltip(frames_lbl, cut_tooltip)
+            table.setCellWidget(row_i, 7, frames_lbl)
+        elif limit and not fc:
+            # Largo desconocido (MOV sin ffprobe): se avisa el tope.
+            frames_lbl = _cell_html_label(
+                "<span style='color:%s;'>—  · up to %df</span>" % (_dim, limit))
+            _set_cell_tooltip(frames_lbl, cut_tooltip)
             table.setCellWidget(row_i, 7, frames_lbl)
         else:
             fi = QtWidgets.QTableWidgetItem("—")
@@ -3160,6 +3215,10 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             track_color = self._preview_track_label_color(
                 track_str, greyed=not is_latest
             )
+            if source == "publish" and not self._track_key_for_name(item.get("track")):
+                track_color = _NO_TRACK_COLOR
+                set_custom_tooltip(lbl, "El timeline no tiene este track:<br>"
+                                        "el clip no se va a importar.")
             lbl.setStyleSheet(
                 "color:%s; padding:2px 6px;" % track_color
             )
@@ -3172,14 +3231,15 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         return _collect_sequence_track_entries(self.seq)
 
     def _track_key_for_name(self, track_name, entries=None):
-        """Devuelve la key del primer track (topmost) que coincide con track_name."""
+        """Key del track de mas arriba con ese nombre; el exacto antes que uno que
+        solo difiere en mayusculas (hay timelines con EditRef y editRef)."""
         if not track_name:
             return None
         entries = entries if entries is not None else self._get_seq_track_entries()
-        for entry in entries:
-            if entry["name"].strip().lower() == track_name.strip().lower():
-                return entry["key"]
-        return None
+        same = [e for e in entries
+                if e["name"].strip().lower() == track_name.strip().lower()]
+        same.sort(key=lambda e: e["name"] != track_name)
+        return same[0]["key"] if same else None
 
     @staticmethod
     def _track_name_from_key(track_key):
@@ -3209,6 +3269,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                 and row["item"].get("kind") in ("exr_seq", "mov")]
         items = [self._table_rows[i]["item"] for i in rows]
         entries = self._get_seq_track_entries()
+        # Los tracks a los que se refieren las claves de los combos.
+        self._stack_names = [t.name() for t in self.seq.videoTracks()]
         names = tracks_mod.assign_tracks(items, [e["name"] for e in entries])
         self._planned_tracks = {
             row: (self._track_key_for_name(name, entries)
@@ -3249,20 +3311,17 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
     def _refresh_track_combo_options(self):
         """
         Reconstruye las opciones de todos los combos conservando lo elegido. Si
-        el timeline cambio (otra ventana importo), la clave vieja se resuelve
-        por nombre: un track sugerido puede existir ya.
+        el timeline cambio desde afuera (otra ventana importo, un undo), cada
+        clave se pasa a los tracks de ahora con tracks_mod.rekey().
         """
         if not is_widget_alive(self):
             return
+        names = [t.name() for t in self.seq.videoTracks()]
         chosen = {}
         for row, combo in self._track_combos.items():
             key = combo.currentData(QtCore.Qt.UserRole)
-            existing = {e["key"] for e in self._get_seq_track_entries()}
-            if key and key not in existing:
-                name = self._track_name_from_key(key)
-                key = self._track_key_for_name(name) or (
-                    key if tracks_mod.is_new_track_key(key) else None)
-            chosen[row] = key
+            chosen[row] = tracks_mod.rekey(key, self._stack_names, names) if key else None
+        self._stack_names = names
         options = self._track_options([k for k in chosen.values() if k])
         for row, combo in self._track_combos.items():
             self._fill_track_combo(combo, options, chosen[row])
@@ -3301,7 +3360,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             "El track todavía no existe.<br>Se crea al importar, en su lugar."
             if tracks_mod.is_new_track_key(combo.currentData(QtCore.Qt.UserRole)) else ""
         ))
-        text_color = "#e05b5b" if unassigned else Color.TEXT
+        text_color = _NO_TRACK_COLOR if unassigned else Color.TEXT
         font_weight = "bold" if unassigned else "normal"
 
         if not unassigned:
@@ -3342,33 +3401,101 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             }
         )
 
+    def _track_conflicts(self, row):
+        """
+        Otras filas TILDADAS del mismo track que no entran junto con `row`. Las
+        destildadas no ocupan lugar, y solo un track de plates admite varios.
+        """
+        key = self._get_track_for_row(row)
+        if not key or not self._checkboxes[row].isChecked():
+            return []
+        others = [r for r in self._track_combos
+                  if r != row and self._checkboxes[r].isChecked()
+                  and self._get_track_for_row(r) == key]
+        sharing = [self._table_rows[r]["item"] for r in others + [row]]
+        if (classify_track_type(self._track_name_from_key(key)) == "plate"
+                and tracks_mod.can_share(sharing, self._plate_capacity())):
+            return []
+        return others
+
+    def _clear_row_track(self, row):
+        """Deja la fila sin track (en rojo) porque no entra en el que tenia."""
+        combo = self._track_combos[row]
+        debug_print("_clear_row_track: '%s' cede el track %s" % (
+            self._table_rows[row]["item"].get("name"), self._get_track_for_row(row)))
+        combo.blockSignals(True)
+        combo.setCurrentIndex(0)  # "sin track"
+        combo.blockSignals(False)
+        self._update_track_combo_warning(combo)
+
     def _on_track_combo_changed(self, changed_row: int, new_track_key):
         """
-        Aplica el track elegido a mano. Los otros plates que ya estaban ahi se
-        quedan si entran todos en el largo del aPlate; si no, se desasignan.
+        Aplica el track elegido a mano. Los otros plates tildados que ya estaban
+        ahi se quedan si entran todos en el largo del aPlate; si no, lo ceden.
         """
         self._update_track_combo_warning(self._track_combos.get(changed_row))
-
-        if new_track_key:
-            others = [
-                row for row, combo in self._track_combos.items()
-                if row != changed_row
-                and combo.currentData(QtCore.Qt.UserRole) == new_track_key
-            ]
-            sharing = [self._table_rows[row]["item"] for row in others + [changed_row]]
-            if others and not tracks_mod.can_share(sharing, self._plate_capacity()):
-                for row in others:
-                    combo = self._track_combos[row]
-                    combo.blockSignals(True)
-                    combo.setCurrentIndex(0)  # "sin track"
-                    combo.blockSignals(False)
-                    self._update_track_combo_warning(combo)
-                    debug_print("_on_track_combo_changed: '%s' cede el track %s" % (
-                        self._table_rows[row]["item"].get("name"), new_track_key))
+        for row in self._track_conflicts(changed_row):
+            self._clear_row_track(row)
 
         self._update_action_btns()
         # Fuera de la señal del combo: ofrece el siguiente track nuevo.
         QtCore.QTimer.singleShot(0, self._refresh_track_combo_options)
+
+    def _on_row_check_changed(self, row):
+        """
+        Una fila que se tilda puede no entrar mas en su track. Se mira recien
+        cuando termino el click: Select All y Shift+click cambian muchas juntas.
+        """
+        if row in self._track_combos and self._checkboxes[row].isChecked():
+            QtCore.QTimer.singleShot(0, lambda: self._yield_track_if_full(row))
+
+    def _yield_track_if_full(self, row):
+        if is_widget_alive(self) and self._track_conflicts(row):
+            self._clear_row_track(row)
+            self._update_action_btns()
+
+    def _split_checked_rows(self):
+        """
+        ([(fila, clave de track)], [filas tildadas que no se importan]).
+
+        Lo usan el preview y los dos imports, para que muestren y hagan lo mismo.
+        Un track que no es de plates lleva un solo clip: la version mas alta.
+        """
+        by_track, skipped = {}, []
+        for row, chk in self._checkboxes.items():
+            row_data = self._table_rows[row]
+            if (not chk.isChecked() or row_data.get("type") == "section_header"
+                    or not row_data.get("item")):
+                continue
+            key = self._get_track_for_row(row)
+            if key:
+                by_track.setdefault(key, []).append(row)
+            else:
+                skipped.append(row)
+        placed = []
+        for key, rows in by_track.items():
+            if classify_track_type(self._track_name_from_key(key)) != "plate":
+                best = max(rows, key=lambda r: self._table_rows[r]["item"].get(
+                    "version_num", -1))
+                skipped += [r for r in rows if r != best]
+                rows = [best]
+            placed += [(row, key) for row in rows]
+        return sorted(placed), sorted(skipped)
+
+    def skipped_lines(self):
+        """
+        Items tildados que el import no va a colocar, para avisar. No cuenta los
+        que nunca van al timeline: el SeqRef y el MOV de un plate que esta en EXR.
+        """
+        lines = []
+        for row in self._split_checked_rows()[1]:
+            item = self._table_rows[row]["item"]
+            name = item.get("name") or item.get("version_name") or "?"
+            if "seqref" in name.lower() or tracks_mod.is_mov_proxy(item, self.input_items):
+                continue
+            track = item.get("track")
+            lines.append("%s  →  %s" % (name, track) if track and track != "?" else name)
+        return lines
 
     def _plate_capacity(self):
         return tracks_mod.plate_capacity(self.input_items)
@@ -5283,39 +5410,18 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
     def _update_import_page(self):
         """Recopila ítems chequeados, llama a build_import_preview_data y puebla la tabla."""
-        # 1. Recopilar ítems chequeados agrupados por track
-        #    Para cada track se conserva SOLO la versión más alta (mayor version_num).
-        items_by_track_raw: dict[str, list[dict]] = {}
-        unassigned_raw: list[tuple[dict, dict]] = []   # (item, row_data)
-
-        for row, chk in self._checkboxes.items():
-            if not chk.isChecked():
-                continue
-            row_data = self._table_rows[row]
-            if row_data.get("type") == "section_header":
-                continue
-            track = self._get_track_for_row(row)
-            item  = row_data.get("item", {})
-            if not item:
-                continue
-            if track:
-                items_by_track_raw.setdefault(track, []).append(item)
-            else:
-                unassigned_raw.append((item, row_data))
-
-        # Un track de plates puede llevar varios, uno detras del otro. En el resto
-        # va un solo clip: la version mas alta.
+        # 1. Recopilar ítems chequeados agrupados por track, igual que el import.
+        self._refresh_track_combo_options()  # otra ventana pudo cambiar los tracks
+        placed, skipped = self._split_checked_rows()
         items_by_track: dict[str, list[dict]] = {}
-        for tkey, items in items_by_track_raw.items():
-            if classify_track_type(self._track_name_from_key(tkey)) != "plate":
-                items = [max(items, key=lambda x: x.get("version_num", -1))]
-            items_by_track[tkey] = items
+        for row, track in placed:
+            items_by_track.setdefault(track, []).append(self._table_rows[row]["item"])
 
         # Construir lista de unassigned con su color de sección
         unassigned: list[dict] = []
-        for item, row_data in unassigned_raw:
-            enriched = dict(item)
-            enriched["_color"] = self._item_section_color(row_data)
+        for row in skipped:
+            enriched = dict(self._table_rows[row]["item"])
+            enriched["_color"] = self._item_section_color(self._table_rows[row])
             unassigned.append(enriched)
 
         # ── Calcular handle automático por track editref ──────────────────────
@@ -5331,8 +5437,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._retime_info = None
         if master_dur > plate_dur > 0:
             longest = max(
-                (it for it in all_items if not it.get("extra_plate")),
-                key=lambda it: it.get("frame_count") or 0,
+                [it for it in all_items if not it.get("extra_plate")] or all_items,
+                key=tracks_mod.timeline_frames,
             )
             self._retime_info = {
                 "name": longest.get("name") or longest.get("version_name") or "?",
@@ -5443,11 +5549,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                  it.get("name") or it.get("version_name") or "")
                 for offset, it in zip(offsets, items)
             ]
-        new_shot_dur = max(
-            (offset + frames for clips in new_clips.values() for offset, frames, _n in clips),
-            default=1,
-        )
-        new_shot_dur = max(new_shot_dur, 1)
+        new_shot_dur = max(1, _placed_span(
+            [(tdata["track_name"], tdata["new_items"]) for tdata in tracks], master))
 
         # Shot Posterior
         all_after = [clip for tdata in tracks for clip in tdata["after_clips"]]
@@ -5629,27 +5732,23 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
           4. Importar al bin, colorear BinItem y colocar en el timeline.
           5. Post-import: seleccionar los nuevos clips en el Timeline Editor.
         """
+        if not timeline_mod.ensure_sequence_open(self.seq):
+            show_warning(self, "Import Shot", _SEQUENCE_GONE_TEXT)
+            return
+        self._refresh_track_combo_options()  # otra ventana pudo cambiar los tracks
+
         # ── Recolección de ítems ──────────────────────────────────────────────
         # items_by_track: {track_key: [(item_dict, hex_color), ...]}
         items_by_track = {}
-        for row, chk in self._checkboxes.items():
-            if not chk.isChecked():
-                continue
+        for row, track in self._split_checked_rows()[0]:
             row_data = self._table_rows[row]
-            if row_data.get("type") == "section_header":
-                continue
-            track = self._get_track_for_row(row)
-            item  = row_data.get("item", {})
-            if not item or not track:
-                continue
-            color = self._item_hiero_color(row_data)
-            items_by_track.setdefault(track, []).append((item, color))
+            items_by_track.setdefault(track, []).append(
+                (row_data["item"], self._item_hiero_color(row_data)))
 
         if not items_by_track:
-            debug_print("_do_import: no hay items con track asignado", level="warning")
+            show_warning(self, "Import Shot", "None of the checked items has a track.")
             return
-        if not timeline_mod.ensure_sequence_open(self.seq):
-            show_warning(self, "Import Shot", _SEQUENCE_GONE_TEXT)
+        if not _confirm_skipped(self, "Import Shot", self.skipped_lines()):
             return
 
         # ── Obtener proyecto desde la secuencia (no projects()[0]) ──────────────
@@ -5708,7 +5807,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
             self.frames_to_push = _new_push
 
             # ── PASO 0: Crear los tracks sugeridos que todavía no existen ─────
-            key_map = _create_missing_tracks(self.seq, items_by_track)
+            key_map = _create_missing_tracks(self.seq, items_by_track, errors)
 
             # ── PASO 1: Hacer espacio ─────────────────────────────────────────
             # El nuevo shot va en insert_frame, que ya sale del rango completo
@@ -5899,6 +5998,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         """Marca que CreateV000 debe lanzarse al terminar y ejecuta el import normal."""
         self._pending_create_v000 = True
         self._do_import()
+        # Si el import se corto, el proximo Import Now no tiene que lanzarlo.
+        self._pending_create_v000 = False
 
     def _on_res_preset_changed(self, idx):
         preset = self._res_presets[idx][1] if 0 <= idx < len(self._res_presets) else None
@@ -7017,39 +7118,20 @@ class _BulkShotPanel(ImportShotDialog):
 
     def selected_items(self):
         """Retorna track, item, color Hiero y color base de task para Preview."""
-        result = []
-        for row, checkbox in self._checkboxes.items():
-            if not checkbox.isChecked():
-                continue
-            row_data = self._table_rows[row]
-            track = self._get_track_for_row(row)
-            if row_data.get("type") == "data" and track:
-                result.append((
-                    track,
-                    row_data["item"],
-                    self._item_hiero_color(row_data),
-                    self._item_section_color(row_data),
-                ))
-        return result
+        return [
+            (track, self._table_rows[row]["item"],
+             self._item_hiero_color(self._table_rows[row]),
+             self._item_section_color(self._table_rows[row]))
+            for row, track in self._split_checked_rows()[0]
+        ]
 
     def selected_unassigned_items(self):
-        """Items chequeados sin track asignado, con color de sección para preview."""
-        result = []
-        for row, checkbox in self._checkboxes.items():
-            if not checkbox.isChecked():
-                continue
-            row_data = self._table_rows[row]
-            if row_data.get("type") == "section_header":
-                continue
-            if self._get_track_for_row(row):
-                continue
-            item = row_data.get("item")
-            if not item:
-                continue
-            enriched = dict(item)
-            enriched["_color"] = self._item_section_color(row_data)
-            result.append(enriched)
-        return result
+        """Items chequeados que no se importan, con color de sección para preview."""
+        return [
+            dict(self._table_rows[row]["item"],
+                 _color=self._item_section_color(self._table_rows[row]))
+            for row in self._split_checked_rows()[1]
+        ]
 
     def master_duration(self):
         """Largo del shot: el plate o lo seleccionado si es mas largo (retime)."""
@@ -7377,21 +7459,20 @@ class BulkImportDialog(QtWidgets.QDialog):
                 key = (shot["shot_name"], track_key)
                 if shot.get("is_new"):
                     entries = selected.get(key, [])
-                    if entries and track_type != "plate":
-                        entries = [max(entries, key=lambda e: e[0].get("version_num", -1))]
                     items = [item for item, _hc, _pc in entries]
-                    shot_items = [
-                        item for (shot_key, _tk), values in selected.items()
-                        if shot_key == shot["shot_name"] for item, _hc, _pc in values
+                    groups = [
+                        (_parse_track_key(tk)[0], [item for item, _hc, _pc in values])
+                        for (shot_key, tk), values in selected.items()
+                        if shot_key == shot["shot_name"]
                     ]
-                    offsets = _timeline_offsets(
-                        track_name, items, _master_frames(shot_items))
+                    master = _master_frames([it for _n, its in groups for it in its])
+                    offsets = _timeline_offsets(track_name, items, master)
                     cell_widget = helper._build_clips_cell(
                         [(offset, tracks_mod.timeline_frames(item),
                           item.get("name") or item.get("version_name") or "?")
                          for offset, item in zip(offsets, items)],
-                        max([tracks_mod.timeline_frames(it) for it in shot_items]
-                            or [shot["tl_out"] - shot["tl_in"] + 1]),
+                        _placed_span(groups, master)
+                        or shot["tl_out"] - shot["tl_in"] + 1,
                         entries[0][1] if entries else bar_color,
                         track_type=track_type, is_new=True, margins=(2, 3, 2, 3),
                         shot_name=shot["shot_name"],
@@ -7511,6 +7592,11 @@ class BulkImportDialog(QtWidgets.QDialog):
         self._do_bulk_import(launch_create_v000=True)
 
     def _do_bulk_import(self, launch_create_v000=False):
+        if not timeline_mod.ensure_sequence_open(self.seq):
+            show_warning(self, "Bulk Import", _SEQUENCE_GONE_TEXT)
+            return
+        for panel in self.panels:
+            panel._refresh_track_combo_options()
         empty = [p.shot_name for p in self.panels if not p.selected_items()]
         if empty:
             _show_tool_message(
@@ -7519,8 +7605,8 @@ class BulkImportDialog(QtWidgets.QDialog):
                 % "\n".join(empty),
             )
             return
-        if not timeline_mod.ensure_sequence_open(self.seq):
-            show_warning(self, "Bulk Import", _SEQUENCE_GONE_TEXT)
+        if not _confirm_skipped(self, "Bulk Import", [
+                line for panel in self.panels for line in panel.skipped_lines()]):
             return
 
         project = None
@@ -7535,7 +7621,7 @@ class BulkImportDialog(QtWidgets.QDialog):
             key_map = _create_missing_tracks(self.seq, {
                 track_key for panel in self.panels
                 for track_key, _item, _hc, _pc in panel.selected_items()
-            })
+            }, errors)
             for panel in sorted(self.panels, key=lambda p: p.shot_name.lower()):
                 shot_placed_items = placed_items_by_shot.setdefault(panel.shot_name, [])
                 duration = panel.master_duration()

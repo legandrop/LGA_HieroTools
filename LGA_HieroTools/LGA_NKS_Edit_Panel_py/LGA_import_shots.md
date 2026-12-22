@@ -78,7 +78,8 @@ a una versión vieja (`is_latest=False`), conserva el tono de la task pero
 mezclado hacia gris oscuro. Los tracks no reconocidos mantienen color gris.
 El popup del dropdown usa exactamente la misma regla para cada opción:
 `sin track` rojo, tracks reconocidos con color Preview y, si la fila es una
-versión vieja, sus variantes greyed. `+ Crear track` conserva su estilo verde.
+versión vieja, sus variantes greyed. Un track que todavía no existe sale en verde, `dPlate (new)`.
+En las filas de publish, un track que el timeline no tiene sale en rojo: ese clip no se importa.
 
 Los headers de shots nuevos usan
 `_PREVIEW_NEW_SHOT_HEADER_COLOR = "#6fa96f"` (marcada con `✅✅💾💾` junto a
@@ -509,91 +510,12 @@ se colorea con `SHOTNAME_COLOR` (magenta). El resto del nombre mantiene su color
 
 ### Dropdown de asignación de track (columna Track)
 
-Aparece únicamente en filas de input (EXR seq y MOV plate/ref). Implementado con
-`_ArrowComboBox` + `_TrackComboListView` + `_TrackComboDelegate`.
+Aparece en las filas de input (EXR seq y MOV): `_TrackComboBox` + `_TrackComboDelegate`. Las opciones son
+`sin track`, los tracks del timeline (sin BurnIn, de arriba hacia abajo) y los que se pueden crear, como
+`dPlate (new)`. Elegir uno nuevo no toca el timeline: se crea al importar.
 
-**Opciones en el dropdown:**
-
-1. `— sin track —` — primera opción; indica que el clip no se importará a ningún track.
-2. Tracks existentes en el timeline (sin BurnIn, ordenados visualmente top→bottom).
-3. `+ Crear track <name>` — última opción, solo visible si el track auto-detectado es un
-   plate track (`aPlate`…`ePlate`, `fgPlate`, `bgPlate`) y **aún no existe** en el timeline.
-
-**Comportamiento del botón "Crear track":**
-
-La opción `+ Crear track <name>` **no es un ítem seleccionable** sino un botón integrado
-en el popup del dropdown. Mismo patrón que el ícono 🗑 del combo de resoluciones.
-
-- Click interceptado en el viewport del popup (`_TrackComboListView.eventFilter`).
-- Se llama directamente `_on_track_combo_changed(row_id, "+ Crear track <name>")`.
-- Evento consumido (`return True`) → el combo **no cambia** su valor actual.
-- `_on_track_combo_changed` crea el track en el timeline (con undo) y llama a
-  `_refresh_track_combo_options(created_track_name, creator_row=row_id)`.
-- El combo del row que inició la creación pasa a mostrar el track recién creado.
-- Todos los demás combos se reconstruyen: el nuevo track aparece en su lista de opciones
-  y la opción "Crear…" desaparece de los combos que esperaban ese mismo track.
-
-**Posición de inserción del track creado (`_create_plate_track`):**
-
-El nuevo track se inserta en la posición **alfabética correcta dentro de la sección
-de plates**, según `_IMPORT_TRACK_ORDER` (bt-order: `aPlate` = fondo del stack,
-`_dmp_` = tope del stack; visualmente en el panel: `_dmp_` arriba, `aPlate` abajo).
-
-Ejemplo con `aPlate` y `bPlate` existentes → crear `dPlate`:
-- bt-order resultante: `[aPlate, bPlate, dPlate, ...]`
-- Visual en el panel (de arriba hacia abajo): `..., dPlate, bPlate, aPlate`
-- `dPlate` queda entre `bPlate` y el siguiente track de mayor rango (`ePlate`, `fgPlate`, `EditRef`, etc.)
-
-**Sistema de coordenadas de Hiero:**
-- `seq.videoTracks()` devuelve bt-order: índice 0 = fondo del panel, índice mayor = tope.
-- `aPlate` tiene el **mayor** trackIndex (está en el tope del panel, arriba de todo).
-- `_IMPORT_TRACK_ORDER = ["aPlate", "bPlate", ..., "_dmp_"]` está en orden visual
-  **top→bottom** (índice 0 = arriba). Por eso un rank bajo en `_IMPORT_TRACK_ORDER`
-  corresponde a un bt-trackIndex **alto** (arriba en el panel).
-
-**Estrategia de inserción — no se re-ordena el stack existente:**
-
-`_create_plate_track` **no cambia el orden de los tracks existentes**. En cambio
-busca los *vecinos canónicos* del nuevo track:
-
-- **`lower_idx`**: track con mayor rank en `_IMPORT_TRACK_ORDER` aún `< new_pos`
-  (p. ej. `bPlate` para `dPlate`). En Hiero este track tiene **mayor** bt-trackIndex
-  que el nuevo → está **encima** del nuevo en el panel. El nuevo track se inserta en
-  `insert_at = lower_idx` (ocupa su posición y ese track sube un índice).
-- **`upper_idx`**: track con menor rank en `_IMPORT_TRACK_ORDER` aún `> new_pos`
-  (p. ej. `EditRef` para `dPlate`). Tiene menor bt-trackIndex → está **debajo** del
-  nuevo. Se usa como fallback cuando no hay `lower_idx`.
-
-Esto garantiza que el nuevo track se coloca correctamente sin alterar el orden de los
-demás. La lógica sigue el patrón de `LGA_H-Tracks-InsertTest.py`:
-`insert_at = ref_track.trackIndex()` donde `ref_track` es el track encima del cual
-se inserta.
-
-El log confirma la inserción con: `"creado entre '<lower>' (abajo) y '<upper>' (arriba)  insert_at=N"`.
-
-Cada plate tiene su propia opción de creación independiente. Si hay un `dPlate` y un
-`ePlate` sin track, cada uno muestra `+ Crear track dPlate` y `+ Crear track ePlate`
-respectivamente.
-
-**Estilo visual:**
-
-- La opción `+ Crear track …` se pinta con fondo verde oscuro (`#1a2a1a`) y texto verde
-  suave (`#7aba7a`), diferenciándola de las opciones normales.
-- En hover el fondo se aclara a `#253525`.
-- El combo cerrado siempre muestra `— sin track —` cuando el track no existe (nunca muestra
-  el texto "Crear track").
-
-**Selección inicial:**
-
-- Track auto-detectado existe en timeline → combo muestra ese track.
-- Track auto-detectado no existe (hay opción "Crear…") → combo muestra `— sin track —`.
-- Track `"?"` o sin detectar → `— sin track —`.
-
-**Resolución de conflictos (un solo clip por track):**
-
-- EXR desplaza a MOV existente en el mismo track.
-- MOV cede ante EXR existente.
-- Mismo tipo: gana la versión más alta; en empate gana el primero en cargarse.
+Qué track se sugiere, cuándo comparten track varios plates y dónde se insertan los nuevos está en
+[docs/Docu_Import_Shots_Tracks.md](../docs/Docu_Import_Shots_Tracks.md).
 
 ### Deteccion de track por nombre de carpeta (case-insensitive)
 
@@ -759,19 +681,6 @@ _CLR_STATUS_ERROR    = "#a06060" # estado Error          — rojo suave
 _CLR_STATUS_UPSCALE  = "#a06060" # estado Upscale (bloq) — rojo suave
 
 BURNIN_TRACK_NAMES = {"burnin", "burn in", "burn_in"}
-
-PLATE_KEYWORDS = [
-    ("seqref",       None),
-    ("editrefclean", "EditRefClean"),
-    ("editref",      "EditRef"),
-    ("fgplate",      "fgPlate"),
-    ("bgplate",      "bgPlate"),
-    ("aplate",       "aPlate"),
-    ("bplate",       "bPlate"),
-    ("cplate",       "cPlate"),
-    ("dplate",       "dPlate"),
-    ("eplate",       "ePlate"),
-]
 
 TASK_FOLDERS = {
     "comp":    ("Comp",    "_comp_"),
@@ -947,7 +856,7 @@ donde se distribuya la repo.
 
 | Archivo | Funciones / clases clave |
 |---------|--------------------------|
-| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `main()`, `_import_shot_dialog_instance`, `_clear_import_dialog()`, `_visible_import_dialog_for_shot()`, `_show_tool_message()`, `_launch_create_v000()`, `ImportShotDialog`, `_do_import_and_v000()`, `_show_page()`, `_build_page_media()`, `_build_page_rename()`, `_update_rename_page()`, `_refresh_rename_preview()`, `_populate_rename_section_header()`, `_on_rename_chk_changed()`, `_update_rename_btn_state()`, `_run_rename()`, `_rn_escape()`, `_swap_sr()`, `_update_rename_summary()`, `_build_page_convert()`, `_update_convert_page()`, `_on_res_preset_changed()`, `_on_keep_ar_changed()`, `_update_match_dim_visibility()`, `_get_representative_res()`, `_on_custom_w_changed()`, `_on_custom_h_changed()`, `_current_target_res()`, `_target_compression()`, `_refresh_convert_destinos()`, `_update_res_combo_labels()`, `_on_dwaa_chk_changed()`, `_on_deana_chk_changed()`, `_apply_deana_if_active()`, `_load_settings_to_ui()`, `_save_all_settings()`, `_rebuild_res_combo()`, `_on_delete_preset()`, `_on_save_preset_clicked()`, `_run_transcode()`, `_start_next_sequence()`, `_on_sequence_started()`, `_poll_transcode_progress()`, `_on_sequence_done()`, `_on_worker_batch_done()`, `_finalize_transcode()`, `_on_transcode_error()`, `_fmt_bd()`, `_fmt_par()`, `_ar_str()`, `_read_exr_metadata()`, `_read_mov_metadata()`, `_find_insert_frame()` (retorna `insert_frame, frames_to_push, prev_shot_name, next_shot_name`), `_collect_timeline_shots()`, `_build_track_combo()`, `_on_track_combo_changed()`, `_refresh_track_combo_options(created_track_name, creator_row)`, `_create_plate_track()`, `_get_seq_track_names()` — widgets: `_TrackComboListView`, `_TrackComboDelegate` (botón "Crear track" en dropdown de track) |
+| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `main()`, `_import_shot_dialog_instance`, `_clear_import_dialog()`, `_visible_import_dialog_for_shot()`, `_show_tool_message()`, `_launch_create_v000()`, `ImportShotDialog`, `_do_import_and_v000()`, `_show_page()`, `_build_page_media()`, `_build_page_rename()`, `_update_rename_page()`, `_refresh_rename_preview()`, `_populate_rename_section_header()`, `_on_rename_chk_changed()`, `_update_rename_btn_state()`, `_run_rename()`, `_rn_escape()`, `_swap_sr()`, `_update_rename_summary()`, `_build_page_convert()`, `_update_convert_page()`, `_on_res_preset_changed()`, `_on_keep_ar_changed()`, `_update_match_dim_visibility()`, `_get_representative_res()`, `_on_custom_w_changed()`, `_on_custom_h_changed()`, `_current_target_res()`, `_target_compression()`, `_refresh_convert_destinos()`, `_update_res_combo_labels()`, `_on_dwaa_chk_changed()`, `_on_deana_chk_changed()`, `_apply_deana_if_active()`, `_load_settings_to_ui()`, `_save_all_settings()`, `_rebuild_res_combo()`, `_on_delete_preset()`, `_on_save_preset_clicked()`, `_run_transcode()`, `_start_next_sequence()`, `_on_sequence_started()`, `_poll_transcode_progress()`, `_on_sequence_done()`, `_on_worker_batch_done()`, `_finalize_transcode()`, `_on_transcode_error()`, `_fmt_bd()`, `_fmt_par()`, `_ar_str()`, `_read_exr_metadata()`, `_read_mov_metadata()`, `_find_insert_frame()` (retorna `insert_frame, frames_to_push, prev_shot_name, next_shot_name`), `_collect_timeline_shots()`, `_build_track_combo()`, `_on_track_combo_changed()`, `_refresh_track_combo_options(created_track_name, creator_row)`, `_split_checked_rows()`, `_get_seq_track_entries()` — widgets: `_TrackComboBox`, `_TrackComboDelegate` (botón "Crear track" en dropdown de track) |
 | `LGA_NKS_Edit_Panel_py/LGA_tab_width_config.py` | `ANCHO_TAB_EXRA`, margen horizontal compartido por todos los tabs de Import Shot y Create V000 |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py` | `TranscodeWorkerSignals` (señales: `log_message`, `sequence_started(row_i, dst_dir, total_frames)`, `sequence_done`, `all_done`, `error`), `TranscodeWorker`, `build_manifest_for_sequence(channels, pixel_aspect_ratio)`, `check_existing_outputs()`, `delete_existing_outputs()`, `show_overwrite_warning()` |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py` | `TranscodeQueueManager`, `get_manager()`, `enqueue_jobs()`, `snapshot()`, `_start_next_if_idle()`, `_prepare_job_or_cancel()`, `_launch_worker()`, logging propio `debugPy_ImportShotsTranscodeQueue.log` |

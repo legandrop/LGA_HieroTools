@@ -1,12 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.91 | Lega
+  LGA_NKS_Flow_Pull v3.92 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.92: Click en una fila con la pestaña del timeline cerrada: se reabre antes
+         de poner In/Out. activeSequence() sigue devolviendo la secuencia vieja
+         y poner In/Out asi cierra NKS.
   v3.91: Pre-chequeo en disco antes de VersionScanner().doScan() (con cache
          por carpeta base): si en disco no hay version mayor a la maxima del
          binItem (o el clip esta offline), salta doScan(). Ademas GUI_Table y
@@ -617,7 +620,7 @@ def _ensure_pull_result_sequence_active(nav_data):
             and (target_project is None or active.project() == target_project)
         ):
             debug_print(f"Secuencia '{seq.name()}' ya activa: sin switch")
-            return True
+            return ensure_sequence_open(seq, log=debug_print)
     except Exception:
         pass
 
@@ -740,6 +743,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     get_task_status_dict,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
+from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Style,
     Color as UIColor,

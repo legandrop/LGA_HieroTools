@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TaskMismatchDialog v1.05 | Lega
+  LGA_NKS_TaskMismatchDialog v1.06 | Lega
 
   Ventana de advertencia compartida para cuando la task detectada en
   el filename de un clip NO coincide con el nombre del track donde
@@ -14,6 +14,8 @@ ____________________________________________________________________
 
   Convencion de nombres de tracks: docs/Docu_Logica_Nombres_Tracks.md
 
+  v1.06: Un click en una fila reabre el timeline si se cerro (o avisa si se
+         cerro el proyecto): poner In/Out asi cerraba NKS.
   v1.05: La ventana lleva la fuente del pack (apply_ui_font); sin eso
          salia con la del host. Las columnas se remiden despues de
          aplicarla, para que el ancho no quede calculado con la vieja.
@@ -42,6 +44,8 @@ from pathlib import Path
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore, Qt
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Metric, Style, apply_ui_font
+from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open
 
 _CONFIG_DIR_NAME = "LGA"
 _CONFIG_SUBDIR_NAME = "HieroTools"
@@ -381,6 +385,10 @@ def navigate_to_mismatch(mismatch):
     clip = mismatch.get("clip_item")
     seq = mismatch.get("sequence") or hiero.ui.activeSequence()
     if not clip or not seq:
+        return
+    if not ensure_sequence_open(seq):
+        show_warning(None, "Task / Track Mismatch",
+                     "The sequence of this clip is no longer available.")
         return
 
     try:

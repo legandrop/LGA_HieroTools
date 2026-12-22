@@ -168,5 +168,68 @@ class SharingTests(unittest.TestCase):
         self.assertFalse(tracks.can_share(items[1:], 100))
 
 
+class SamePlateTests(unittest.TestCase):
+    STACK = ["EditRef", "aPlate"] + TOP
+
+    def test_suffix_after_plate_makes_another_plate(self):
+        items = [_plate("aPlate", 100), _plate("aPlate_denoise", 100, version=2)]
+        self.assertEqual(["aPlate", "bPlate"], _assign(items, self.STACK))
+        items = [_plate("plate_A", 240), _plate("plate_B", 200)]
+        self.assertEqual(["aPlate", "bPlate"], _assign(items, self.STACK))
+
+    def test_versions_and_mov_proxies_are_the_same_plate(self):
+        exr = _plate("aPlate", 100)
+        proxy = dict(_plate("aPlate", 100, kind="mov"), name=SHOT + "_aPlate_v001_H264")
+        self.assertTrue(tracks.same_plate(exr, _plate("aPlate", 90, version=2)))
+        self.assertTrue(tracks.is_mov_proxy(proxy, [exr, proxy]))
+        self.assertFalse(tracks.is_mov_proxy(proxy, [_plate("bPlate", 100), proxy]))
+        self.assertEqual(["aPlate", None], _assign([exr, proxy], self.STACK))
+
+
+class OwnTrackTests(unittest.TestCase):
+    def test_named_track_with_a_letter(self):
+        stack = ["EditRef", "Denoised_aPlate", "aPlate"] + TOP
+        items = [_plate("aPlate", 100), _plate("denoised_aPlate", 100)]
+        self.assertEqual(["aPlate", "Denoised_aPlate"], _assign(items, stack))
+
+    def test_main_plate_without_letter_prefers_its_own_track(self):
+        self.assertEqual(["fgPlate"], _assign(
+            [_plate("FgPlate", 80)], ["EditRef", "bgPlate", "fgPlate"] + TOP))
+        self.assertEqual(["aPlate"], _assign([_plate("FgPlate", 80)], ["EditRef"] + TOP))
+
+    def test_exact_name_wins_over_other_case(self):
+        ref = {"kind": "mov", "name": SHOT + "_EditRef_v001", "frame_count": 90,
+               "track": "EditRef", "version_num": 1, "is_latest": True}
+        self.assertEqual(["EditRef"], _assign([ref], ["editRef", "EditRef", "aPlate"]))
+
+
+class UnknownLengthTests(unittest.TestCase):
+    def test_unknown_aplate_does_not_cut_nor_share(self):
+        items = [_plate("aPlate", None, kind="mov"), _plate("cbPlate", 17),
+                 _plate("witnessPlate", None, kind="mov")]
+        result = _assign(items, ["EditRef", "aPlate"] + TOP)
+        self.assertEqual(0, tracks.plate_capacity(items))
+        self.assertFalse([it for it in items if it.get("timeline_limit")])
+        self.assertEqual(3, len(set(result)))
+
+
+class RekeyTests(unittest.TestCase):
+    OLD = ["EditRef", "bPlate", "aPlate", "_comp_"]
+    NEW = ["EditRef", "cPlate", "bPlate", "aPlate", "_comp_"]
+
+    def test_follows_the_track_after_another_window_imported(self):
+        self.assertEqual("aPlate||3", tracks.rekey("aPlate||2", self.OLD, self.NEW))
+        self.assertEqual("cPlate||1", tracks.rekey("cPlate||new", self.OLD, self.NEW))
+
+    def test_undo_turns_it_back_into_a_suggestion(self):
+        self.assertEqual("cPlate||new", tracks.rekey("cPlate||1", self.NEW, self.OLD))
+        self.assertIsNone(tracks.rekey("_roto_||1", ["a", "_roto_"], self.OLD))
+
+    def test_repeated_names_keep_the_same_one(self):
+        old, new = ["aPlate", "x", "aPlate"], ["bPlate", "aPlate", "x", "aPlate"]
+        self.assertEqual("aPlate||1", tracks.rekey("aPlate||0", old, new))
+        self.assertEqual("aPlate||3", tracks.rekey("aPlate||2", old, new))
+
+
 if __name__ == "__main__":
     unittest.main()
