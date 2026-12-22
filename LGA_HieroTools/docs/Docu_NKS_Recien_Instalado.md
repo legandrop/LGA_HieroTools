@@ -98,13 +98,22 @@ la PC ocupada el frame server contesta tarde, y la interfaz se frena ese rato.
 de la interfaz. Un NKS que ya estaba abierto cuando se actualizó el pack no lo
 tiene hasta reiniciarlo.
 
-**Cómo se comprueba.** Después de abrir NKS,
-`LGA_HieroTools/logs/DebugPy_StatusBarUnblock.log` tiene que decir
-`instalado (pid N)`. Si dice que la barra no tiene la forma esperada, Foundry
-cambió la barra en esa versión de Nuke y el módulo no tocó nada: hay que
-revisarlo. Desde afuera, `Monitor_Pasivo/detectar_ticks.py` sobre el CSV de
-`monitor_proceso.py` cuenta los tirones; con el módulo cargado no debería
-quedar ninguno.
+**Cómo se comprueba.** En esa misma sesión, desde el Script Editor:
+
+    import hiero.ui; print(type(hiero.ui.mainStatusBar.frameServerInstance).__name__)
+
+Tiene que decir `FrameServerStatusProxy`. Si dice `FrameServer`, el módulo no
+está puesto en esa sesión.
+
+El log (`LGA_HieroTools/logs/DebugPy_StatusBarUnblock.log`) dice por qué. Es uno
+solo para todos los Nuke Studio que cargan el pack y cada sesión lo pisa al
+arrancar: mirar la fecha de la primera línea y el pid, que va en cada línea. De
+esa sesión tiene que haber un `instalado: ...` y, unos segundos después, `la
+barra de estado ya pide el estado por el intermediario`. Un `no instalado: ...`
+dice que Foundry cambió la barra en esa versión de Nuke y el módulo no tocó
+nada: hay que revisarlo. Desde afuera, `Monitor_Pasivo/detectar_ticks.py` sobre
+el CSV de `monitor_proceso.py` cuenta los tirones; con el módulo cargado no
+debería quedar ninguno.
 
 **Para comparar con y sin.** `LGA_HIEROTOOLS_STATUSBAR_UNBLOCK=0` en el entorno
 de ese lanzamiento deja la barra como viene.
@@ -182,23 +191,28 @@ que arrancar con:
 - `NUKE_DISABLE_FRAMESERVER=1`, para no lanzar el frame server de la PC. El
   frame server es uno solo, lo lanza el primer NKS que arranca y los demás se
   enganchan: si lo lanza la instancia de prueba y esa instancia se cierra de
-  golpe, los demás se quedan sin frame server hasta que uno lanza otro.
+  golpe, los demás se quedan sin frame server hasta que uno lanza otro;
+- `LGA_HIEROTOOLS_STATUSBAR_LOG=<otro archivo>`, para no pisar el log del
+  módulo de la barra de estado del NKS de trabajo, que es el que se mira para
+  saber si el arreglo del punto 2 está puesto.
 
-`+Building_Blocks/DevLink_Aparte/devlink_aparte.py` hace las tres cosas.
+`+Building_Blocks/DevLink_Aparte/devlink_aparte.py` hace las cuatro cosas.
 
 ## Al instalar una versión nueva de Nuke
 
 1. Abrir NKS, mirar el tilde del punto 1 y los dos archivos.
 2. Abrir un proyecto, pasar a otra aplicación y volver, mirando la memoria.
-3. Mirar `logs/DebugPy_StatusBarUnblock.log`: tiene que decir `instalado`.
+3. Comprobar el módulo de la barra de estado como dice el punto 2: la línea
+   del Script Editor tiene que decir `FrameServerStatusProxy`.
 4. Windows: si el segment heap ya quedó confirmado, agregar el valor del
    registro para el ejecutable nuevo.
 
 ## Referencias técnicas
 
 - `LGA_HieroTools/LGA_NKS_StatusBarUnblock.py`: `FrameServerStatusProxy`
-  (`isRunning()`), `install()`, `restore()`, `is_enabled()`, constante
-  `ENV_SWITCH` (`LGA_HIEROTOOLS_STATUSBAR_UNBLOCK`). Log:
+  (`isRunning()`), `install()`, `restore()`, `is_enabled()`, constantes
+  `ENV_SWITCH` (`LGA_HIEROTOOLS_STATUSBAR_UNBLOCK`) y `ENV_LOG`
+  (`LGA_HIEROTOOLS_STATUSBAR_LOG`). Log:
   `LGA_HieroTools/logs/DebugPy_StatusBarUnblock.log`.
   Import: `import LGA_NKS_StatusBarUnblock` (nombre pelado: así lo carga el
   arranque).

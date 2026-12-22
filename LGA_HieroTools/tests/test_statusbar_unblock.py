@@ -6,8 +6,9 @@ interfaz.
 Lo que tiene que seguir siendo cierto:
   - isRunning() del intermediario no espera nunca, tarde lo que tarde el
     frame server real, y hay una sola consulta real en curso por vez;
-  - informa lo que el real contesto (una excepcion cuenta como "no se llega"),
-    y sin un dato reciente informa "anda";
+  - informa lo que el real contesto (una excepcion cuenta como "no se llega").
+    Antes de la primera respuesta informa "anda"; despues, lo ultimo que se
+    supo, que no vence: un "no se llega" viejo no se vuelve "anda";
   - un pedido sin respuesta es "no se llega" solo si pasaron el tiempo Y los
     ticks: una pausa larga del hilo de la interfaz no muestra el boton de
     reiniciar el frame server;
@@ -16,9 +17,15 @@ Lo que tiene que seguir siendo cierto:
   - todo lo demas que la barra le pide al frame server llega al real
     (renderQueue, stop, start): el intermediario no tapa nada con nombres
     propios;
+  - stop() y start() esperan a la consulta en curso, no dejan arrancar otra
+    y olvidan lo que se sabia: lo que conteste una consulta de antes del
+    reinicio no vale;
+  - el aviso de cierre del hilo propio no se pierde, y restore() lo espera;
   - install() no anida intermediarios y restore() deja la barra como estaba;
-  - sin barra, o con una de otra forma, no se toca nada;
-  - LGA_HIEROTOOLS_STATUSBAR_UNBLOCK=0 lo apaga.
+  - sin barra, o con una de otra forma, no se toca nada, y queda anotado;
+  - un proceso sin interfaz no toca la barra ni el log;
+  - el log lleva el pid en cada linea y puede ir a otro archivo;
+  - LGA_HIEROTOOLS_STATUSBAR_UNBLOCK=0 lo apaga, y saca el que este puesto.
 
 El modulo importa hiero y el adapter de Qt: se carga con stubs, sin abrir el
 host.
@@ -55,6 +62,8 @@ class FakeFrameServer:
         self.renderQueue = types.SimpleNamespace(requestsInProgress=[])
         self.stopped = 0
         self.started = 0
+        self.in_flight_at_stop = []   # consultas en curso cuando llego cada stop()
+        self.in_flight_at_start = []
         self._lock = threading.Lock()
 
     def isRunning(self, timeout=1):
@@ -75,16 +84,18 @@ class FakeFrameServer:
                 self.in_flight -= 1
 
     def stop(self):
+        self.in_flight_at_stop.append(self.in_flight)
         self.stopped += 1
 
     def start(self):
+        self.in_flight_at_start.append(self.in_flight)
         self.started += 1
 
 
 class Session:
     """El modulo recien cargado, con el Hiero y el Qt falsos de una sesion."""
 
-    def __init__(self, log_dir):
+    def __init__(self, log_dir, core_app=None):
         self.window = object()   # lo que devuelve hiero.ui.mainWindow()
         self.single_shots = []   # (ms, callback) de QTimer.singleShot
         session = self
@@ -105,15 +116,16 @@ class Session:
         self.core.events = types.SimpleNamespace(
             registerInterest=lambda event, callback: self.interests.append((event, callback))
         )
+        self.core.env = {"VersionString": "NukeStudio 99.0v1"}
         self.ui = types.ModuleType("hiero.ui")
         self.ui.mainWindow = lambda: self.window
         hiero = types.ModuleType("hiero")
         hiero.core, hiero.ui = self.core, self.ui
 
         adapter = types.ModuleType("LGA_NKS_Shared.LGA_QtAdapter_HieroTools")
-        # Sin QCoreApplication al importar: el modulo no se autoarranca.
+        # Sin QCoreApplication al importar (core_app=None) el modulo no se autoarranca.
         adapter.QtCore = types.SimpleNamespace(
-            QTimer=Timer, QCoreApplication=types.SimpleNamespace(instance=lambda: None)
+            QTimer=Timer, QCoreApplication=types.SimpleNamespace(instance=lambda: core_app)
         )
         adapter.QtWidgets = types.SimpleNamespace(QApplication=Application)
 
@@ -176,6 +188,19 @@ class StatusBarUnblockTest(unittest.TestCase):
             env[self.s.module.ENV_SWITCH] = value
         return mock.patch.dict(os.environ, env, clear=True)
 
+    def _log(self):
+        """Lo que quedo en el log de la sesion; "" si nadie lo escribio."""
+        try:
+            with open(self.s.module.LOG_PATH, encoding="utf-8") as handle:
+                return handle.read()
+        except FileNotFoundError:
+            return ""
+
+    def _quiet(self):
+        """Espera a que el hilo propio no tenga nada en curso ni pendiente."""
+        time.sleep(0.05)
+        self.assertTrue(wait_until(lambda: self.server.in_flight == 0))
+
     # -- El intermediario ---------------------------------------------------
 
     def test_no_espera_aunque_el_frame_server_tarde(self):
@@ -226,15 +251,29 @@ class StatusBarUnblockTest(unittest.TestCase):
         self.assertTrue(wait_until(lambda: len(self.server.calls) == 1))
         self.assertEqual(self.server.calls, [0.7])
 
-    def test_sin_dato_reciente_informa_que_anda(self):
+    def test_antes_de_la_primera_respuesta_informa_que_anda(self):
+        self.server.gate = threading.Event()
+        self.server.answer = False
+        proxy = self._proxy()
+        self.assertTrue(proxy.isRunning(0.25))
+        self.assertTrue(proxy.isRunning(0.25))
+        self.server.gate.set()
+        self.assertTrue(wait_until(lambda: proxy.isRunning(0.25) is False))
+
+    def test_un_dato_viejo_no_se_vuelve_anda(self):
+        # Frame server caido y una pausa larga del hilo de la interfaz: en el
+        # tick de vuelta vale lo ultimo que se supo. Con un vencimiento, ese
+        # "no se llega" pasaba a "anda" y la barra escondia el boton de
+        # reiniciar con el frame server caido.
         proxy = self._proxy()
         self.server.answer = False
         proxy.isRunning(0.25)
-        self.assertTrue(wait_until(lambda: proxy._lga_queries >= 1))
-        # La barra estuvo parada (reinicio del frame server): el dato quedo viejo.
-        self.server.gate = threading.Event()
-        proxy._lga_answered_at = time.monotonic() - (self.s.module.STALE_S + 1.0)
-        self.assertTrue(proxy.isRunning(0.25))
+        self.assertTrue(wait_until(lambda: proxy.isRunning(0.25) is False))
+        self._quiet()
+        self.server.gate = threading.Event()   # no llega ningun dato nuevo
+        self.assertFalse(hasattr(self.s.module, "STALE_S"))
+        for _ in range(3):
+            self.assertFalse(proxy.isRunning(0.25))
         self.server.gate.set()
 
     def test_un_pedido_sin_respuesta_es_no_se_llega(self):
@@ -281,6 +320,92 @@ class StatusBarUnblockTest(unittest.TestCase):
         with self.assertRaises(AttributeError):
             proxy.no_existe
 
+    def test_borrar_un_atributo_llega_al_real(self):
+        # mock.patch.object sobre el intermediario pone el parche en el real
+        # (__setattr__) y lo saca con delattr: tiene que llegar al mismo lado.
+        self.server.renderTimeout = 5
+        proxy = self._proxy()
+        with mock.patch.object(proxy, "renderTimeout", 9):
+            self.assertEqual(self.server.renderTimeout, 9)
+        self.assertEqual(self.server.renderTimeout, 5)
+        self.assertEqual(proxy.renderTimeout, 5)
+
+    # -- Reiniciar el frame server desde la barra -----------------------------
+
+    def test_reiniciar_desde_la_barra_olvida_el_dato(self):
+        proxy = self._proxy()
+        self.server.answer = False
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: proxy.isRunning(0.25) is False))
+        self._quiet()
+        self.server.gate = threading.Event()   # el frame server nuevo todavia no contesto
+        proxy.stop()
+        proxy.start()
+        self.assertEqual((self.server.stopped, self.server.started), (1, 1))
+        # El "no se llega" era del frame server anterior: no se muestra de nuevo.
+        self.assertTrue(proxy.isRunning(0.25))
+        self.server.gate.set()
+        self.assertTrue(wait_until(lambda: proxy.isRunning(0.25) is False))
+
+    def test_stop_y_start_esperan_a_la_consulta_en_curso(self):
+        self.server.delay = 0.3
+        proxy = self._proxy()
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: self.server.in_flight == 1))
+        started = time.monotonic()
+        proxy.stop()
+        self.assertGreater(time.monotonic() - started, 0.1)
+        proxy.start()
+        self.assertEqual(self.server.in_flight_at_stop, [0])
+        self.assertEqual(self.server.in_flight_at_start, [0])
+
+    def test_stop_no_espera_para_siempre(self):
+        # Si la consulta en curso no termina, el reinicio sigue igual.
+        self.server.gate = threading.Event()
+        proxy = self._proxy(refresh_timeout=0.05)
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: self.server.in_flight == 1))
+        started = time.monotonic()
+        proxy.stop()
+        self.assertLess(time.monotonic() - started, 2.0)
+        self.assertEqual(self.server.in_flight_at_stop, [1])
+        self.server.gate.set()
+
+    def test_la_respuesta_de_antes_del_reinicio_no_vale(self):
+        self.server.gate = threading.Event()
+        self.server.answer = False
+        proxy = self._proxy(refresh_timeout=0.05)
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: self.server.in_flight == 1))
+        proxy.isRunning(0.25)                  # otro pedido, todavia sin consulta
+        proxy.stop()
+        self.server.gate.set()
+        self.assertTrue(wait_until(lambda: proxy._lga_queries == 1))
+        self._quiet()
+        self.assertFalse(proxy._lga_known)     # lo que contesto era de antes del reinicio
+        self.assertEqual(len(self.server.calls), 1)   # y el pedido viejo no arranco otra consulta
+        self.assertTrue(proxy.isRunning(0.25))
+        self.assertTrue(wait_until(lambda: proxy.isRunning(0.25) is False))
+
+    def test_el_aviso_de_cierre_no_se_pierde(self):
+        # El cierre llega justo cuando el hilo propio sale de la espera: si
+        # mirara _lga_quit antes de limpiar el aviso, lo borraria y quedaria
+        # esperando para siempre.
+        proxy = self._proxy()
+        fired = []
+
+        class Hooked(threading.Event):
+            def clear(inner):
+                if not fired:
+                    fired.append(True)
+                    proxy._lga_shutdown()
+                super().clear()
+
+        proxy._lga_wake = Hooked()
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: fired and not proxy._lga_thread.is_alive()))
+        self.assertEqual(self.server.calls, [])
+
     def test_no_tapa_nombres_del_frame_server(self):
         # Todo lo propio lleva el prefijo _lga_: un stop() o un start() propios
         # taparian los del frame server, que la barra llama al reiniciarlo.
@@ -306,6 +431,17 @@ class StatusBarUnblockTest(unittest.TestCase):
         self.assertIs(bar.frameServerInstance, self.server)
         self.assertTrue(wait_until(lambda: not proxy._lga_thread.is_alive()))
         self.assertFalse(self.s.module.restore())
+
+    def test_restore_espera_al_hilo_propio(self):
+        self.server.delay = 0.3
+        self.s.add_bar(self.server)
+        proxy = self.s.module.install()
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: self.server.in_flight == 1))
+        self.assertTrue(self.s.module.restore())
+        # Sin esperar nada mas: al volver ya no hay consulta en curso.
+        self.assertFalse(proxy._lga_thread.is_alive())
+        self.assertEqual(self.server.in_flight, 0)
 
     def test_reinstalar_no_anida_intermediarios(self):
         bar = self.s.add_bar(self.server)
@@ -396,6 +532,147 @@ class StatusBarUnblockTest(unittest.TestCase):
                     self.s.module._start_deferred()
                 self.proxies.append(bar.frameServerInstance)
                 self.assertTrue(getattr(bar.frameServerInstance, "_lga_statusbar_proxy", False))
+
+    def test_el_modulo_se_arranca_solo_al_importarlo(self):
+        other = Session(self.tmp, core_app=object())
+        try:
+            self.assertEqual(other.single_shots, [(0, other.module._start_deferred)])
+        finally:
+            other.close()
+        self.assertEqual(self.s.single_shots, [])   # sin QCoreApplication no
+
+    def test_un_proceso_sin_interfaz_no_toca_la_barra_ni_el_log(self):
+        bar = self.s.add_bar(self.server)
+        self.s.app = None
+        for value in (None, "0"):
+            with self._env(value):
+                self.s.module._start_deferred()
+        self.assertIs(bar.frameServerInstance, self.server)
+        self.assertEqual(self.s.single_shots, [])
+        self.assertEqual(self._log(), "")
+
+    def test_apagado_saca_el_intermediario_que_estaba_puesto(self):
+        # El modulo se recargo con la variable en 0 en una sesion que ya lo tenia.
+        bar = self.s.add_bar(self.server)
+        with self._env(None):
+            self.s.module._start_deferred()
+        self.assertTrue(getattr(bar.frameServerInstance, "_lga_statusbar_proxy", False))
+        with self._env("0"):
+            self.s.module._start_deferred()
+        self.assertIs(bar.frameServerInstance, self.server)
+        self.assertIn("se quito el intermediario", self._log())
+
+    # -- El log -----------------------------------------------------------------
+
+    def test_el_log_lleva_el_pid_en_cada_linea(self):
+        bar = self.s.add_bar(self.server)
+        with self._env(None):
+            self.s.module._start_deferred()
+        proxy = bar.frameServerInstance
+        self.proxies.append(proxy)
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: "ya pide el estado" in self._log()))
+        lines = self._log().splitlines()
+        mark = "pid {0}".format(os.getpid())
+        self.assertIn(mark, lines[0])
+        self.assertIn("NukeStudio 99.0v1", lines[0])
+        self.assertTrue(all("[{0}]".format(mark) in line for line in lines[1:]), lines)
+        self.assertTrue(any(" instalado: " in line for line in lines), lines)
+        self.assertTrue(any("frame server: contesta" in line for line in lines), lines)
+
+    def test_con_ventana_y_sin_barra_queda_anotado(self):
+        # Otra version de Nuke sin hiero.ui.mainStatusBar: el log no puede
+        # quedar diciendo "instalado" por la sesion anterior.
+        with open(self.s.module.LOG_PATH, "w", encoding="utf-8", newline="\n") as handle:
+            handle.write("Fecha: ayer\n[10:00:00] [pid 1] instalado: de otra sesion\n")
+        with self._env(None):
+            self.s.module._start_deferred(self.s.module.START_RETRIES)
+        self.assertIn("no instalado", self._log())
+        self.assertNotIn("de otra sesion", self._log())
+        self.assertEqual(self.s.single_shots, [])
+
+    def test_sin_ventana_no_escribe_el_log(self):
+        self.s.window = None
+        with self._env(None):
+            self.s.module._start_deferred(self.s.module.START_RETRIES)
+        self.assertEqual(self._log(), "")
+
+    def test_una_barra_de_otra_forma_queda_anotada(self):
+        self.s.add_bar(types.SimpleNamespace(renderQueue=None))
+        with self._env(None):
+            self.s.module._start_deferred()
+        self.assertIn("no instalado", self._log())
+
+    def test_el_cierre_queda_anotado(self):
+        bar = self.s.add_bar(self.server)
+        with self._env(None):
+            self.s.module._start_deferred()
+        self.s.interests[0][1](object())
+        self.assertIs(bar.frameServerInstance, self.server)
+        self.assertIn("kShutdown", self._log())
+
+    def test_el_log_puede_ir_a_otro_archivo(self):
+        module = self.s.module
+        other = os.path.join(self.tmp, "otro", "barra.log")
+        with mock.patch.dict(os.environ, {module.ENV_LOG: other}):
+            self.assertEqual(module._log_path(), other)
+        env = {k: v for k, v in os.environ.items() if k != module.ENV_LOG}
+        with mock.patch.dict(os.environ, env, clear=True):
+            self.assertEqual(
+                os.path.normpath(module._log_path()),
+                os.path.normpath(str(ROOT / "logs" / "DebugPy_StatusBarUnblock.log")),
+            )
+
+    def test_anota_la_primera_respuesta_los_cambios_y_el_error(self):
+        lines = []
+        proxy = self._proxy(log=lines.append)
+
+        def seen(text):
+            proxy.isRunning(0.25)
+            return any(text in line for line in lines)
+
+        self.assertTrue(wait_until(lambda: seen("frame server: contesta")))
+        self.assertTrue(wait_until(lambda: seen("ya pide el estado por el intermediario")))
+        self.server.answer = False
+        self.assertTrue(wait_until(lambda: seen("frame server: no contesta")))
+        self.assertTrue(any("sin agotar la espera" in line for line in lines), lines)
+        self.server.answer = True
+        self.assertTrue(wait_until(lambda: seen("volvio a contestar")))
+        self.server.error = RuntimeError("sin contexto")
+        self.assertTrue(wait_until(lambda: seen("RuntimeError: sin contexto")))
+        # Sin cambios no se repite: una linea por cada cambio de estado.
+        before = len(lines)
+        for _ in range(5):
+            proxy.isRunning(0.25)
+        self._quiet()
+        self.assertEqual(len(lines), before)
+
+    def test_resumen_de_respuestas_lentas(self):
+        lines = []
+        self.server.delay = self.s.module.SLOW_REPLY_S + 0.05
+        proxy = self._proxy(log=lines.append)
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: proxy._lga_queries >= 1))
+        self._quiet()
+        self.assertFalse(any("respuestas lentas" in line for line in lines))
+        proxy._lga_summary_at = time.monotonic() - self.s.module.SUMMARY_EVERY_S - 1.0
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: any("respuestas lentas en el ultimo minuto: 2" in line for line in lines)), lines)
+
+    def test_un_fallo_al_anotar_no_mata_el_hilo(self):
+        lines = []
+
+        def broken(message):
+            lines.append(message)
+            if message.startswith("frame server"):
+                raise OSError("disco lleno")
+
+        proxy = self._proxy(log=broken)
+        proxy.isRunning(0.25)
+        self.assertTrue(wait_until(lambda: any("Error anotando" in line for line in lines)))
+        self.server.answer = False
+        self.assertTrue(wait_until(lambda: proxy.isRunning(0.25) is False))
+        self.assertTrue(proxy._lga_thread.is_alive())
 
 
 if __name__ == "__main__":

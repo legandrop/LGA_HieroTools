@@ -277,25 +277,49 @@ compilaciones reales sí.
 `FrameServerStatusProxy`. Su `isRunning()` contesta al instante con lo último
 que se supo y deja pedida una consulta nueva, que corre en un hilo propio
 (`_lga_loop()`), de a una por vez y con 1 s de espera. Todo lo demás que la
-barra le pide —la cola de renders, `stop()` y `start()` al reiniciarlo— pasa
-derecho al frame server real. No toca el módulo del host, ni el timer de la
-barra, ni el frame server que usan los renders y los exports.
+barra le pide —la cola de renders, `stop()` y `start()` al reiniciarlo— llega
+al frame server real. No toca el módulo del host, ni el timer de la barra, ni
+el frame server que usan los renders y los exports.
 
-- El botón de reiniciar el frame server aparece igual que antes cuando no
-  contesta. Sin un dato de los últimos 3 s el intermediario informa «anda», y
-  da un «no se llega» sin haberlo comprobado sólo si un pedido lleva 5 s y 5
-  ticks de la barra sin respuesta: con una sola de las dos condiciones, una
-  pausa larga del hilo de la interfaz (abrir un proyecto) mostraría el botón
-  por error.
-- `restore()` deja la barra como estaba y corre en `kShutdown`, para que el
-  hilo propio no quede consultando mientras el host cierra el frame server.
-- Sin barra de estado, o con una que no tiene la forma esperada (otra versión
-  de Nuke), no cambia nada y lo anota en su log.
+- **Lo último que se supo no vence** (v1.01). El intermediario informa «anda»
+  sin haberlo comprobado sólo mientras todavía no hay ninguna respuesta: recién
+  instalado, y después de que la barra reinicia el frame server (`stop()` y
+  `start()` por el intermediario olvidan el dato, `_lga_forget()`). La v1.00
+  descartaba un dato de más de 3 s y contestaba «anda»: con el frame server
+  caído, después de cada pausa de la interfaz de más de 3 s —abrir un
+  proyecto— la barra mostraba OK y escondía el botón de reiniciar uno o dos
+  ticks, y con los ticks espaciados más de 4 s lo mostraba siempre.
+- Da un «no se llega» sin haberlo comprobado sólo si un pedido lleva 5 s y 5
+  ticks de la barra sin respuesta del hilo propio: con una sola de las dos
+  condiciones, una pausa larga del hilo de la interfaz mostraría el botón por
+  error.
+- **Reiniciar el frame server desde la barra** (v1.01). `stop()` y `start()`
+  pasan por `_lga_guard()`: esperan a que termine la consulta en curso (como
+  mucho 1,5 s), corren con `_lga_query_lock` tomado para que no arranque otra,
+  y lo que conteste una consulta de antes del reinicio se descarta. El frame
+  server real nunca ve una consulta del módulo en el medio de un reinicio. Sin
+  eso tampoco se cuelga nada: está medido más abajo.
+- `restore()` deja la barra como estaba y espera al hilo propio (hasta 1,5 s).
+  Corre en `kShutdown`, para que no quede una consulta en curso cuando el host
+  cierra el frame server.
+- Sin barra de estado después de 30 s, o con una que no tiene la forma
+  esperada (otra versión de Nuke), no cambia nada y lo anota en su log
+  (`no instalado: ...`). Un proceso sin interfaz no toca ni la barra ni el log.
 - `LGA_HIEROTOOLS_STATUSBAR_UNBLOCK=0` en el entorno lo apaga, para comparar.
-- `logs/DebugPy_StatusBarUnblock.log` (se pisa en cada sesión) anota cuándo el
-  frame server deja de contestar o vuelve, y por minuto cuántas respuestas
-  tardaron más de 100 ms: es la forma de saber, desde adentro, cuánto habría
-  frenado la barra original.
+  Si el módulo se recarga así en una sesión que ya lo tenía, saca el que
+  estaba.
+- `logs/DebugPy_StatusBarUnblock.log` es uno por pack: cada sesión con ventana
+  lo pisa al arrancar y **cada línea lleva el pid**, porque con dos Nuke Studio
+  abiertos escriben los dos. Anota la instalación, el primer pedido de la
+  barra, cuándo el frame server deja de contestar o vuelve y por qué (agotó la
+  espera, volvió sin esperar, o el error), los reinicios, y por minuto cuántas
+  respuestas tardaron más de 100 ms: es la forma de saber, desde adentro,
+  cuánto habría frenado la barra original. `LGA_HIEROTOOLS_STATUSBAR_LOG` lo
+  manda a otro archivo: las instancias aparte lo usan desde
+  `devlink_aparte.py v1.09`
+  (`DevLink_Aparte/logs/DebugPy_StatusBarUnblock_<destino>.log`) para no pisar
+  el de la sesión de trabajo. Con la v1.00 lo pisaban, y como arrancan sin
+  frame server dejaban escrito un «no contesta» que no era de nadie.
 
 Medido en una instancia aparte con el frame server inalcanzable (la dirección
 cambiada sólo adentro de ese proceso):
@@ -308,6 +332,52 @@ cambiada sólo adentro de ese proceso):
 
 Un NKS que ya estaba abierto cuando se actualizó el pack no tiene el módulo
 hasta reiniciarlo.
+
+**Lo que la barra muestra distinto de la original**, sabido y aceptado:
+
+- Uno o dos ticks de atraso en los dos sentidos: el tick devuelve el dato
+  anterior y pide el nuevo.
+- El primer tick después de instalar o de reiniciar el frame server dice «anda»
+  sin saberlo. Si el reinicio falló, el botón vuelve dos o tres ticks después
+  de que la barra retoma el monitoreo (medido: 3 s). En una sesión cuyo frame
+  server nunca arrancó, ese primer tick deja además el tooltip «Nuke Frame
+  Server is reachable»: el host lo pone con el OK y no lo saca nunca. Pedir la
+  primera consulta al instalar no sirve: al abrir Nuke Studio el frame server
+  todavía está arrancando, y ese «no se llega» mostraría el botón en cada
+  arranque.
+- Un frame server que contesta en 300 a 900 ms es «no se llega» para la barra
+  original, que espera 250 ms, y «anda» con el módulo, que espera 1 s (el
+  default del host para `isServerRunning()`).
+
+**Reiniciar con una consulta en vuelo, medido**
+(`+Building_Blocks/explore_zmq_term_en_vuelo.py`, NKS 17.0v4, pyzmq 19.0.2,
+libzmq 4.3.5). `FrameServer.stop()` termina con `context.term()`, que espera a
+que se cierren los sockets del contexto. Con la barra original la consulta ya
+terminó; con el módulo puede estar en vuelo en otro hilo.
+
+| Destino de la consulta | `term()` con la barra original | `term()` con una consulta en vuelo |
+|---|---|---|
+| Escucha y no contesta | 0,0 s | 0,0 s |
+| Nadie escucha | 1,0 s | 1,0 s |
+
+Igual con `term()` llamado desde el hilo de la interfaz. La consulta en vuelo
+recibe `ContextTerminated` en el acto, `getStatus()` anota un `ERROR ...
+getStatus` con traceback en la terminal de Nuke y cierra su socket. El segundo
+de espera es el `LINGER` de 1000 ms que `foundry/zmq/__init__.py` le pone a todo
+`Context`, no el módulo. Y el logger del frame server
+(`foundry/frameserver/log.py`) escribe al stderr original del proceso, no al
+redirector de Nuke: no necesita al hilo de la interfaz. O sea: una consulta
+propia en vuelo no cuelga ni demora el reinicio, y `_lga_guard()` la espera
+para no dejar ese error en la terminal.
+
+Visto en la barra real de NKS 16.0v4 y 17.0v4, con un frame server falso detrás
+del intermediario (el de la PC no se toca): `stop()` y `start()` llegaron sin
+consulta en vuelo, esperando hasta 0,7 s; con el falso caído y una pausa de 5 s
+del hilo de la interfaz, el botón de reiniciar no parpadeó.
+
+**No probado:** un reinicio del frame server REAL con el módulo. Hace falta una
+instancia con frame server propio (`--con-frameserver`), que no se lanza con
+otro Nuke Studio abierto.
 
 **Las instancias de prueba arrancan sin frame server.** El frame server que
 lanza una instancia aparte queda adentro de su Job object de Windows y muere
@@ -341,7 +411,24 @@ Lo que costó, para no repetirlo:
   PC, y los renders de quien esté trabajando pasan por ahí.
 - **El intermediario no puede tener métodos con nombres comunes.** Un `stop()`
   propio taparía el del frame server, que la barra llama al reiniciarlo. Todo
-  lo propio lleva el prefijo `_lga_`.
+  lo propio lleva el prefijo `_lga_`. Lo que hace falta interceptar de `stop()`
+  y `start()` va por `__getattr__` (`_lga_guard()`).
+- **Un dato con vencimiento miente.** «Si es viejo, digo que anda» parecía
+  inofensivo y escondía el botón de reiniciar justo con el frame server caído.
+  Lo que hacía falta era otra cosa: saber cuándo lo que se sabía dejó de valer
+  (un reinicio), no cuánto tiempo pasó.
+- **`time.monotonic()` avanza de a unos 16 ms en el Python de Nuke en
+  Windows.** Una respuesta de 2 ms salía anotada como 0. La consulta se mide
+  con `time.perf_counter()`.
+- **`kShutdown` sale después del cartel «Do you really want to quit?» y justo
+  antes de `QCoreApplication::exit()`**, en la misma función del host
+  (`studio-16.0.4.dll` y `studio-17.0.4.dll`, leído del binario; no visto en
+  vivo). Si una sesión siguiera después de un `kShutdown`, el log lo diría:
+  queda la línea `kShutdown: la barra vuelve a su frame server original`.
+- **Las 23 pruebas de la v1.00 pasaban con el módulo roto**: sin arrancarse al
+  importarlo, sin escribir el log y con el resumen por minuto apagado. Las de
+  la v1.01 se corrieron contra 22 copias del módulo con un defecto cada una, y
+  cada defecto hace fallar alguna.
 
 ## Lo que sumaba el pack (2026-12-22)
 
@@ -484,8 +571,9 @@ Dos trampas de medición que costaron tiempo:
 6. **Los tirones de la barra de estado**, sin tocar el NKS de Lega:
    `Monitor_Pasivo/detectar_ticks.py <csv>` cuenta por tramo los segundos con la
    firma del tick lento y cuánta interfaz frenada suman. Con el módulo del pack
-   cargado no debería quedar ninguno; si quedan, mirar
-   `logs/DebugPy_StatusBarUnblock.log` de esa sesión. Para saber si la PC hace
+   cargado no debería quedar ninguno; si quedan, mirar en
+   `logs/DebugPy_StatusBarUnblock.log` las líneas con el pid de esa sesión (el
+   archivo es de la última sesión con ventana que arrancó). Para saber si la PC hace
    contestar tarde a un servidor de prioridad baja, `Monitor_Pasivo/sonda_loopback.py`
    (las dos variantes a la vez), y para ver qué procesadores estaban ocupados,
    `Monitor_Pasivo/cpu_grupos.py`.
@@ -799,11 +887,13 @@ Lo del 2026-12-22:
   Import: `from LGA_NKS_Shared.LGA_NKS_ProcessStats import python_thread_count`.
   Lo usa `_process_counts()` de `LGA_NKS_Flow_Pull.py` para el historial.
 - `LGA_HieroTools/LGA_NKS_StatusBarUnblock.py`: `FrameServerStatusProxy`
-  (`isRunning()`, `_lga_loop()`, `_lga_note()`, `_lga_shutdown()`), `install()`,
-  `restore()`, `is_enabled()`, `_start_deferred()`, `_register_shutdown()`,
-  `_on_shutdown()`, constante `ENV_SWITCH`.
+  (`isRunning()`, `_lga_guard()`, `_lga_forget()`, `_lga_loop()`, `_lga_note()`,
+  `_lga_why()`, `_lga_shutdown()`), `install()`, `restore()`, `_take_out()`,
+  `is_enabled()`, `_start_deferred()`, `_gui_app()`, `_main_window()`,
+  `_register_shutdown()`, `_on_shutdown()`, `_log_path()`, constantes
+  `ENV_SWITCH`, `ENV_LOG` y `GUARDED`.
   Import: `import LGA_NKS_StatusBarUnblock` (nombre pelado: así lo carga el
-  arranque).
+  arranque). Pruebas: `LGA_HieroTools/tests/test_statusbar_unblock.py`.
 - `LGA_HieroTools_Startup.py`: lista `MODULES`, que se recorre con
   `importlib.import_module()` y carga el módulo anterior.
 - Del host, sin tocar: `hiero/ui/FnStatusBar.py` (`updateStatusBar()`,
@@ -812,8 +902,15 @@ Lo del 2026-12-22:
   (`isFrameServerEnabled()`, `startServerIfEnabled()`);
   `hiero/ui/nuke_bridge/FnNsFrameServer.py` (`startServer()`, `stopServer()`,
   `isServerRunning()`); `foundry/frameserver/nuke/frameserver.py`
-  (`FrameServer.start()`, `FrameServer.getStatus()`, `FrameServer.isRunning()`,
-  `FrameServer.CLIENT_URL`, `FrameServerSingleProcessConnection.attachToServer()`).
+  (`FrameServer.start()`, `FrameServer.stop()`, `FrameServer.getStatus()`,
+  `FrameServer.isRunning()`, `FrameServer.CLIENT_URL`,
+  `FrameServerSingleProcessConnection.attachToServer()`);
+  `foundry/zmq/__init__.py` (el `LINGER` de 1000 ms de todo `Context`);
+  `foundry/frameserver/log.py` (`getLogger()`, el `StreamHandler` a stderr).
+- `LGA_HieroTools/+Building_Blocks/explore_zmq_term_en_vuelo.py`: `run()`,
+  `run_hilo_de_interfaz()`, `consulta()`.
+- `LGA_HieroTools/+Building_Blocks/DevLink_Aparte/devlink_aparte.py`:
+  `bloque_entorno()`, constantes `ENV_SIN_FRAMESERVER` y `ENV_LOG_BARRA`.
 - `LGA_HieroTools/+Building_Blocks/Monitor_Pasivo/`: `monitor_proceso.py`,
   `monitor_sistema.py`, `analizar_cache_fondo.py`, `detectar_guardados.py`
   (`buscar_guardados()`), `resumen_latencia.py` (`por_tramos()`, `alrededor()`),
