@@ -11,7 +11,7 @@ ____________________________________________________________________
   La regla (la misma que usa FileManager S3):
     1. Si en la PC hay una sola de las dos apps, es ésa.
     2. Si están las dos, la que tiene el proyecto en su base local.
-    3. Si lo tienen las dos, la que le tiene un bucket cargado.
+    3. Si está en las dos o en ninguna, la única que le tiene un bucket cargado.
     4. Si no se puede saber, no se escribe nada y se avisa (`certain` False).
 
   Por qué hace falta un alcance por hilo: los ids de tasks y shots se repiten
@@ -306,34 +306,37 @@ def _resolve_client(key):
 
     if not key:
         return answer(PIPESYNC, "Could not tell which project this clip belongs to.")
-    # Una base que no se pudo leer cuenta como que podría tenerlo.
-    owners = [
-        app for app in (pipesync, shotsync) if app.projects is None or key in app.projects
-    ]
-    if not owners:
-        return answer(
-            PIPESYNC,
-            "%s is not in PipeSync Client or in ShotSync Client on this computer. "
-            "Sync the app that has it and try again." % key,
-        )
-    unread = [app.label for app in owners if app.projects is None]
-    if len(owners) == 2 or unread:
-        with_bucket = [app for app in owners if key in _projects_with_bucket(app)]
-        if len(with_bucket) == 1:
-            owners = with_bucket
-        elif unread:
+
+    def has_bucket(app):
+        return key in _projects_with_bucket(app)
+
+    in_pipesync, in_shotsync = (key in (app.projects or ()) for app in (pipesync, shotsync))
+    # Una base que no se pudo leer podría tenerlo. Alcanza para dudar si nadie más
+    # lo tiene, o si esa app además le cargó un bucket.
+    for app, other_has_it in ((shotsync, in_pipesync), (pipesync, in_shotsync)):
+        if app.projects is None and (not other_has_it or has_bucket(app)):
             return answer(
                 PIPESYNC,
                 "Could not read the local database of %s, so it is not clear which "
-                "app has %s. Try again in a moment." % (" and ".join(unread), key),
+                "app has %s. Try again in a moment." % (app.label, key),
             )
-        else:
-            return answer(
-                PIPESYNC,
-                "%s is in both PipeSync Client and ShotSync Client, so it is not "
-                "clear which one it belongs to." % key,
-            )
-    return answer(owners[0].backend)
+    if in_pipesync != in_shotsync:
+        return answer(SHOTSYNC if in_shotsync else PIPESYNC)
+    # En las dos o en ninguna: la única que le cargó un bucket.
+    with_bucket = [app for app in (pipesync, shotsync) if has_bucket(app)]
+    if len(with_bucket) == 1:
+        return answer(with_bucket[0].backend)
+    if in_shotsync or with_bucket:
+        return answer(
+            PIPESYNC,
+            "%s is in both PipeSync Client and ShotSync Client, so it is not "
+            "clear which one it belongs to." % key,
+        )
+    return answer(
+        PIPESYNC,
+        "%s is not in PipeSync Client or in ShotSync Client on this computer. "
+        "Sync the app that has it and try again." % key,
+    )
 
 
 def resolve_project_backend(project_name):

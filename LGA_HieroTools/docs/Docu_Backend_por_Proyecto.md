@@ -22,7 +22,7 @@ La aplica `resolve_project_backend()`, y es la misma que usa FileManagerS3:
 
 1. Si en la PC hay una sola de las dos apps client, es ésa.
 2. Si están las dos, la que tiene el proyecto en su base local.
-3. Si lo tienen las dos, la que le tiene un bucket cargado
+3. Si está en las dos o en ninguna, la única que le tiene un bucket cargado
    (`Wasabi.ProjectBucketOverrides` del perfil).
 4. Si no se puede saber, **no se escribe nada y se avisa** con el motivo.
 
@@ -32,8 +32,9 @@ instalación conocidas. En Windows la base client vive en `cacheClient`, al lado
 ejecutable; por eso en client hay que llamar a la ShotSync registrada como client y no
 a la del estudio.
 
-Una base que existe pero no se pudo leer cuenta como que podría tener el proyecto. Una
-app recién instalada, sin su primer sync, cuenta como que no tiene ninguno.
+Una base que existe pero no se pudo leer podría tener el proyecto: hay duda si la otra app
+no lo tiene, o si la ilegible le tiene un bucket cargado. Una app recién instalada, sin su
+primer sync, cuenta como que no tiene ninguno.
 
 ## El alcance por hilo
 

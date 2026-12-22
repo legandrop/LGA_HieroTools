@@ -117,6 +117,21 @@ class LasDosApps(ClientPcTest):
         self.assertFalse(target.certain)
         self.assertIn("in both", target.reason)
 
+    def test_en_ninguna_manda_la_que_le_tiene_bucket(self):
+        # La regla de FileManagerS3: las dos apps tienen que decidir lo mismo.
+        self.pc.write_config(
+            SHOTSYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJZ": "projz-client"}}}
+        )
+        self.pc.refresh()
+        self.assertEqual(pb.resolve_project_backend("PROJZ")[2:4], ("shotsync", True))
+        self.pc.write_config(
+            PIPESYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJZ": "otro"}}}
+        )
+        self.pc.refresh()
+        target = pb.resolve_project_backend("PROJZ")
+        self.assertFalse(target.certain)
+        self.assertIn("in both", target.reason)
+
     def test_un_sync_nuevo_se_ve_sin_reiniciar(self):
         con = sqlite3.connect(str(self.pc.db_path(SHOTSYNC)))
         con.execute("INSERT INTO projects (project_name) VALUES ('PROJC')")
@@ -134,6 +149,14 @@ class LasDosApps(ClientPcTest):
         target = pb.resolve_project_backend("PROJZ")
         self.assertFalse(target.certain)
         self.assertIn("Could not read the local database of ShotSync Client", target.reason)
+        # Alcanza con que PipeSync lo tenga, aunque ninguna le haya cargado un bucket.
+        self.pc.write_config(PIPESYNC, {})
+        self.pc.refresh()
+        self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
+        # Con un bucket cargado del lado que no se puede leer, ya no se sabe.
+        self.pc.write_config(SHOTSYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJA": "x"}}})
+        self.pc.refresh()
+        self.assertFalse(pb.resolve_project_backend("PROJA").certain)
 
     def test_shotsync_sin_su_primer_sync_no_deja_en_duda_a_los_demas(self):
         path = self.pc.db_path(SHOTSYNC)
@@ -142,7 +165,9 @@ class LasDosApps(ClientPcTest):
         path.write_bytes(b"")
         self.pc.refresh()
         self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
-        self.assertFalse(pb.resolve_project_backend("PROJB").certain)
+        self.assertFalse(pb.resolve_project_backend("PROJZ").certain)
+        # PROJB todavia no esta en ninguna base, pero ShotSync le tiene el bucket cargado.
+        self.assertEqual(pb.resolve_project_backend("PROJB")[2:4], ("shotsync", True))
 
     def test_el_alcance_es_del_hilo_y_el_worker_entra_con_su_eleccion(self):
         seen = {}
