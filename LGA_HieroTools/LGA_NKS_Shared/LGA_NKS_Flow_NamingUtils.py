@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_NamingUtils v1.22 | Lega
+  LGA_NKS_Flow_NamingUtils v1.23 | Lega
 
   Utilidades para detectar y extraer información de nombres de archivos/shots
   Compatible con estos sistemas de nomenclatura:
@@ -11,6 +11,8 @@ ____________________________________________________________________
     (PROYECTO_SEQ_SHOT_VENDOR), donde VENDOR sale de la DB de PipeSync.
   Si el ultimo bloque antes de la version es una task registrada o un plate
   (aPlate, bPlate...), el shot es todo lo anterior y no se cuentan bloques.
+  Si en ese proyecto el vendor lo llevan los archivos pero no los shots, el shot
+  es lo que esta antes del vendor (PROJB_010_020_VEN_comp -> PROJB_010_020).
 
   Usado por runtime activo:
   - LGA_NKS_Flow_Panel.py
@@ -40,6 +42,10 @@ ____________________________________________________________________
   - LGA_NKS_Review_Panel_py/LGA_NKS_CompareEXR_to_aPlate.py
   - LGA_NKS_Edit_Panel_py/LGA_NKS_CreateV000.py
 
+  v1.23: Proyectos donde el vendor esta en los renders y no en el shot: el shot
+         code se corta antes del vendor. Cual es el caso lo dicen los shots de
+         la base (Vendors_Config.shot_name_carries_vendor), porque el nombre
+         del archivo es igual en los dos tipos de proyecto.
   v1.22: El shot code se ancla en el ultimo bloque cuando es una task
          registrada (comp, roto, cleanup, cg y sus aliases) o un plate: el shot
          es todo lo anterior, tenga la descripcion uno o dos bloques. Se saca
@@ -292,9 +298,61 @@ def _is_known_vendor_code(block, project_name):
         return False
 
 
+def _vendor_is_in_shot_name(shot_codes):
+    """False solo si se sabe que en ese proyecto el shot no lleva el vendor.
+
+    `shot_codes` son los nombres con vendor posibles para ese archivo. El import
+    es tolerante por lo mismo que en _get_vendor_lookup: si no se puede saber,
+    el vendor queda en el nombre.
+    """
+    try:
+        try:
+            from LGA_NKS_Vendors_Config import shot_name_carries_vendor
+        except ImportError:
+            from LGA_NKS_Shared.LGA_NKS_Vendors_Config import shot_name_carries_vendor
+        return shot_name_carries_vendor(shot_codes, (INTERNAL_VENDOR_TOKEN,))
+    except Exception:
+        return True
+
+
+def _find_vendor_outside_shot(core_parts, shot_parts):
+    """Posicion del vendor si es solo del archivo, o None si es del shot o no hay.
+
+    Se busca en cualquier bloque despues de PROYECTO_SEQ_SHOT, porque un shot
+    con descripcion lo lleva al final (PROJB_010_020_Desc_VEN_comp). Solo en
+    mayusculas, para no cortar en una palabra de la descripcion.
+    """
+    for index in range(_base_block_count(core_parts), len(core_parts)):
+        block = core_parts[index]
+        if not block.isupper() or not _is_known_vendor_code(block, core_parts[0]):
+            continue
+        candidates = ["_".join(core_parts[: index + 1]), "_".join(shot_parts)]
+        return None if _vendor_is_in_shot_name(candidates) else index
+    return None
+
+
 def _analyze_shotname(base_name):
     """
-    Separa el nombre base en shot y task. Retorna:
+    Separa el nombre base en shot y task, sin el vendor si no es del shot.
+    Retorna lo mismo que _split_shotname().
+    """
+    shot_parts, task, base_count = _split_shotname(base_name)
+    core_parts = _strip_version_suffix((base_name or "").split("_"))
+    index = _find_vendor_outside_shot(core_parts, shot_parts)
+    if index is None:
+        return shot_parts, task, base_count
+
+    rest = core_parts[index + 1:]
+    if not rest:
+        task = None
+    else:
+        task = rest[-1] if _is_anchor_token(rest[-1]) else rest[0]
+    return core_parts[:index], task, _base_block_count(core_parts)
+
+
+def _split_shotname(base_name):
+    """
+    Separa el nombre base en shot y task, con el vendor en el shot. Retorna:
     (shot_parts, task_block | None, base_count)
 
     base_count son los bloques del shot sin descripcion (3, o 4 con vendor).
@@ -452,7 +510,10 @@ def is_shot_folder_name(segment, project_name=None):
     if "_" in segment:
         cuerpo, _, ultimo = segment.rpartition("_")
         if _is_known_vendor_code(ultimo, project_name or cuerpo.split("_")[0]):
-            return bool(_SHOT_FOLDER_RE.match(cuerpo))
+            # Donde el shot no lleva vendor, esta no es la carpeta del shot.
+            return bool(_SHOT_FOLDER_RE.match(cuerpo)) and _vendor_is_in_shot_name(
+                [segment]
+            )
 
     return False
 

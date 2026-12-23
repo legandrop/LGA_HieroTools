@@ -165,8 +165,49 @@ resuelve `PROJA_1013_0800_VEN` igual, aunque `extract_vendor_token()` siga
 sin devolver el vendor (el acceso de vendor depende de la DB, no del ancla).
 
 ### Uso en Flow/ShotGrid (Vendor)
-- **Shot Code:** incluye el bloque del vendor (ej: `PROJA_1013_0800_VEN`)
+- **Shot Code:** incluye el bloque del vendor (ej: `PROJA_1013_0800_VEN`), salvo
+  en los proyectos donde solo lo llevan los renders (sección siguiente)
 - **Task:** el bloque que sigue al vendor (ej: `comp`)
+
+### Proyectos donde el vendor va en los renders y no en el shot
+
+No todos los proyectos llevan el vendor en el nombre del shot. En algunos el shot
+es `PROJD_010_020` y sus renders, `PROJD_010_020_VEN_comp_v001`. El nombre del
+archivo es igual al de un proyecto que sí lo lleva, así que del archivo solo no
+se puede saber.
+
+Lo dicen los shots que ya están en la base local (`pipesync_stats.db`, tabla
+`shots`, de la app con la que se trabaja). `shot_name_carries_vendor()` contesta,
+en este orden:
+
+1. El shot existe con el vendor en el nombre: lo lleva.
+2. Al menos la mitad de los shots con el mismo primer bloque tienen un vendor en
+   la cuarta posición: ese proyecto lo lleva. Vale también para un shot que
+   todavía no bajó a la base.
+3. Menos de la mitad: no lo lleva, y el shot es lo que está antes del vendor.
+4. No hay shots de donde aprender: queda en el nombre, como antes.
+
+Que exista el shot sin vendor no alcanza para cortar: hay proyectos con el vendor
+en el nombre donde conviven `PROJA_010_010` y `PROJA_010_010_VEN`.
+
+Para que un bloque se tome por vendor tiene que estar en mayúsculas y ser uno
+conocido: de `vendors[]` del proyecto, `SUP`, o `STUDIO_VENDOR_CODE` en contexto
+studio. Ese último se reconoce siempre porque en studio los renders llevan el
+código propio aunque el proyecto no tenga ningún vendor cargado.
+
+**Por qué no se usa la opción `vendor_in_shot_name` de ShotSync:** existe por
+proyecto en el servidor, pero no llega a la base local, y puede estar apagada en
+un proyecto cuyos shots se trajeron ya con el vendor en el nombre.
+
+`extract_vendor_token()` sigue devolviendo el vendor del archivo en los dos casos.
+Una carpeta con vendor no cuenta como la del shot en un proyecto que no lo lleva
+(`is_shot_folder_name()`).
+
+Referencias: `LGA_NKS_Shared/LGA_NKS_Vendors_Config.py`
+(`shot_name_carries_vendor()`, `is_vendor_code()`, `STUDIO_VENDOR_CODE`) y
+`LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py` (`_find_vendor_outside_shot()`,
+`_analyze_shotname()`, `_split_shotname()`). Prueba:
+`LGA_NKS_Shared/tests/test_vendor_naming.py`.
 
 ### Token interno SUP
 
@@ -225,7 +266,8 @@ if len(parts) >= 5:
 
 **Principio:** Primero se mira el último bloque antes de la versión. Si se lo
 reconoce, el shot es todo lo anterior. Solo si no se lo reconoce se cuentan
-bloques. Todo vive en `_analyze_shotname()`.
+bloques. Eso vive en `_split_shotname()`; `_analyze_shotname()` le saca después el
+vendor si en ese proyecto no es parte del shot.
 
 **Lógica:**
 ```

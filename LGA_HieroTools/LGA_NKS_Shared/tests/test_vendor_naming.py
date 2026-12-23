@@ -33,8 +33,11 @@ def _expect(condition, message):
         raise AssertionError(message)
 
 
-def _build_db(db_path, proyectos):
-    """proyectos: {nombre: [vendor, ...] | None}. None = proyecto sin settings."""
+def _build_db(db_path, proyectos, shots=None):
+    """proyectos: {nombre: [vendor, ...] | None}. None = proyecto sin settings.
+
+    shots: codigos de shot, o None para una base sin la tabla.
+    """
     conn = sqlite3.connect(db_path)
     conn.execute("CREATE TABLE projects (id INTEGER PRIMARY KEY, project_name TEXT)")
     conn.execute(
@@ -46,6 +49,9 @@ def _build_db(db_path, proyectos):
             continue
         envelope = json.dumps({"project_color": "#112233", "vendors": vendors})
         conn.execute("INSERT INTO project_settings_cache VALUES (?, ?)", (idx, envelope))
+    if shots is not None:
+        conn.execute("CREATE TABLE shots (id INTEGER PRIMARY KEY, code TEXT)")
+        conn.executemany("INSERT INTO shots (code) VALUES (?)", [(s,) for s in shots])
     conn.commit()
     conn.close()
 
@@ -279,6 +285,92 @@ def _check_imports_flow_s3_panel():
                     )
 
 
+def _check_vendor_solo_en_archivos(tmp):
+    """El vendor va en los renders de los dos proyectos, pero en PROJD no es del shot."""
+    db_path = os.path.join(tmp, "con_shots.db")
+    propio = vendors_config.STUDIO_VENDOR_CODE
+    _build_db(
+        db_path,
+        {"PROJA": ["VEN"], "PROJD": ["VEN", "OTR"], "PROJE": []},
+        shots=[
+            # PROJA lo lleva en el shot; uno sin vendor convive con el que si.
+            "PROJA_010_010_VEN", "PROJA_010_020_VEN", "PROJA_010_030_VEN", "PROJA_010_010",
+            "PROJA_000_000_Assets",
+            # PROJD no, salvo uno que se creo con el vendor.
+            "PROJD_010_010", "PROJD_010_020", "PROJD_010_030_Desc", "PROJD_010_040_VEN",
+            "PROJE_010_010",
+        ],
+    )
+    vendors_config.get_pipesync_db_path = lambda filename="pipesync.db": db_path
+    original_mode = vendors_config.get_context_mode
+    try:
+        for modo in ("client", "studio"):
+            vendors_config.get_context_mode = lambda modo=modo: modo
+            vendors_config.refresh_vendors_cache()
+            casos = [
+                ("PROJD_010_010_VEN_comp_v018_%04d.exr", "PROJD_010_010", "comp"),
+                ("PROJD_010_010_OTR_roto_v001_%04d.exr", "PROJD_010_010", "roto"),
+                ("PROJD_010_010_VEN_layout_v001_%04d.exr", "PROJD_010_010", "layout"),
+                ("PROJD_010_010_VEN_v018.mov", "PROJD_010_010", None),
+                ("PROJD_010_010_VEN_PLATE_comp_v001_%04d.exr", "PROJD_010_010", "comp"),
+                ("PROJD_010_030_Desc_VEN_comp_v001_%04d.exr", "PROJD_010_030_Desc", "comp"),
+                ("PROJD_010_010_SUP_comp_v001_%04d.exr", "PROJD_010_010", "comp"),
+                ("PROJD_010_010_comp_v001_%04d.exr", "PROJD_010_010", "comp"),
+                ("PROJD_010_010_aPlate_v01_%04d.exr", "PROJD_010_010", "aPlate"),
+                # todavia no bajo a la base: decide lo que hacen los demas shots
+                ("PROJD_010_990_VEN_comp_v001_%04d.exr", "PROJD_010_990", "comp"),
+                # existe con el vendor: ese shot es ese
+                ("PROJD_010_040_VEN_comp_v001_%04d.exr", "PROJD_010_040_VEN", "comp"),
+                # ni desconocido ni en minusculas se toma por vendor
+                ("PROJD_010_010_XYZ_comp_v001_%04d.exr", "PROJD_010_010_XYZ", "comp"),
+                ("PROJD_010_010_Ven_comp_v001_%04d.exr", "PROJD_010_010_Ven", "comp"),
+                # PROJA lo lleva: nada cambia, tampoco en un shot nuevo ni en SUP
+                ("PROJA_010_010_VEN_comp_v001_%04d.exr", "PROJA_010_010_VEN", "comp"),
+                ("PROJA_010_990_VEN_comp_v001_%04d.exr", "PROJA_010_990_VEN", "comp"),
+                ("PROJA_010_990_SUP_comp_v001_%04d.exr", "PROJA_010_990_SUP", "comp"),
+                # sin shots de donde aprender, como antes
+                ("PROJZ_010_010_VEN_comp_v001_%04d.exr", "PROJZ_010_010_VEN", "comp"),
+                # el codigo propio se reconoce sin estar cargado, solo en studio
+                (
+                    "PROJE_010_010_%s_comp_v001.exr" % propio,
+                    "PROJE_010_010" if modo == "studio" else "PROJE_010_010_" + propio,
+                    "comp",
+                ),
+            ]
+            for file_name, shot, task in casos:
+                got = _parse(file_name)
+                _expect(
+                    got == (shot, task),
+                    "[{0}] {1}: {2!r}, esperado {3!r}".format(modo, file_name, got, (shot, task)),
+                )
+            _expect(is_shot_folder_name("PROJA_010_010_VEN", "PROJA"), "PROJA: carpeta con vendor")
+            _expect(
+                not is_shot_folder_name("PROJD_010_010_VEN", "PROJD"),
+                "PROJD: una carpeta con vendor no es la del shot",
+            )
+            _expect(
+                extract_shot_code_from_path(
+                    "T:/VFX-PROJD/010/PROJD_010_010/Comp/4_publish/PROJD_010_010_VEN/x.exr", "PROJD"
+                )
+                == "PROJD_010_010",
+                "PROJD: tiene que seguir subiendo hasta la carpeta del shot",
+            )
+
+        # Un shot nuevo que baja con la app abierta se ve sin reiniciar.
+        conn = sqlite3.connect(db_path)
+        conn.execute("INSERT INTO shots (code) VALUES ('PROJD_010_010_VEN')")
+        conn.commit()
+        conn.close()
+        for key, value in list(vendors_config._shots_cache.items()):
+            vendors_config._shots_cache[key] = (float("-inf"),) + value[1:]
+        _expect(
+            _parse("PROJD_010_010_VEN_comp_v001.exr")[0] == "PROJD_010_010_VEN",
+            "La base cambio y los shots no se releyeron",
+        )
+    finally:
+        vendors_config.get_context_mode = original_mode
+
+
 def run():
     original_path_fn = vendors_config.get_pipesync_db_path
 
@@ -327,6 +419,7 @@ def _run_con_db_sintetica():
         _check_shot_folder()
         _check_shot_code_from_path()
         _check_cache_no_envenena()
+        _check_vendor_solo_en_archivos(tmp)
 
 
 if __name__ == "__main__":

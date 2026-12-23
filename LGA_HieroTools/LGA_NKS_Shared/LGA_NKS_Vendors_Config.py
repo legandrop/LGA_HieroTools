@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Vendors_Config v1.02 | Lega
+  LGA_NKS_Vendors_Config v1.03 | Lega
 
   Vendor codes por proyecto para HieroTools.
 
@@ -25,6 +25,10 @@ ____________________________________________________________________
   Usado por runtime activo:
   - LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py
 
+  v1.03: shot_name_carries_vendor(): dice si en ese proyecto el vendor es parte
+         del nombre del shot o solo de los archivos, mirando los shots que ya
+         tiene la base. En studio el vendor propio se reconoce siempre, aunque
+         el proyecto no tenga ninguno cargado.
   v1.02: En client junta las dos apps, cada proyecto de la suya (by_project).
   v1.01: Aplica el debounce de 2s por (contexto, backend) en memoria antes de
          llamar get_pipesync_db_path() y evita devolver cache del backend
@@ -38,6 +42,7 @@ import json
 import os
 import sqlite3
 import time
+from collections import Counter, namedtuple
 
 try:
     from LGA_NKS_ContextProfile import get_backend_mode, get_context_mode
@@ -57,6 +62,20 @@ except ImportError:
 _DEFAULT_GET_PIPESYNC_DB_PATH = get_pipesync_db_path
 
 STATS_DB_FILENAME = "pipesync_stats.db"
+
+# En studio los archivos llevan siempre el codigo del propio estudio, y un
+# proyecto sin vendors externos no lo tiene cargado en su lista.
+STUDIO_VENDOR_CODE = "WAN"
+
+# Posicion del vendor en PROYECTO_SEQ_SHOT_VENDOR.
+_VENDOR_SLOT = 3
+
+# Shots de la base con el mismo primer bloque: codigos en mayusculas y cuantas
+# veces aparece cada bloque en la posicion del vendor.
+ShotNames = namedtuple("ShotNames", "codes slots")
+
+# {(contexto, backend): (chequeado, db_path, stamp, {PREFIJO: ShotNames})}
+_shots_cache = {}
 
 # Cache de proceso. El parseo de nombres corre dos veces por clip (cientos de
 # veces en un pull), asi que no se puede pegar a sqlite en cada llamada. Se
@@ -258,6 +277,92 @@ def refresh_vendors_cache():
     _cache_db_path = None
     _cache_backend_key = None
     _cache_checked_at = None
+    _shots_cache.clear()
+
+
+def _load_shots_uncached(db_path):
+    """{PREFIJO: ShotNames} de la base, o None si no se pudo leer."""
+    if not os.path.exists(db_path):
+        return {}
+    connection = None
+    try:
+        connection = sqlite3.connect("file:{0}?mode=ro".format(db_path), uri=True)
+        rows = connection.execute("SELECT code FROM shots").fetchall()
+    except sqlite3.Error:
+        return None
+    finally:
+        if connection is not None:
+            connection.close()
+
+    codes = {}
+    for (code,) in rows:
+        code = str(code or "").strip().upper()
+        if code:
+            codes.setdefault(code.split("_")[0], set()).add(code)
+
+    result = {}
+    for prefix, names in codes.items():
+        slots = Counter()
+        for name in names:
+            blocks = name.split("_")
+            if len(blocks) > _VENDOR_SLOT:
+                slots[blocks[_VENDOR_SLOT]] += 1
+        result[prefix] = ShotNames(frozenset(names), slots)
+    return result
+
+
+def _load_active_shots():
+    """Shots de la base activa, con el mismo criterio de cache que los vendors."""
+    key = (get_context_mode(), get_backend_mode())
+    now = time.monotonic()
+    cached = _shots_cache.get(key)
+    if cached is not None and now - cached[0] < _STAMP_TTL_SEGUNDOS:
+        return cached[3]
+
+    db_path = get_vendors_db_path()
+    stamp = _db_stamp(db_path)
+    if cached is not None and cached[1:3] == (db_path, stamp):
+        shots = cached[3]
+    else:
+        shots = _load_shots_uncached(db_path)
+        if shots is None:
+            # Lectura fallida: no se cachea, el proximo llamado reintenta.
+            return cached[3] if cached is not None and cached[1] == db_path else {}
+    _shots_cache[key] = (now, db_path, stamp, shots)
+    return shots
+
+
+def shot_name_carries_vendor(shot_codes, extra_tokens=()):
+    """True si el vendor es parte del nombre del shot; False si es solo del archivo.
+
+    Hay proyectos con el vendor en el nombre del shot (PROJA_010_020_VEN) y
+    otros donde solo lo llevan los renders. El nombre del archivo es igual en
+    los dos: lo que los distingue son los shots que ya existen.
+
+    `shot_codes` son los nombres CON vendor que saldrian de ese archivo. Si uno
+    existe, lo lleva. Si no, decide la mayoria de los shots con el mismo primer
+    bloque. Se agrupa por ese bloque y no por proyecto porque es lo unico que
+    trae el nombre del archivo, y puede no coincidir con el del proyecto.
+
+    Sin shots de donde aprender devuelve True, que es como se comportaba antes.
+    `extra_tokens` son bloques que cuentan como vendor sin estar en la base (SUP).
+    """
+    wanted = [str(code or "").strip().upper() for code in shot_codes]
+    wanted = [code for code in wanted if code]
+    if not wanted:
+        return True
+    prefix = wanted[0].split("_")[0]
+    names = by_project(_load_active_shots).get(prefix)
+    if names is None:
+        return True
+    if any(code in names.codes for code in wanted):
+        return True
+    with_vendor = sum(
+        count
+        for block, count in names.slots.items()
+        if block in extra_tokens or is_vendor_code(block, prefix)
+    )
+    return with_vendor * 2 >= len(names.codes)
 
 
 def get_vendor_codes(project_name):
@@ -300,4 +405,6 @@ def is_vendor_code(block, project_name=None):
     code = (block or "").strip().upper()
     if not code:
         return False
+    if code == STUDIO_VENDOR_CODE and get_context_mode() == "studio":
+        return True
     return code in get_vendor_codes(project_name)
