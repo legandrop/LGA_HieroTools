@@ -1,5 +1,9 @@
 # What's new in LGA HieroTools
 
+## v4.035 (2026-12-23)
+
+- **Fixed:** Push, Pull y las demás herramientas del Flow Panel encuentran el shot cuando el render lleva el código del vendor y el nombre del shot no. Antes avisaban que el shot no existía.
+
 ## v4.034 (2026-12-23)
 
 - **Fixed:** Las notas que mandás desde el Flow Panel con ShotSync le llegan en Flow al artista del shot. Según tu cuenta, podían quedar dirigidas a otra y el artista no recibía el aviso. (Studio only)

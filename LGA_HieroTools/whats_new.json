@@ -4,6 +4,16 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.035",
+      "items": [
+        {
+          "kind": "fixed",
+          "text": "Push, Pull y las demás herramientas del Flow Panel encuentran el shot cuando el render lleva el código del vendor y el nombre del shot no. Antes avisaban que el shot no existía."
+        }
+      ],
+      "date": "2026-12-23"
+    },
+    {
       "version": "4.034",
       "items": [
         {
