@@ -4,6 +4,34 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.033",
+      "items": [
+        {
+          "kind": "fixed",
+          "text": "El Refresh del Projects Panel siempre actualiza la lista. Con Nuke Studio ocupado, a veces quedaba la anterior."
+        },
+        {
+          "kind": "improved",
+          "text": "Hiero Tools usa la ShotSync que ya tenés instalada. Ya no busca ni abre una segunda aplicación aparte. Si para un proyecto te hace falta ShotSync 1.12, te lo dice.",
+          "edition": [
+            "client"
+          ]
+        },
+        {
+          "kind": "improved",
+          "text": "El Projects Panel avisa que falta entrar a ShotSync sólo si algún proyecto de la lista puede necesitarlo, y te dice cuál. Si todos son de PipeSync, no aparece nada.",
+          "edition": [
+            "client"
+          ]
+        },
+        {
+          "kind": "fixed",
+          "text": "La barra de estado ya no muestra el Frame Server en OK cuando está caído: después de una pausa larga de Nuke Studio, como abrir un proyecto, escondía por un momento el botón de reiniciarlo."
+        }
+      ],
+      "date": "2026-12-23"
+    },
+    {
       "version": "4.032",
       "items": [
         {

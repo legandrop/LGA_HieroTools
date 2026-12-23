@@ -1,5 +1,12 @@
 # What's new in LGA HieroTools
 
+## v4.033 (2026-12-23)
+
+- **Improved:** Hiero Tools usa la ShotSync que ya tenés instalada. Ya no busca ni abre una segunda aplicación aparte. Si para un proyecto te hace falta ShotSync 1.12, te lo dice. (Client only)
+- **Improved:** El Projects Panel avisa que falta entrar a ShotSync sólo si algún proyecto de la lista puede necesitarlo, y te dice cuál. Si todos son de PipeSync, no aparece nada. (Client only)
+- **Fixed:** El Refresh del Projects Panel siempre actualiza la lista. Con Nuke Studio ocupado, a veces quedaba la anterior.
+- **Fixed:** La barra de estado ya no muestra el Frame Server en OK cuando está caído: después de una pausa larga de Nuke Studio, como abrir un proyecto, escondía por un momento el botón de reiniciarlo.
+
 ## v4.032 (2026-12-22)
 
 - **New:** Import Shot le sugiere un track a todos los plates, también a los que no llevan letra (crown ball, witness, chart, ref). Si faltan tracks, los muestra como `(new)` y los crea en su lugar recién cuando importás.
