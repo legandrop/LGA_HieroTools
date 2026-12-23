@@ -10,8 +10,10 @@ versión nueva de Nuke, se arma una PC o se arranca con una carpeta `.nuke`
 limpia. Esta es la lista de lo que hay que dejar hecho y cómo comprobarlo. Las
 mediciones y el porqué de cada punto están en `Docu_Fuga_Handles.md`.
 
-Vale para Nuke Studio y Hiero 16.0v4 y 17.0v4 en Windows, que es donde se midió.
-La columna de macOS dice qué se sabe y qué no.
+Se midió en Nuke Studio 16.0v4 y 17.0v4 en Windows. En Hiero no se midió: es el
+mismo ejecutable con otra opción de arranque (`--hiero`), y qué le toca de cada
+punto está en «Quien usa Hiero», que es también lo que hay que decirle a otro
+usuario que se queja de lentitud. La columna de macOS dice qué se sabe y qué no.
 
 ## La lista
 
@@ -29,6 +31,37 @@ Para saber cuál de las tres es la que se está sintiendo:
 | Lento durante medio minuto justo al volver a NKS desde otra aplicación | 1 | La memoria del proceso cae decenas de GB cada vez que NKS pasa a segundo plano |
 | Tirones cortos y parejos, uno por segundo, aunque no se esté haciendo nada pesado | 2 | `Monitor_Pasivo/detectar_ticks.py`, o el log del módulo del pack |
 | Lento después de cambiar de timeline o de mover el playhead, peor cuanto más rato lleva abierto; reiniciar NKS lo arregla por un rato | 3 | `Heap_Guardado/medir_heap_nks.py`: un bloque de 300 KB cuesta más de 100 µs |
+
+## Quien usa Hiero: qué decirle
+
+**Lo de todos los días:** actualizar Hiero Tools a la v4.032 o posterior y
+reiniciar Hiero. Eso arregla el punto 2 solo. Los puntos 1 y 3 no los puede
+arreglar el pack: uno es una preferencia y el otro un valor del registro de
+Windows.
+
+**Si igual anda lento**, en este orden, y parando en el primero que lo resuelva:
+
+1. En Preferences, sección Performance (Caching), destildar «clear cache when
+   the application goes to the background». Es gratis y no tiene contras. Los
+   detalles están en el punto 1.
+2. Si se pone lento con el uso y reiniciar lo arregla por un rato: reiniciar
+   Hiero es lo que se puede hacer sin permisos.
+3. Si eso pasa seguido, poner el segment heap (punto 3). En la PC de esa
+   persona, abrir PowerShell o el Símbolo del sistema **como administrador**,
+   correr el `reg add` del punto 3 con el ejecutable de su versión
+   (`Nuke16.0.exe`, `Nuke17.0.exe`; **no** hay un `Hiero.exe`) y reiniciar Hiero.
+
+No hace falta ponerle el segment heap a quien no tiene el problema: cambia el
+administrador de memoria de todo lo que corre con ese ejecutable, también Nuke y
+los renders, y todavía no se probó en sesiones largas.
+
+**Qué tan seguro es esto en Hiero** (leído en el código de Nuke 17.0v4, sin medir):
+
+| Punto | En Hiero |
+|---|---|
+| 1. Caché al perder el foco | Mismo programa y misma preferencia. Se nota según el tamaño del caché de cada PC |
+| 2. Barra de estado | Le toca: `initHiero.py` importa `initFrameServer.py`, y la barra sólo saltea la consulta en Hiero Player. El módulo del pack se pone igual |
+| 3. Heap después de guardar | Mismo ejecutable y mismo formato de proyecto: se espera lo mismo, más notorio cuanto más grande es el proyecto. El valor del registro también le vale, porque va por nombre de ejecutable |
 
 ## 1. Que NKS no vacíe el caché al perder el foco
 
@@ -219,7 +252,8 @@ que arrancar con:
   (`LGA_HIEROTOOLS_REMOTENAV`).
 - Del host, sin tocar: `hiero/ui/FnStatusBar.py` (`updateStatusBar()`),
   `hiero/ui/nuke_bridge/initFrameServer.py` (`isFrameServerEnabled()`,
-  `startServerIfEnabled()`).
+  `startServerIfEnabled()`), `hiero/ui/nuke_bridge/initHiero.py` (lo importa en
+  Hiero).
 - Ajustes de NKS: `uistate.ini`, sección `[viewer]`, claves
   `playbackCacheClearOnBackground`, `playbackCachePauseOnBackground` y
   `playbackcacheSize`; knobs `clear_cache_in_background` y
