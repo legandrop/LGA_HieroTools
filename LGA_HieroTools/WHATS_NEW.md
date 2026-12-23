@@ -1,5 +1,9 @@
 # What's new in LGA HieroTools
 
+## v4.034 (2026-12-23)
+
+- **Fixed:** Las notas que mandás desde el Flow Panel con ShotSync le llegan en Flow al artista del shot. Según tu cuenta, podían quedar dirigidas a otra y el artista no recibía el aviso. (Studio only)
+
 ## v4.033 (2026-12-23)
 
 - **Improved:** Hiero Tools usa la ShotSync que ya tenés instalada. Ya no busca ni abre una segunda aplicación aparte. Si para un proyecto te hace falta ShotSync 1.12, te lo dice. (Client only)

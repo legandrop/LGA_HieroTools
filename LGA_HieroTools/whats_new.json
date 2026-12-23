@@ -4,6 +4,19 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.034",
+      "items": [
+        {
+          "kind": "fixed",
+          "text": "Las notas que mandás desde el Flow Panel con ShotSync le llegan en Flow al artista del shot. Según tu cuenta, podían quedar dirigidas a otra y el artista no recibía el aviso.",
+          "edition": [
+            "studio"
+          ]
+        }
+      ],
+      "date": "2026-12-23"
+    },
+    {
       "version": "4.033",
       "items": [
         {
