@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.66 | Lega
+  LGA_NKS_Flow_CreateShot v1.67 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.67: resolve_reviewer_ids() busca con LGA_NKS_Flow_People: solo vale si el
+         nombre coincide y es uno solo, nunca una cuenta deshabilitada.
   v1.66: disable_missing_reviewers() apaga a los reviewers que el usuario no ve
          en el proyecto. El tooltip del assignee de SUP pasa al del pack.
   v1.65: Trabaja con la app que tiene el proyecto y avisa antes de empezar si
@@ -230,6 +232,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Task_Config import (
     AVAILABLE_TASKS,
     get_available_tasks,
 )
+from LGA_NKS_Shared.LGA_NKS_Flow_People import find_person
 from LGA_NKS_Shared.LGA_NKS_Flow_Reviewer_Config import (
     INTERNAL_VENDOR_ASSIGNEE_KEY,
     REVIEWER_KEY_TO_NAME,
@@ -726,9 +729,9 @@ def resolve_reviewer_ids(sg, reviewers_config):
         if not name:
             continue
         try:
-            users = sg.find("HumanUser", [["name", "is", name]], ["id"])
-            if users:
-                ids.append({"type": "HumanUser", "id": users[0]["id"]})
+            user = find_person(sg, name=name)
+            if user:
+                ids.append({"type": "HumanUser", "id": user["id"]})
             else:
                 debug_print(f"Reviewer '{name}' no encontrado en Flow")
         except Exception as e:

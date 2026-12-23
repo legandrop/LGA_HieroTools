@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.32 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.33 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.33: El usuario de Flow se busca con LGA_NKS_Flow_People: solo vale si el
+         nombre coincide y es uno solo, nunca una cuenta deshabilitada.
   v1.32: En modo ShotSync, encola ReverseBackup tambien si se asigno el
          proyecto antes de fallar la primera task y detalla en el error
          que tasks quedaron asignadas y cuales no se tocaron.
@@ -46,6 +48,7 @@ import platform
 # Importar compatibilidad Qt para Hiero Panels
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style, apply_ui_font
+from LGA_NKS_Shared.LGA_NKS_Flow_People import find_person
 from LGA_NKS_Shared.LGA_NKS_Flow_Users_Config import find_user_by_name
 
 # Reasignar clases para compatibilidad con código existente
@@ -670,14 +673,10 @@ class ShotGridManager:
             debug_print("Conexion a ShotGrid no esta inicializada")
             return None
         try:
-            users = self.sg.find(
-                "HumanUser", [["name", "is", user_name]], ["id", "name"]
-            )
-            if users:
-                debug_print(
-                    f"Usuario encontrado: {users[0]['name']} (ID: {users[0]['id']})"
-                )
-                return users[0]
+            user = find_person(self.sg, name=user_name)
+            if user:
+                debug_print(f"Usuario encontrado: {user['name']} (ID: {user['id']})")
+                return user
             else:
                 debug_print(f"No se encontro el usuario '{user_name}' en ShotGrid.")
                 return None

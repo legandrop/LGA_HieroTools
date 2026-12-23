@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ReverseBackup v1.02 | Lega
+  LGA_NKS_Flow_ReverseBackup v1.03 | Lega
 
   Espejo inverso silencioso y desacoplado ShotSync -> Flow (Studio).
   Cuando LGA_HieroTools opera en modo ShotSync (Studio), replica en
@@ -11,6 +11,10 @@ ____________________________________________________________________
   (cero bucles). Las entidades o usuarios que solo existen en ShotSync
   se saltean limpiamente registrando status='skipped' en el log JSONL.
 
+  v1.03: _find_human_user usa LGA_NKS_Flow_People: comprueba que la fila sea la
+         persona buscada en vez de tomar la primera. Un destinatario o reviewer
+         que no esta en Flow queda en el log con su nombre; la nota sale igual
+         y la lista de reviewers no se vacia.
   v1.02: Lock inter-proceso (_reverse_lock) en ejecucion de jobs y rotacion de
          log (LF explicito); loguea fallos de encolado; _extract_version_number
          toma el ultimo _vN; _find_version acotado a Shot sin cruce por _vNNN;
@@ -57,6 +61,7 @@ for _p in (str(_PACK_ROOT), str(_SHARED_DIR)):
 
 import LGA_NKS_ContextProfile as _ctx_profile
 import SecureConfig_Reader as _secure_cfg
+from LGA_NKS_Flow_People import find_person, own_firstname
 from LGA_NKS_ShotSync_DualWrite import (
     is_safe_python_executable,
     resolve_background_python,
@@ -589,69 +594,47 @@ class ReverseFlowBackupWorker:
         login: str = "",
         name: str = "",
     ) -> Optional[Dict[str, Any]]:
-        fields = ["id", "name", "email", "login", "sg_status_list", "projects"]
-        clean_email = str(email or "").strip()
-        clean_login = str(login or "").strip()
-        clean_name = str(name or "").strip()
-
-        for field_name, clean in (("email", clean_email), ("login", clean_login)):
-            if not clean:
-                continue
-            rows = sg.find("HumanUser", [[field_name, "is", clean]], fields) or []
-            for found in rows:
-                if isinstance(found, dict) and found.get("sg_status_list") != "dis":
-                    return found
-
-        if clean_name:
-            rows = sg.find("HumanUser", [["name", "is", clean_name]], fields) or []
-            expected_email = _norm_key(clean_email)
-            for found in rows:
-                if not isinstance(found, dict) or found.get("sg_status_list") == "dis":
-                    continue
-                found_email = _norm_key(found.get("email"))
-                if expected_email and found_email and found_email != expected_email:
-                    continue
-                return found
-        return None
+        return find_person(sg, email=email, login=login, name=name, extra_fields=("projects",))
 
     def _resolve_note_recipients(
         self,
         sg: Any,
         payload: Dict[str, Any],
+        missing: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
-        seen = set()
-        recipients: List[Dict[str, Any]] = []
-        raw_people = payload.get("recipients") or []
-        for entry in raw_people:
-            if not isinstance(entry, dict):
-                continue
-            user = self._find_human_user(
-                sg,
-                email=str(entry.get("email") or ""),
-                login=str(entry.get("login") or ""),
-                name=str(entry.get("name") or ""),
-            )
-            if user and int(user["id"]) not in seen:
-                seen.add(int(user["id"]))
-                recipients.append({"type": "HumanUser", "id": int(user["id"])})
-        if not recipients:
+        """Destinatarios en Flow. En `missing` deja el nombre de los que no estan."""
+        ids: List[int] = []
+        not_found: List[str] = []
+
+        def _add(**who: str) -> None:
+            user = self._find_human_user(sg, **who)
+            if not user:
+                not_found.append(who.get("name") or who.get("login") or who.get("email") or "")
+            elif int(user["id"]) not in ids:
+                ids.append(int(user["id"]))
+
+        for entry in payload.get("recipients") or []:
+            if isinstance(entry, dict):
+                _add(**{k: str(entry.get(k) or "").strip() for k in ("email", "login", "name")})
+        if not ids:
+            # Listas sueltas: pueden nombrar dos veces a la misma persona.
             for email in payload.get("recipient_emails") or []:
-                user = self._find_human_user(sg, email=str(email))
-                if user and int(user["id"]) not in seen:
-                    seen.add(int(user["id"]))
-                    recipients.append({"type": "HumanUser", "id": int(user["id"])})
+                _add(email=str(email))
             for name in payload.get("recipient_names") or []:
-                user = self._find_human_user(sg, name=str(name))
-                if user and int(user["id"]) not in seen:
-                    seen.add(int(user["id"]))
-                    recipients.append({"type": "HumanUser", "id": int(user["id"])})
-        return recipients
+                _add(name=str(name))
+            if ids:
+                not_found = []
+        if missing is not None:
+            missing.extend(dict.fromkeys(n for n in not_found if n))
+        return [{"type": "HumanUser", "id": uid} for uid in ids]
 
     def _resolve_reviewers_to_flow(
         self,
         sg: Any,
         reviewers_cfg: Any,
+        missing: Optional[List[str]] = None,
     ) -> List[Dict[str, Any]]:
+        """Reviewers en Flow. En `missing` deja el nombre de los que no estan."""
         seen = set()
         resolved: List[Dict[str, Any]] = []
         label_to_name = {
@@ -660,7 +643,9 @@ class ReverseFlowBackupWorker:
             if isinstance(r, dict) and r.get("label") and r.get("flow_name")
         }
 
-        def _add_user(user: Optional[Dict[str, Any]]) -> None:
+        def _add_user(user: Optional[Dict[str, Any]], wanted: str) -> None:
+            if not user and wanted and missing is not None and wanted not in missing:
+                missing.append(wanted)
             if user and user.get("id") is not None:
                 uid = int(user["id"])
                 if uid not in seen:
@@ -683,7 +668,7 @@ class ReverseFlowBackupWorker:
                 user = self._find_human_user(sg, name=target_name)
                 if not user and "@" in key_str:
                     user = self._find_human_user(sg, email=key_str, login=key_str)
-                _add_user(user)
+                _add_user(user, target_name)
         elif isinstance(reviewers_cfg, (list, tuple, set)):
             for entry in reviewers_cfg:
                 if isinstance(entry, dict):
@@ -693,7 +678,10 @@ class ReverseFlowBackupWorker:
                         login=str(entry.get("login") or ""),
                         name=str(entry.get("name") or ""),
                     )
-                    _add_user(user)
+                    _add_user(
+                        user,
+                        str(entry.get("name") or entry.get("login") or entry.get("email") or "").strip(),
+                    )
                 elif isinstance(entry, str):
                     raw = entry.strip()
                     if not raw:
@@ -709,7 +697,7 @@ class ReverseFlowBackupWorker:
                         user = self._find_human_user(sg, email=raw, login=raw)
                     else:
                         user = self._find_human_user(sg, name=raw, login=raw)
-                    _add_user(user)
+                    _add_user(user, mapped or raw)
         return resolved
 
     def _get_author_firstname(self, sg: Any, payload: Optional[Dict[str, Any]] = None) -> str:
@@ -718,15 +706,7 @@ class ReverseFlowBackupWorker:
         firstname = ""
         if self._login:
             try:
-                user = sg.find_one(
-                    "HumanUser",
-                    [["login", "is", self._login]],
-                    ["firstname", "name"],
-                )
-                if isinstance(user, dict):
-                    firstname = str(user.get("firstname") or "").strip()
-                    if not firstname and user.get("name"):
-                        firstname = str(user.get("name") or "").strip().split()[0]
+                firstname = own_firstname(sg, self._login)
             except Exception:
                 firstname = ""
             self._author_firstname = firstname
@@ -865,7 +845,9 @@ class ReverseFlowBackupWorker:
             elif shot_code:
                 note_data["subject"] = f"Note on {shot_code}"
 
-            recipients = self._resolve_note_recipients(sg, payload)
+            missing: List[str] = []
+            recipients = self._resolve_note_recipients(sg, payload, missing)
+            skipped.extend(f"recipient_not_in_flow:{who}" for who in missing)
             if recipients:
                 note_data["addressings_to"] = recipients
             created_note = sg.create("Note", note_data)
@@ -1163,7 +1145,9 @@ class ReverseFlowBackupWorker:
                 if isinstance(step, dict) and step.get("id"):
                     t_data["step"] = {"type": "Step", "id": int(step["id"])}
             if t_spec.get("reviewers"):
-                rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"))
+                missing = []
+                rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"), missing)
+                skipped.extend(f"reviewer_not_in_flow:{who}" for who in missing)
                 if rev_refs:
                     t_data["task_reviewers"] = rev_refs
             try:
@@ -1263,7 +1247,9 @@ class ReverseFlowBackupWorker:
                 if isinstance(step, dict) and step.get("id"):
                     t_data["step"] = {"type": "Step", "id": int(step["id"])}
             if t_spec.get("reviewers"):
-                rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"))
+                missing = []
+                rev_refs = self._resolve_reviewers_to_flow(sg, t_spec.get("reviewers"), missing)
+                skipped.extend(f"reviewer_not_in_flow:{who}" for who in missing)
                 if rev_refs:
                     t_data["task_reviewers"] = rev_refs
             try:
@@ -1297,7 +1283,12 @@ class ReverseFlowBackupWorker:
             if ut.get("description") is not None:
                 t_updates["sg_description"] = str(ut["description"])
             if "reviewers" in ut:
-                t_updates["task_reviewers"] = self._resolve_reviewers_to_flow(sg, ut.get("reviewers"))
+                missing: List[str] = []
+                rev_refs = self._resolve_reviewers_to_flow(sg, ut.get("reviewers"), missing)
+                skipped.extend(f"reviewer_not_in_flow:{who}" for who in missing)
+                # Si no aparecio ninguno de los pedidos, queda la lista que habia.
+                if rev_refs or not missing:
+                    t_updates["task_reviewers"] = rev_refs
             if t_updates:
                 try:
                     sg.update("Task", int(task["id"]), t_updates)

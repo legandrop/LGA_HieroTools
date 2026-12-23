@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push_connector v1.17 | Lega
+  LGA_NKS_Flow_Push_connector v1.18 | Lega
 
   Conector simple para operaciones de red con Flow
   Este script se ejecuta con Python personalizado para evitar problemas de dependencias
@@ -11,6 +11,8 @@ ____________________________________________________________________
   - PROYECTO_TEMP_EP_SEQ_SHOT_DESC1_DESC2 (6 bloques con descripción)
   - PROYECTO_TEMP_EP_SEQ_SHOT (4 bloques simplificado)
 
+  v1.18: get_author_firstname comprueba que la fila sea la cuenta con la que se
+         entro, con LGA_NKS_Flow_People.
   v1.17: execute_full_push devuelve el diccionario flow_ids con los IDs exactos
          resueltos o creados en Flow (Project, Shot, Task, Version, Note y
          destinatarios HumanUser) para el Dual-Write silencioso hacia ShotSync.
@@ -232,6 +234,8 @@ def debug_print(message):
 # Importar utilidades de naming desde shareds globales
 flow_shared_dir = shared_dir
 sys.path.insert(0, flow_shared_dir)
+from LGA_NKS_Flow_People import own_firstname
+
 try:
     from LGA_NKS_Flow_NamingUtils import (
         extract_shot_code,
@@ -393,11 +397,7 @@ class ShotGridManager:
         if not self.sg or not self.login:
             return self._author_firstname
         try:
-            user = self.sg.find_one(
-                "HumanUser", [["login", "is", self.login]], ["firstname"]
-            )
-            if user and user.get("firstname"):
-                self._author_firstname = str(user["firstname"]).strip()
+            self._author_firstname = own_firstname(self.sg, self.login)
         except Exception as e:
             debug_print(f"No se pudo resolver el nombre del autor de la nota: {e}")
         return self._author_firstname
