@@ -353,6 +353,8 @@ indicators.
   Scans every clip in the timeline and repairs the broken ones (no Properties, no metadata, Reconnect Media does nothing) with a self replace. Offline ones are listed so you can fix them with Replace Clip.
 - **Check Frames**  
   Checks selected clips for missing or corrupted frames.
+- **Shot Player**  
+  Opens the timeline in LGA Shot Player with the same cuts, tracks, speeds, transforms and per-clip color (AMF looks included). With 2 or more clips selected it sends only those; otherwise, the whole sequence. `Shift+Click` sends only the selection, even a single clip. Anything that cannot be sent is listed when it opens. Requires Shot Player. See [Docu_SendToShotPlayer.md](LGA_HieroTools/docs/Docu_SendToShotPlayer.md).
 - **Convert to DWAA**  
   Converts the EXR sequences of the selected clips to DWAA 45 in place and deletes the originals once each conversion finishes OK, to free disk space. The color space is not touched. Jobs go to the Transcode Queue, which opens by itself, and wait there paused: nothing is moved or converted until you press Play in the queue window (Pause stops before the next one). Sequences that are already DWAA are skipped. Windows only. See [Docu_ConvertToDWAA.md](LGA_HieroTools/docs/Docu_ConvertToDWAA.md).
 - **Clear Tag**

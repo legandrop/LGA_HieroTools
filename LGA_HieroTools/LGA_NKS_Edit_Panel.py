@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_EditToolsPanel v3.19 | Lega
+  LGA_EditToolsPanel v3.20 | Lega
 
   Tools panel for Hiero / Nuke Studio
 
+  v3.20: Nuevo boton Shot Player, debajo de Check Frames, que llama a
+         LGA_NKS_SendToShotPlayer.py.
   v3.19: WA_DeleteOnClose en ReconnectPopup (recreado al reabrir) y
          _stop_previous_listener() en setup_debug_logging().
   v3.18: Convert to DWAA lleva color propio, el verde de Delivery Apr del
@@ -103,6 +105,11 @@ TOOLTIP_CONVERT_TO_DWAA = (
     "Convierte a DWAA 45 las secuencias EXR de los clips seleccionados, en su misma carpeta, "
     "y borra los originales cuando cada conversion termina bien. Sirve para liberar disco.\n"
     "No cambia el espacio de color. Los suma a la Transcode Queue y abre su ventana"
+)
+TOOLTIP_SHOT_PLAYER = (
+    tooltip_label("Click:") + " Abre en Shot Player los clips seleccionados (2 o más) o, si no, "
+    "el timeline entero, con los mismos cortes, tracks, transforms y AMF de cada clip<sbr/>"
+    + tooltip_label("Shift+Click:") + " Solo lo seleccionado, aunque sea un clip"
 )
 import importlib.util
 import importlib.machinery
@@ -402,6 +409,7 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
             ("Self ReplaceClip", self.execute_SelfReplaceClip, "#4a4329", None, "Reemplaza el clip seleccionado por su propio media para reconstruir su relacion con el bin, conservando trims y color"),
             ("Fix Zombies", self.execute_FixZombieClips, "#4a4329", None, TOOLTIP_FIX_ZOMBIES),
             ("Check Frames", self.check_frames, "#4a4329", None, "Revisa los clips seleccionados para ver si tienen frames faltantes o corruptos"),
+            ("Shot Player", self.send_to_shot_player, "#4a4329", None, TOOLTIP_SHOT_PLAYER),
             # Color propio, distinto a las familias del panel: es el unico boton
             # que borra originales. Es el verde de "Delivery Apr" del Flow Panel
             # (codigo `apr` de LGA_NKS_Flow_Status_Config.TASK_STATUS_CATALOG).
@@ -1383,6 +1391,11 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
     # Nuevo metodo para ejecutar LGA_NKS_mediaMissingFrames.py
     def check_frames(self):
         self.execute_external_script("LGA_NKS_mediaMissingFrames.py")
+
+    ###### Shot Player
+    def send_to_shot_player(self):
+        only_selected = bool(QtWidgets.QApplication.keyboardModifiers() & QtCore.Qt.ShiftModifier)
+        self.execute_external_script("LGA_NKS_SendToShotPlayer.py", only_selected=only_selected)
 
     ###### Convert to DWAA
     def convert_to_dwaa(self):
