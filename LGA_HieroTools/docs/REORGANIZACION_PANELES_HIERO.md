@@ -34,7 +34,7 @@ El criterio usado es:
 
 | Panel | Archivo canonico | Archivo legacy | Criterio |
 | --- | --- | --- | --- |
-| Review Status | `LGA_NKS_Flow_Panel.py` | `LGA_NKS_Flow_Panel.py` | El nombre visible describe un único recorrido de review conectado con Flow. El módulo queda estable. |
+| Rev Status | `LGA_NKS_Flow_Panel.py` | `LGA_NKS_Flow_Panel.py` | El nombre visible describe un único recorrido de review conectado con Flow. El módulo queda estable. |
 | Assignees | `LGA_NKS_Assignee_Panel.py` | `LGA_NKS_Flow_Assignee_Panel.py` | El panel opera sobre Flow y Wasabi, no solo sobre Flow. |
 | Shots \| S3 | `LGA_NKS_Flow_S3_Panel.py` | `LGA_NKS_Flow_FlowProd_Panel.py` | La barra del nombre visible separa el bloque Flow del bloque S3; el módulo lleva el mismo nombre que el panel y el id del dock (`com.lega.FlowProdPanel`) no cambia, por compatibilidad con layouts guardados. |
 | Viewer \| TL | `LGA_NKS_ViewerTL_Panel.py` | `LGA_NKS_ViewerPanel.py` | La barra del nombre visible separa las herramientas del Viewer de las del Timeline. |
@@ -70,7 +70,7 @@ lee desde `pipesync_stats.db`, mantenida por PipeSync fuera de este repo.
 
 ## Mapa actual por panel
 
-### 1. Review Status Panel
+### 1. Rev Status Panel
 
 Panel:
 
@@ -322,7 +322,7 @@ Conclusion:
 
 - `LGA_NKS_Shared/LGA_NKS_Delete_ClipTags.py`
 - `LGA_NKS_Shared/LGA_NKS_Delete_ClipTags.py`
-  - Usado por `Review Status Panel`
+  - Usado por `Rev Status Panel`
   - Usado por `Edit Panel`
   - `NoFPT Panel` intenta usar su variante legacy
 
@@ -340,7 +340,7 @@ Conclusion:
 
 ## Scripts privados de un solo panel
 
-### Review Status Panel
+### Rev Status Panel
 
 - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
 - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py`
@@ -476,7 +476,7 @@ petroleo propio para no confundirse con el bloque verde de Difference/Compare.
 
 - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push_connector.py`
   - No lo llama un panel directo.
-  - Lo usa `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py` del `Review Status Panel`.
+  - Lo usa `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py` del `Rev Status Panel`.
 
 - `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py`
   - No lo llama un panel directo.
@@ -629,12 +629,12 @@ Startup/
 
 ### Por que `LGA_NKS_Flow_Task_Config.py` va a shared
 
-Porque no pertenece solo al Review Status Panel:
+Porque no pertenece solo al Rev Status Panel:
 
 - Lo usan tools del Assignees Panel.
 - Lo usan tools del Shots | S3 Panel.
 
-No deberia quedar en la carpeta privada de `Review Status Panel`.
+No deberia quedar en la carpeta privada de `Rev Status Panel`.
 
 ### Por que `LGA_NKS_Flow_Pull.py` y `LGA_NKS_Flow_Push.py` van a `LGA_NKS_Flow_Rev_Panel_py/`
 
@@ -644,7 +644,7 @@ Porque hoy los invoca directamente solo `LGA_NKS_Flow_Panel.py`.
 
 Porque ya no es privado de Flow:
 
-- Lo usa `Review Status Panel`
+- Lo usa `Rev Status Panel`
 - Lo usa `Edit Panel`
 - `NoFPT Panel` intenta usar su equivalente legacy
 
@@ -691,7 +691,7 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
 
 - `LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py`
   - Lo usan:
-    - `LGA_NKS_Flow_Panel.py` del `Review Status Panel`
+    - `LGA_NKS_Flow_Panel.py` del `Rev Status Panel`
     - `LGA_NKS_Assignee_Panel.py` del `Assignees Panel`
     - `LGA_NKS_Flow_S3_Panel.py` del `Shots | S3 Panel`
     - `LGA_NKS_Edit_Panel.py` del `Edit Panel`
@@ -715,14 +715,14 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
     - `LGA_NKS_Projects_Panel.py` del `Projects Panel`
     - `LGA_NKS_Review_Panel.py` del `Review Panel`
     - `LGA_NKS_ViewerTL_Panel.py` del `Viewer | TL Panel`
-    - `LGA_NKS_Flow_Panel.py` del `Review Status Panel`
+    - `LGA_NKS_Flow_Panel.py` del `Rev Status Panel`
     - `LGA_NKS_Assignee_Panel.py` del `Assignees Panel`
     - `LGA_NKS_Flow_S3_Panel.py` del `Shots | S3 Panel`
     - `LGA_NKS_Edit_Panel.py` del `Edit Panel`
 
 - `LGA_NKS_Shared/LGA_NKS_GetClip.py`
   - Lo usan:
-    - `LGA_NKS_Flow_Panel.py` del `Review Status Panel`
+    - `LGA_NKS_Flow_Panel.py` del `Rev Status Panel`
     - `LGA_NKS_Assignee_Panel.py` del `Assignees Panel`
     - varios scripts de `LGA_NKS_Edit/`
     - varios scripts de `LGA_NKS_Flow_S3_Panel_py/`
@@ -732,7 +732,7 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
 
 - `LGA_NKS_Shared/LGA_NKS_Delete_ClipTags.py`
   - Lo usan:
-    - `LGA_NKS_Flow_Panel.py` del `Review Status Panel`
+    - `LGA_NKS_Flow_Panel.py` del `Rev Status Panel`
     - `LGA_NKS_Edit_Panel.py` del `Edit Panel`
     - `LGA_NKS_NoFPT_Panel.py` lo intenta usar con nombre legacy
 
@@ -741,7 +741,7 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
     - `LGA_NKS_Edit_Panel.py` del `Edit Panel`
     - `LGA_NKS_Review_Panel.py` del `Review Panel`
 
-### Review Status Panel
+### Rev Status Panel
 
 - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`
   - Lo usa `LGA_NKS_Flow_Panel.py`.
@@ -751,7 +751,7 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
   - A su vez usa `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push_connector.py`.
 
 - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push_connector.py`
-  - Lo usa `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py` del `Review Status Panel`.
+  - Lo usa `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py` del `Rev Status Panel`.
 
 - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py`
   - Lo usa `LGA_NKS_Flow_Panel.py`.
@@ -992,7 +992,7 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
 ## Prioridad sugerida para implementar despues
 
 1. Revisar docs y READMEs legacy que todavia mencionan rutas anteriores
-2. Mantener eliminada la carpeta legacy `LGA_NKS_Flow/`; el runtime actual se reparte entre Review Status, Shots | S3, Assignees y Shared
+2. Mantener eliminada la carpeta legacy `LGA_NKS_Flow/`; el runtime actual se reparte entre Rev Status, Shots | S3, Assignees y Shared
 3. Renombrar carpetas privadas para que coincidan con el panel cuando aparezcan nuevos casos
 4. Mantener `+Building_Blocks/` como archivo de legacy, no como runtime
 5. Mover `StyleUtils`, `GetClip` y `QtAdapter` a una carpeta shared unica
@@ -1033,7 +1033,7 @@ Esta seccion agrega el nivel fino: para cada `.py` relevante se indica si lo lla
 - Mover sus privados a `LGA_NKS_Flow_S3_Panel_py/`
 - Validar helpers internos como `LGA_NKS_Flow_CreateShot_Folders.py`
 
-### Etapa 6. Review Status Panel
+### Etapa 6. Rev Status Panel
 
 - Migrar `LGA_NKS_Flow_Panel.py`
 - Mover sus privados a `LGA_NKS_Flow_Rev_Panel_py/`

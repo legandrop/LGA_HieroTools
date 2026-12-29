@@ -15,7 +15,7 @@ Archivo: [LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py](../LGA_NKS_Flow_R
 
 Hay **una sola ventana de Shot Info**. Todas las formas de abrirla llaman a `open_shot_info()` de `LGA_NKS_Shared/LGA_NKS_ShotInfoOnReview.py`:
 
-1. **Boton Shot Info** del Review Status Panel y su shortcut **Shift+T** (`LGA_NKS_Flow_Panel.py`, `run_shot_info_script`).
+1. **Boton Shot Info** del Rev Status Panel y su shortcut **Shift+T** (`LGA_NKS_Flow_Panel.py`, `run_shot_info_script`).
 2. **Prev/Next Rev** del panel Viewer | TL (`LGA_NKS_ViewerTL_Panel.py`), al terminar el salto. Existe para revisar en cadena: cada shot nuevo trae su info sin un segundo click.
 3. **Click en una fila del Pull Status** (`LGA_NKS_Flow_Pull.py`, `navigate_to_table_row`), con el checkbox **Shot Info** de esa ventana prendido. Vale para cualquier fila.
 

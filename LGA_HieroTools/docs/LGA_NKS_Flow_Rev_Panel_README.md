@@ -1,10 +1,10 @@
 > **Regla de documentacion**: este archivo describe el estado actual del codigo. No es un historial de cambios.
 
-# Review Status Panel (`LGA_NKS_Flow_Panel`)
+# Rev Status Panel (`LGA_NKS_Flow_Panel`)
 
 ## Por qué existe
 
-Review Status reúne el recorrido de review sobre material ya sincronizado: traer el
+Rev Status reúne el recorrido de review sobre material ya sincronizado: traer el
 estado actual desde Flow, inspeccionar un shot y sus comentarios, generar una
 imagen para notas y empujar el siguiente estado de revisión. El nombre anterior,
 `Flow`, era demasiado amplio y se confundía con las operaciones de creación,
@@ -275,7 +275,7 @@ Esas responsabilidades pertenecen a Shots | S3 y Assignee.
 ## Referencias técnicas
 
 - `LGA_HieroTools/LGA_NKS_Flow_Panel.py`
-  - `ColorChangeWidget.__init__()` fija `Review Status` como título visible sin cambiar el `objectName`.
+  - `ColorChangeWidget.__init__()` fija `Rev Status` como título visible sin cambiar el `objectName`.
   - `build_buttons(mode)` arma los tres botones fijos y agrega los estados del contexto.
   - `on_context_changed(mode)` reconstruye el panel al alternar Studio/Client.
   - `run_FPT_pull_with_deselect()` y `run_FPT_pull()` ejecutan los dos alcances de Pull.

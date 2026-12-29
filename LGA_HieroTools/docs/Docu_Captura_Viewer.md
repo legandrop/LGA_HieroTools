@@ -2,7 +2,7 @@
 
 ## Qué hace y por qué
 
-Review Pic (Review Status Panel) y Viewer | Snapshot (ViewerTL Panel) capturan el viewer con
+Review Pic (Rev Status Panel) y Viewer | Snapshot (ViewerTL Panel) capturan el viewer con
 `hiero.ui.currentViewer().image()`. Esa imagen es **el viewer entero** a la resolución de pantalla, con
 el negro que rodea al cuadro. Las dos tools le sacan solo ese negro, de cualquier lado, con
 `crop_black_borders()` de `LGA_NKS_Shared/LGA_NKS_ViewerCrop.py`.

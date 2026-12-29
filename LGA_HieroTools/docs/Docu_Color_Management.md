@@ -301,7 +301,7 @@ y la pasada por versiones:
 | Disparador | Donde | Quien abre el grupo de undo |
 |---|---|---|
 | Boton `Fix Colorspaces` del Edit Panel | `LGA_NKS_Edit_Panel.py::fix_colorspaces()` -> `main()` | el panel, con `beginUndo("Fix Colorspaces")` |
-| Al terminar un **Pull Status** | `LGA_NKS_Flow_Pull.py::fix_colorspaces_si_proyecto_managed()` | el Review Status Panel, con `beginUndo("Run External Script")` |
+| Al terminar un **Pull Status** | `LGA_NKS_Flow_Pull.py::fix_colorspaces_si_proyecto_managed()` | el Rev Status Panel, con `beginUndo("Run External Script")` |
 | Boton **Compare Versions** del Review Panel | `LGA_NKS_Compare_Versions.py::aplicar_color_management()` | Compare, con `beginUndo("Scan and Downgrade New Clip Version")` |
 
 🔴 **`run_if_color_managed()` NO abre grupo de undo. Lo abre siempre el llamador**, que es la

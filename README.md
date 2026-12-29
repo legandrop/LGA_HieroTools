@@ -40,8 +40,8 @@ Current persisted settings:
 ## Reusability
 
 - **Broadly reusable:** several tools in `Viewer | TL`, parts of `Edit`, parts of `Review`, and `ClipColor`
-- **Reusable with adaptation:** `Projects`, some `Review Status` utilities, and some comparison / reconnect tools
-- **Strongly pipeline-specific:** most of `Review Status`, `Shots | S3`, and `Assignee`, plus anything tied to Flow Production Tracking, Wasabi, PipeSync, or studio naming rules
+- **Reusable with adaptation:** `Projects`, some `Rev Status` utilities, and some comparison / reconnect tools
+- **Strongly pipeline-specific:** most of `Rev Status`, `Shots | S3`, and `Assignee`, plus anything tied to Flow Production Tracking, Wasabi, PipeSync, or studio naming rules
 
 ## Panels Overview
 
@@ -52,14 +52,14 @@ is written when that is not clear. In a Client project in ShotSync, shots can't 
 created from Hiero, and Modify Shot leaves the shot status, the description and the
 list of tasks as they are.
 
-### Review Status Panel
+### Rev Status Panel
 
 Tools for the Flow review cycle: pull current data, inspect shots, create review
 snapshots, and push context-valid review/delivery states. The runtime module and
 dock id remain `LGA_NKS_Flow_Panel` / `com.lega.FPTPanel`; only the visible title
 and private folder changed.
 
-Internal reference: [Review Status Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Panel_README.md).
+Internal reference: [Rev Status Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Panel_README.md).
 
 - **Pull Status**  
   Click: pull all shots from the timeline.  
@@ -250,7 +250,7 @@ or `TL |`, so similarly colored controls do not imply an unrelated function.
   Searches for the next clip with that user's review status and adjusts the view by setting In / Out from EditRef, selecting the clip, and fitting the zoom.
   For every reviewer, Shift+click jumps to **Review Dir** and opens **Shot Info**.
   Use **Ctrl+Alt+,** for previous and **Ctrl+Alt+.** for next. Add **Shift** to either shortcut to jump to your own review status.
-  For Lega, both Prev and Next Rev also open **Shot Info** (Review Status Panel)
+  For Lega, both Prev and Next Rev also open **Shot Info** (Rev Status Panel)
   for the new shot after the jump, in the same single Shot Info window.
   For personal review jumps, other reviewers can be enabled in
   `LGA_NKS_ShotInfoOnReview.py`.
@@ -531,10 +531,10 @@ changing any Flow status.
   Sets the clip color to the Magenta color.
 - **Cyan**  
   Sets the clip color to the Cyan color.
-- **Corrections** — Sets the clip color used by the Corrections state in Review Status.
-- **Review Lega** — Sets the clip color used by the Review Lega state in Review Status.
-- **Review Dir** — Sets the clip color used by the Review Dir state in Review Status.
-- **Approved** — Sets the final approval clip color used by Review Status.
+- **Corrections** — Sets the clip color used by the Corrections state in Rev Status.
+- **Review Lega** — Sets the clip color used by the Review Lega state in Rev Status.
+- **Review Dir** — Sets the clip color used by the Review Dir state in Rev Status.
+- **Approved** — Sets the final approval clip color used by Rev Status.
 
 Internal reference: [ClipColor Panel](LGA_HieroTools/docs/Docu_ClipColor_Panel.md).
 

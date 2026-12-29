@@ -93,7 +93,7 @@ class FlowS3PanelLayoutTests(unittest.TestCase):
                 and isinstance(node.args[0].value, str)
             ]
 
-        self.assertIn("Review Status", string_calls(flow_tree, "setWindowTitle"))
+        self.assertIn("Rev Status", string_calls(flow_tree, "setWindowTitle"))
         self.assertIn("Shots | S3", string_calls(s3_tree, "setWindowTitle"))
         self.assertIn("Viewer | TL", string_calls(viewer_tree, "setWindowTitle"))
         self.assertIn("com.lega.FPTPanel", string_calls(flow_tree, "setObjectName"))

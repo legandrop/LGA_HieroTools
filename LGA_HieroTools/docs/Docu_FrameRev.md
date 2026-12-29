@@ -2,7 +2,7 @@
 
 ## Por qué existe
 
-Review Pic (Review Status Panel) y el Shift+Click de Viewer | Snapshot (ViewerTL Panel) abren
+Review Pic (Rev Status Panel) y el Shift+Click de Viewer | Snapshot (ViewerTL Panel) abren
 una imagen del viewer para anotarla. Hasta la v3.96 el editor era **ShareX ImageEditor LGA**,
 el editor de ShareX extraído a un `.exe` propio, que viajaba dentro del pack en
 `LGA_NKS_Flow_Rev_Panel_py/ShareX_ImageEditor_LGA/`: 5,5 MB y 103 archivos que solo

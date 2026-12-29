@@ -78,13 +78,13 @@ toda la maquinaria dinamica esta detras de un gate:
   emite **despues** de escribir el INI, porque los suscriptos releen el contexto
   y tienen que ver el valor nuevo.
 
-Paneles suscriptos: Review Status Panel (`on_context_changed` -> `build_buttons`) y
+Paneles suscriptos: Rev Status Panel (`on_context_changed` -> `build_buttons`) y
 Assignee Panel (`on_context_changed` -> `build_buttons`).
 
 ### Estados de Flow por contexto
 
 Los dos sitios de Flow no tienen la misma lista de `sg_status_list`, asi que los
-botones del Review Status Panel y los dropdowns de Create Shot se filtran por contexto.
+botones del Rev Status Panel y los dropdowns de Create Shot se filtran por contexto.
 Detalle completo en [Docu_Flow_Estados_Colores.md](Docu_Flow_Estados_Colores.md).
 
 ### Assignee Panel en client

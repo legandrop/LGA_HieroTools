@@ -7,7 +7,7 @@ esperar un Pull ni cambiar una Task en Flow. Es una accion local: cambia el
 color del `BinItem` en Hiero y queda dentro de un unico Undo.
 
 Los cuatro botones de review existen para que un clip que se etiqueta de forma
-manual conserve el mismo lenguaje de color que Review Status. No son botones de
+manual conserve el mismo lenguaje de color que Rev Status. No son botones de
 Push: no escriben estados, notas ni datos remotos.
 
 ## Colores
@@ -23,14 +23,14 @@ Los cuatro botones de review resuelven su color desde
 
 | Boton ClipColor | Codigo de estado | Origen del color |
 |---|---|---|
-| Corrections | `corr` | Catalogo compartido de Review Status |
-| Review Lega | `revleg` | Catalogo compartido de Review Status |
-| Review Dir | `rev_di` | Catalogo compartido de Review Status |
+| Corrections | `corr` | Catalogo compartido de Rev Status |
+| Review Lega | `revleg` | Catalogo compartido de Rev Status |
+| Review Dir | `rev_di` | Catalogo compartido de Rev Status |
 | Approved | `apr` | Estado final de aprobacion del catalogo |
 
 `Approved` conserva la etiqueta corta historica del panel, pero toma el color
 del estado final `apr`. De ese modo no duplica un hex ni puede quedar distinto
-del panel Review Status cuando el catalogo se ajuste.
+del panel Rev Status cuando el catalogo se ajuste.
 
 ## Comportamiento y limites
 
@@ -52,7 +52,7 @@ Los fondos de los botones son datos semanticos, por eso no usan
 representa. Si el color es muy claro, se oscurece solo el fondo del boton para
 que el texto se lea; el `QColor` que llega al clip sigue siendo el original.
 
-ClipColor usa la misma estructura compacta de Edit y Review Status: `QScrollArea`
+ClipColor usa la misma estructura compacta de Edit y Rev Status: `QScrollArea`
 sin marco, grilla con 6 px horizontales y 3 px verticales, botones de 20 px,
 radio 3 y texto regular. La caja comun, hover, pressed y foco salen de
 `create_data_button_stylesheet()` en `LGA_NKS_StyleUtils`; asi el panel no
@@ -74,7 +74,7 @@ de columnas.
   - `ColorChangeWidget.change_clip_color()` aplica el color local dentro de
     Undo y aísla errores por clip.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_Status_Config.py`
-  - `get_status_color()` es la fuente unica de los colores de Review Status.
+  - `get_status_color()` es la fuente unica de los colores de Rev Status.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_StyleUtils.py`
   - `create_data_button_stylesheet()` concentra el estilo de botones que
     expresan colores de datos.

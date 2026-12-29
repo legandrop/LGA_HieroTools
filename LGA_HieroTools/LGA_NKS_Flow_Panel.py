@@ -3,14 +3,14 @@ ____________________________________________________________________
 
   LGA_NKS_Flow_Panel v2.68 | Lega
 
-  Panel Review Status con herramientas de review que interactuan con las tasks de
+  Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
   Actualizado para ser compatible con ambos sistemas de nomenclatura:
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
   v2.68: Antes del Pull se mira la app de cada proyecto del timeline.
-         El panel pasa a llamarse Review Status y su boton, Pull Status.
+         El panel pasa a llamarse Rev Status y su boton, Pull Status.
   v2.67: Flow Pull pone al dia la base local de ShotSync antes de comparar
          (pull_when_updated), con el boton en espera y la interfaz libre.
   v2.66: Los prerequisitos de Pull y Push los chequea cada uno, que sabe de
@@ -318,7 +318,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
         super(ColorChangeWidget, self).__init__()
 
         self.setObjectName("com.lega.FPTPanel")
-        self.setWindowTitle("Review Status")
+        self.setWindowTitle("Rev Status")
         debug_print("=== FlowPanel init ===")
 
         self.root_layout = QtWidgets.QVBoxLayout()

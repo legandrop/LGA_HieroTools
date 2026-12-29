@@ -165,7 +165,7 @@ Leyenda:
 
 Nada pendiente.
 
-### 5.2. Review Status Panel
+### 5.2. Rev Status Panel
 
 | Script | comp EXR | roto EXR | cleanup EXR | cg EXR (client) | comp Rev | roto Rev | cleanup Rev |
 |---|---|---|---|---|---|---|---|
