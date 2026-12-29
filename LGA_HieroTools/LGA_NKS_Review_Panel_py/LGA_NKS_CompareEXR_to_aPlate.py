@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CompareEXR_to_aPlate v1.17 | Lega
+  LGA_NKS_CompareEXR_to_aPlate v1.18 | Lega
 
   Compara los rangos de frames de los clips del track especificado (por defecto _comp_) con
   los clips correspondientes del track aPlate para verificar coincidencias.
 
+  v1.18: Encuentra las versiones con y sin vendor en el nombre del render
+         (LGA_NKS_VersionScan).
   v1.17: Pasa de la carpeta privada de Edit a la de Review, junto con el
          boton que la ejecuta. La logica de comparacion no cambia.
   v1.16: La ventana de resultados migra al modulo de estilo
@@ -30,6 +32,7 @@ from pathlib import Path
 import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore
+from LGA_NKS_Shared.LGA_NKS_VersionScan import scan_versions
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color as UIColor
 import sys
 
@@ -462,8 +465,7 @@ class HieroOperations:
         """Cambia el clip a la version mas alta disponible - COPIADO EXACTO del Pull"""
         binItem = clip.source().binItem()
         activeVersion = binItem.activeVersion()
-        vc = hiero.core.VersionScanner()
-        vc.doScan(activeVersion)
+        scan_versions(activeVersion)
         highest_version = self.get_highest_version(binItem)
         if highest_version:
             binItem.setActiveVersion(highest_version)

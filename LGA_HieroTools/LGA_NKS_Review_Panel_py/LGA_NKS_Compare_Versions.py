@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Compare_Versions v1.22 | Lega
+  LGA_NKS_Compare_Versions v1.23 | Lega
 
   Crea un nuevo track con una version anterior del clip seleccionado
   y pone al track en modo difference
@@ -11,6 +11,8 @@ ____________________________________________________________________
   Colorspaces y el Flow Pull, en LGA_NKS_FixColorspaces), en todas sus
   versiones cargadas.
 
+  v1.23: Encuentra las versiones con y sin vendor en el nombre del render
+         (LGA_NKS_VersionScan).
   v1.22: El track COMPARE entra con insert_video_tracks(): los efectos de los
          tracks de arriba ya no se despegan de sus clips.
   v1.21: El clip de COMPARE entraba con el colorspace por default del archivo:
@@ -27,6 +29,7 @@ import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, warn_lost_links
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtGui
+from LGA_NKS_Shared.LGA_NKS_VersionScan import scan_versions
 from pathlib import Path
 import sys
 import traceback
@@ -163,10 +166,9 @@ def scan_and_downgrade_clip_version(clip):
         versions = binItem.items()
         return sorted(versions, key=lambda v: int(v.name().split("_v")[-1]))
 
-    vc = hiero.core.VersionScanner()
     bin_item = clip.source().binItem()
     activeVersion = bin_item.activeVersion()
-    vc.doScan(activeVersion)
+    scan_versions(activeVersion)
 
     versions = get_all_versions(bin_item)
     if versions:

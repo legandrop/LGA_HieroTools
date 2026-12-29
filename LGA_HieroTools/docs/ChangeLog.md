@@ -1,4 +1,7 @@
 v4.038:
+Un clip sin vendor en el nombre no subía a la versión que sí lo lleva - En los proyectos donde el vendor va en el render y no en el shot, la misma task mezcla `PROJB_010_020_comp_v000` y `PROJB_010_020_VEN_comp_v001`. `VersionScanner().doScan()` de Hiero sólo cambia el número del nombre, así que el Pull dejaba el clip en el v000, la bajada de la última versión no lo cambiaba y Match Version decía «Version Not Available» con el archivo en disco. `LGA_NKS_VersionScan` (nuevo) suma después de ese escaneo las versiones del otro nombre, con el shot sacado de la carpeta. Si hay renders de más de un vendor no los mezcla. Lo usan Pull, el watcher de descargas, Match Version y los tres Compare. Probado con el escáner real de Nuke 17 fuera de Nuke Studio; falta verlo adentro. Prueba: `test_version_scan.py`.
+[ Versiones - Un clip encuentra las versiones con y sin vendor en el nombre ]
+
 La ventana de Shot Marks mostraba la foto de otro shot - Al pasar de una marca a otra, la ventana seguía con la foto de la primera que se había abierto. `_scale_thumb()` no reescala si la foto puesta ya tiene el ancho de la ventana, una comprobación que entró con la ventana redimensionable y que no miraba si la imagen era otra: como el ancho no cambia al navegar, la foto nueva nunca se ponía. `_show_thumb()` ahora vacía la foto antes de escalar (`LGA_NKS_ShotMarks_Nav v1.19`). Se vio recorriendo marcas en la misma ventana; abriendo una sola no se nota, porque la primera siempre sale bien.
 [ Shot Marks - La foto cambia al pasar de marca ]
 

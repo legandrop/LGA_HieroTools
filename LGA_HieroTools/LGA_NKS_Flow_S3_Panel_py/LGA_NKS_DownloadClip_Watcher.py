@@ -1,8 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_DownloadClip_Watcher v1.04 | Lega
+  LGA_NKS_DownloadClip_Watcher v1.05 | Lega
 
+  v1.05: Encuentra las versiones con y sin vendor en el nombre del render
+         (LGA_NKS_VersionScan).
   v1.04: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.03: Soporta markers "latest" para subir version del clip en timeline
@@ -370,11 +372,12 @@ def _switch_clip_to_highest_version(item):
         return False
 
     try:
-        vc = hiero.core.VersionScanner()
-        vc.doScan(active_version)
+        from LGA_NKS_Shared.LGA_NKS_VersionScan import scan_versions
+
+        scan_versions(active_version)
     except Exception as scan_error:
         debug_print(
-            f"VersionScanner.doScan fallo para '{clip_name}': {scan_error}",
+            f"El escaneo de versiones fallo para '{clip_name}': {scan_error}",
             level="warning",
         )
 

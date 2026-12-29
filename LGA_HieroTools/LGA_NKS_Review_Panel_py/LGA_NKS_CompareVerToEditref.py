@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CompareVerToEditref v1.20 | Lega
+  LGA_NKS_CompareVerToEditref v1.21 | Lega
 
   Compara los rangos de frames de los clips del track _compRev_ (TRACK_comp_REV) con
   los clips correspondientes del track EditRef para verificar coincidencias.
@@ -9,6 +9,8 @@ ____________________________________________________________________
   Track utilizado:
   - TRACK_comp_REV = "_compRev_": Track que contiene los archivos MOV o MXF con el render de COMP
 
+  v1.21: Encuentra las versiones con y sin vendor en el nombre del render
+         (LGA_NKS_VersionScan).
   v1.20: Pasa de la carpeta privada de Edit a la de Review, junto con el
          boton que la ejecuta. La logica de comparacion no cambia.
   v1.19: La ventana de resultados migra al modulo de estilo
@@ -34,6 +36,7 @@ from pathlib import Path
 import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore
+from LGA_NKS_Shared.LGA_NKS_VersionScan import scan_versions
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color as UIColor
 import sys
 
@@ -471,8 +474,7 @@ class HieroOperations:
         """Cambia el clip a la version mas alta disponible - COPIADO EXACTO del Pull"""
         binItem = clip.source().binItem()
         activeVersion = binItem.activeVersion()
-        vc = hiero.core.VersionScanner()
-        vc.doScan(activeVersion)
+        scan_versions(activeVersion)
         highest_version = self.get_highest_version(binItem)
         if highest_version:
             binItem.setActiveVersion(highest_version)

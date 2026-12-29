@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_MatchVerToEXR v0.84 | Lega
+  LGA_NKS_MatchVerToEXR v0.85 | Lega
 
   Busca la version actual de los clips del track _comp_ (TRACK_comp_EXR) e
   intenta subir la versión de los clips correspondientes del track _compRev_ (TRACK_comp_REV) a la misma versión.
 
+  v0.85: Encuentra las versiones con y sin vendor en el nombre del render
+         (LGA_NKS_VersionScan).
   v0.84: Pasa de la carpeta privada de Edit a la de Review, junto con el
          boton que la ejecuta. La logica de matching no cambia.
   v0.83: La ventana de resultados migra al modulo de estilo
@@ -34,6 +36,7 @@ from pathlib import Path
 import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore
+from LGA_NKS_Shared.LGA_NKS_VersionScan import scan_versions
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color as UIColor
 import sys
 
@@ -376,8 +379,7 @@ class HieroOperations:
         """Cambia el clip a la version mas alta disponible - COPIADO EXACTO del Pull"""
         binItem = clip.source().binItem()
         activeVersion = binItem.activeVersion()
-        vc = hiero.core.VersionScanner()
-        vc.doScan(activeVersion)
+        scan_versions(activeVersion)
         highest_version = self.get_highest_version(binItem)
         if highest_version:
             binItem.setActiveVersion(highest_version)

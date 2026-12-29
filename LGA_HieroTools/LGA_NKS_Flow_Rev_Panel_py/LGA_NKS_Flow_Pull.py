@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.96 | Lega
+  LGA_NKS_Flow_Pull v3.97 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.97: Encuentra las versiones con y sin vendor en el nombre del render
+         (LGA_NKS_VersionScan).
   v3.96: Cada shot se compara con la base de la app de su proyecto (TimelineData).
          Los que no se pudieron leer o no estan en la base se dicen en la ventana.
   v3.95: La ventana de resultados y los carteles dicen de cuando son los datos si
@@ -764,6 +766,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
 from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open
+from LGA_NKS_Shared.LGA_NKS_VersionScan import scan_versions
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Style,
     Color as UIColor,
@@ -4701,9 +4704,8 @@ class HieroOperations:
                     f"Pre-chequeo disco para {clip.name()}: "
                     f"disk_max={disk_max}, bin_max={bin_max}, ejecutando doScan..."
                 )
-                vc = hiero.core.VersionScanner()
                 _t_scan = time.perf_counter()
-                vc.doScan(activeVersion)
+                scan_versions(activeVersion)
                 _pull_stats_add("doscan", time.perf_counter() - _t_scan)
                 debug_print(f"doScan completado para clip: {clip.name()}")
 
