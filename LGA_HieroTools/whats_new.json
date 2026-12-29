@@ -4,6 +4,19 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.037",
+      "items": [
+        {
+          "kind": "improved",
+          "text": "Lo que hacés en Hiero se guarda sólo en ShotSync. Ya no se intenta copiar a PipeSync, así que no vuelve a salir el aviso de cambios que no se copiaron.",
+          "edition": [
+            "studio"
+          ]
+        }
+      ],
+      "date": "2026-12-29"
+    },
+    {
       "version": "4.036",
       "items": [
         {

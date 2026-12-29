@@ -1,5 +1,9 @@
 # What's new in LGA HieroTools
 
+## v4.037 (2026-12-29)
+
+- **Improved:** Lo que hacés en Hiero se guarda sólo en ShotSync. Ya no se intenta copiar a PipeSync, así que no vuelve a salir el aviso de cambios que no se copiaron. (Studio only)
+
 ## v4.036 (2026-12-29)
 
 - **New:** El Edit Panel tiene el botón `Shot Player`: abre en Shot Player los clips seleccionados, o el timeline entero, con los mismos cortes, transforms y AMF de cada clip. Desde ahí lo podés exportar. Necesita la última versión de Shot Player.
