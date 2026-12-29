@@ -1,5 +1,15 @@
 # What's new in LGA HieroTools
 
+## v4.036 (2026-12-29)
+
+- **New:** El Edit Panel tiene el botón `Shot Player`: abre en Shot Player los clips seleccionados, o el timeline entero, con los mismos cortes, transforms y AMF de cada clip. Desde ahí lo podés exportar. Necesita la última versión de Shot Player.
+- **Improved:** Si un cambio no se pudo copiar para quien todavía usa PipeSync, el Projects Panel te lo dice en una línea. En ShotSync queda guardado igual. (Studio only)
+- **Improved:** Los paneles y botones ya no se llaman Flow: `Flow Pull` es `Pull Status`, `Flow Review` es `Rev Status`, `Flow | S3` es `Shots | S3` y `Reveal in Flow` es `Reveal in Web`. Hacen lo mismo, están en el mismo lugar y conservan sus atajos.
+- **Improved:** Hiero Tools trabaja siempre con ShotSync: ya no hay que elegir la app en el Projects Panel. Si ShotSync no se puede actualizar, te avisa de cuándo son los datos y no guarda nada hasta que vuelva. (Studio only)
+- **Improved:** Cada proyecto usa siempre la app que le corresponde. Si en tu computadora falta, te lo dice en vez de usar la otra. (Client only)
+- **Fixed:** El Pull y Shot Info leen bien un timeline con proyectos de ShotSync y de PipeSync mezclados. Si un shot queda afuera, te dice cuál es el motivo. (Client only)
+- **Fixed:** `Reveal in Web` abre siempre el shot correcto de ShotSync. Si trabajabas en más de un sitio de ShotSync con el mismo navegador, podía mostrar otro.
+
 ## v4.035 (2026-12-23)
 
 - **Fixed:** Push, Pull y las demás herramientas del Flow Panel encuentran el shot cuando el render lleva el código del vendor y el nombre del shot no. Antes avisaban que el shot no existía.

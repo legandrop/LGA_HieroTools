@@ -4,6 +4,52 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.036",
+      "items": [
+        {
+          "kind": "improved",
+          "text": "Si un cambio no se pudo copiar para quien todavía usa PipeSync, el Projects Panel te lo dice en una línea. En ShotSync queda guardado igual.",
+          "edition": [
+            "studio"
+          ]
+        },
+        {
+          "kind": "improved",
+          "text": "Los paneles y botones ya no se llaman Flow: `Flow Pull` es `Pull Status`, `Flow Review` es `Rev Status`, `Flow | S3` es `Shots | S3` y `Reveal in Flow` es `Reveal in Web`. Hacen lo mismo, están en el mismo lugar y conservan sus atajos."
+        },
+        {
+          "kind": "improved",
+          "text": "Hiero Tools trabaja siempre con ShotSync: ya no hay que elegir la app en el Projects Panel. Si ShotSync no se puede actualizar, te avisa de cuándo son los datos y no guarda nada hasta que vuelva.",
+          "edition": [
+            "studio"
+          ]
+        },
+        {
+          "kind": "improved",
+          "text": "Cada proyecto usa siempre la app que le corresponde. Si en tu computadora falta, te lo dice en vez de usar la otra.",
+          "edition": [
+            "client"
+          ]
+        },
+        {
+          "kind": "fixed",
+          "text": "El Pull y Shot Info leen bien un timeline con proyectos de ShotSync y de PipeSync mezclados. Si un shot queda afuera, te dice cuál es el motivo.",
+          "edition": [
+            "client"
+          ]
+        },
+        {
+          "kind": "fixed",
+          "text": "`Reveal in Web` abre siempre el shot correcto de ShotSync. Si trabajabas en más de un sitio de ShotSync con el mismo navegador, podía mostrar otro."
+        },
+        {
+          "kind": "new",
+          "text": "El Edit Panel tiene el botón `Shot Player`: abre en Shot Player los clips seleccionados, o el timeline entero, con los mismos cortes, transforms y AMF de cada clip. Desde ahí lo podés exportar. Necesita la última versión de Shot Player."
+        }
+      ],
+      "date": "2026-12-29"
+    },
+    {
       "version": "4.035",
       "items": [
         {
