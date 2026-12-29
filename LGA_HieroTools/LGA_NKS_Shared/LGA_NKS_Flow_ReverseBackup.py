@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ReverseBackup v1.03 | Lega
+  LGA_NKS_Flow_ReverseBackup v1.04 | Lega
 
   Espejo inverso silencioso y desacoplado ShotSync -> Flow (Studio).
   Cuando LGA_HieroTools opera en modo ShotSync (Studio), replica en
@@ -11,6 +11,8 @@ ____________________________________________________________________
   (cero bucles). Las entidades o usuarios que solo existen en ShotSync
   se saltean limpiamente registrando status='skipped' en el log JSONL.
 
+  v1.04: Lo que no llego a Flow queda contado en copy_failures.json, para que el
+         Projects Panel lo muestre (copy_failures, dismiss_copy_failures).
   v1.03: _find_human_user usa LGA_NKS_Flow_People: comprueba que la fila sea la
          persona buscada en vez de tomar la primera. Un destinatario o reviewer
          que no esta en Flow queda en el log con su nombre; la nota sale igual
@@ -147,6 +149,58 @@ def is_reverse_backup_enabled(state_dir: Optional[Path] = None) -> bool:
         except Exception:
             pass
     return True
+
+
+# ---------------------------------------------------------------------------
+# Copias que no llegaron
+# ---------------------------------------------------------------------------
+# La copia corre en otro proceso y termina despues de la accion: lo que falla se
+# cuenta en un archivo y el Projects Panel lo muestra.
+
+# Lo que solo existe en ShotSync no se puede copiar, y no es una falla.
+_NOT_A_FAILURE = ("disabled", "project_not_in_flow", "user_not_in_flow")
+_NOT_A_FAILURE_ITEMS = ("recipient_not_in_flow", "reviewer_not_in_flow")
+
+
+def _is_copy_failure(result: Dict[str, Any]) -> bool:
+    if result.get("status") == "ok" or result.get("reason") in _NOT_A_FAILURE:
+        return False
+    if result.get("reason") == "partial_skipped":
+        skipped = (result.get("detail") or {}).get("skipped") or []
+        return any(not str(item).startswith(_NOT_A_FAILURE_ITEMS) for item in skipped)
+    return True
+
+
+def _copy_failures_path(state_dir: Optional[Path] = None) -> Path:
+    return (Path(state_dir) if state_dir is not None else get_reverse_backup_dir()) / "copy_failures.json"
+
+
+def copy_failures(state_dir: Optional[Path] = None) -> Tuple[int, str]:
+    """(cuantos cambios no llegaron a Flow, shot del ultimo), o (0, "")."""
+    try:
+        data = json.loads(_copy_failures_path(state_dir).read_text(encoding="utf-8"))
+        return max(0, int(data["count"])), str(data.get("shot") or "")
+    except (OSError, ValueError, KeyError, TypeError):
+        return 0, ""
+
+
+def dismiss_copy_failures(state_dir: Optional[Path] = None) -> None:
+    try:
+        _copy_failures_path(state_dir).unlink()
+    except OSError:
+        pass
+
+
+def _count_copy_failure(state_dir: Path, payload: Optional[Dict[str, Any]], lock_timeout: float = 5.0) -> None:
+    payload = payload or {}
+    items = payload.get("items") or [{}]
+    shot = payload.get("shot_code") or items[-1].get("shot_code") or ""
+    try:
+        with _reverse_lock(state_dir, lock_name="copy_failures.lock", timeout_sec=lock_timeout):
+            count, _last = copy_failures(state_dir)
+            _write_json_atomic(_copy_failures_path(state_dir), {"count": count + 1, "shot": str(shot)})
+    except Exception as exc:
+        append_reverse_log(op="copy_failures", status="error", reason=f"{type(exc).__name__}: {exc}")
 
 
 def _is_valid_studio_flow_url(url: str) -> bool:
@@ -1003,6 +1057,7 @@ class ReverseFlowBackupWorker:
     def _handle_shot_priority(self, sg: Any, payload: Dict[str, Any]) -> Dict[str, Any]:
         updated = 0
         skipped = 0
+        in_flow = 0  # salteados cuyo proyecto si esta en Flow
         for item in payload.get("items") or []:
             if not isinstance(item, dict):
                 continue
@@ -1014,11 +1069,14 @@ class ReverseFlowBackupWorker:
             shot = self._find_shot(sg, int(proj["id"]), shot_code) if proj else None
             if not shot:
                 skipped += 1
+                in_flow += bool(proj)
                 continue
             sg.update("Shot", int(shot["id"]), {"sg_prioridad": prio_val})
             updated += 1
         status = "ok" if updated and not skipped else ("partial" if updated else "skipped")
-        return self._log("shot_priority", status, "", {"updated": updated, "skipped": skipped})
+        # Solo si los que faltan son todos de proyectos que no estan en Flow.
+        reason = "project_not_in_flow" if skipped and not in_flow else ""
+        return self._log("shot_priority", status, reason, {"updated": updated, "skipped": skipped})
 
     def _handle_shot_media(self, sg: Any, payload: Dict[str, Any], staged_files: Dict[str, str]) -> Dict[str, Any]:
         project_name = str(payload.get("project_name") or "").strip()
@@ -1343,6 +1401,13 @@ class ReverseFlowBackupWorker:
         return self._log(op, "skipped", f"unknown_op:{op}")
 
     def execute_job(self, job: Dict[str, Any]) -> Dict[str, Any]:
+        result = self._execute_job(job)
+        if _is_copy_failure(result):
+            payload = job.get("payload")
+            _count_copy_failure(self.state_dir, payload if isinstance(payload, dict) else None)
+        return result
+
+    def _execute_job(self, job: Dict[str, Any]) -> Dict[str, Any]:
         op = str(job.get("op") or "unknown")
         staging_dir = job.get("staging_dir")
         staged_files = job.get("staged_files") if isinstance(job.get("staged_files"), dict) else {}
@@ -1372,6 +1437,8 @@ def run_job_file(job_path: str) -> int:
             staging_cleaned = True
     except Exception as exc:
         append_reverse_log(op="runner", status="error", reason=f"{type(exc).__name__}: {exc}")
+        if inferred_state_dir is not None:
+            _count_copy_failure(inferred_state_dir, None)
     finally:
         if not staging_cleaned and inferred_state_dir is not None:
             orphan_staging = inferred_state_dir / "staging" / path.stem
@@ -1455,6 +1522,10 @@ def enqueue_reverse_flow_backup(
             op=op,
             status="error",
             reason=f"enqueue_failed: {type(exc).__name__}: {exc}",
+        )
+        # Esto corre en el hilo que llamo, que puede ser el de la interfaz.
+        _count_copy_failure(
+            Path(state_dir) if state_dir is not None else get_reverse_backup_dir(), payload, lock_timeout=0.1
         )
 
     if staging_dir and os.path.isdir(staging_dir):

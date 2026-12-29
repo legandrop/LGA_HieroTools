@@ -920,6 +920,59 @@ class ReverseFlowBackupWorkerTests(unittest.TestCase):
         self.assertNotIn(b"\r\n", log_path.read_bytes())
         self.assertTrue(any("enqueue_failed" in e.get("reason", "") for e in self._read_logs()))
 
+    # -- lo que no llego a Flow queda contado, para el aviso del Projects Panel --
+
+    def _run(self, op, payload, sg=None):
+        worker = rb.ReverseFlowBackupWorker(
+            sg=sg or _seed_base_sg(), state_dir=self.state_dir, log_dir=self.log_dir, notifier=lambda *_: None
+        )
+        return worker.execute_job({"op": op, "payload": payload})
+
+    def test_una_copia_que_anda_no_cuenta_y_una_que_falla_si(self):
+        shot = {"project_name": "PROJA", "shot_code": "PROJA_101_010"}
+        self.assertEqual(self._run("shot_priority", {"items": [dict(shot, priority="high")]})["status"], "ok")
+        self.assertEqual(rb.copy_failures(self.state_dir), (0, ""))
+
+        broken = _seed_base_sg()
+        broken.update = mock.Mock(side_effect=OSError("sin red"))
+        self._run("shot_priority", {"items": [dict(shot, priority="high")]}, sg=broken)
+        self._run("clear_assignees", {"project_name": "PROJA", "shot_code": "PROJA_101_999", "task_names": ["Comp"]})
+        self.assertEqual(rb.copy_failures(self.state_dir), (2, "PROJA_101_999"))
+
+        rb.dismiss_copy_failures(self.state_dir)
+        self.assertEqual(rb.copy_failures(self.state_dir), (0, ""))
+
+    def test_lo_que_solo_existe_en_shotsync_no_es_una_falla(self):
+        self._run("clear_assignees", {"project_name": "PROJZ", "shot_code": "PROJZ_101_010"})
+        self._run("shot_priority", {"items": [{"project_name": "PROJZ", "shot_code": "PROJZ_101_010"}]})
+        self._run("assign_assignee", {
+            "project_name": "PROJA", "shot_code": "PROJA_101_010",
+            "user_name": "Nadie Conocido", "user_email": "nadie@estudio.tv", "task_names": ["Comp"],
+        })
+        self.assertEqual(rb.copy_failures(self.state_dir), (0, ""))
+        for skipped, expected in ((["recipient_not_in_flow:X"], False), (["recipient_not_in_flow:X", "missing_image:a.jpg"], True)):
+            result = {"status": "partial", "reason": "partial_skipped", "detail": {"skipped": skipped}}
+            self.assertEqual(rb._is_copy_failure(result), expected)
+
+    def test_un_trabajo_ilegible_o_que_no_se_pudo_encolar_tambien_cuenta(self):
+        jobs = self.state_dir / "jobs"
+        jobs.mkdir(parents=True)
+        (jobs / "roto.json").write_text("{", encoding="utf-8")
+        with mock.patch.object(rb, "get_reverse_log_dir", return_value=self.log_dir):
+            rb.run_job_file(str(jobs / "roto.json"))
+            self.assertEqual(rb.copy_failures(self.state_dir), (1, ""))
+            with mock.patch.object(rb, "is_reverse_backup_enabled", return_value=True), \
+                 mock.patch.object(rb, "_stage_temp_files", side_effect=OSError("disco lleno")):
+                self.assertFalse(rb.enqueue_reverse_flow_backup(
+                    "push", {"shot_code": "PROJA_101_010"}, state_dir=self.state_dir))
+        self.assertEqual(rb.copy_failures(self.state_dir), (2, "PROJA_101_010"))
+
+    def test_un_archivo_danado_no_rompe_nada(self):
+        self.state_dir.mkdir(parents=True, exist_ok=True)
+        for text in ("", "[]", '{"count": "x"}'):
+            (self.state_dir / "copy_failures.json").write_text(text, encoding="utf-8")
+            self.assertEqual(rb.copy_failures(self.state_dir), (0, ""))
+
 
 if __name__ == "__main__":
     unittest.main()

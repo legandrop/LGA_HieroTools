@@ -6,7 +6,9 @@ los publish del equipo.
 """
 
 import ast
+import os
 import sys
+import tempfile
 import threading
 import time
 import types
@@ -599,11 +601,58 @@ class NoticeButtonsTests(QtTestCase):
         panel = Panel()
         panel.refresh_button = QtWidgets.QPushButton(panel)
         UIManager._build_data_notice(panel)
+        UIManager._build_copy_notice(panel)
         UIManager.setup_connections(panel)
         self.assertEqual(list(panel.data_notice_buttons), ["open_shotsync"])
         panel.data_notice_buttons["open_shotsync"].click()
         panel.refresh_button.click()
         self.assertEqual(pressed, ["open", "refresh"])
+
+
+class CopyNoticeTests(QtTestCase):
+    """La línea de los cambios que no se copiaron a Flow, con la carpeta que mira."""
+
+    def test_aparece_sola_cuando_una_copia_falla_y_se_va_con_dismiss(self):
+        from LGA_NKS_Projects_Panel_py.LGA_NKS_UIManager import UIManager
+        from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtWidgets
+        from LGA_NKS_Shared import LGA_NKS_Flow_ReverseBackup as flow_copy
+
+        with tempfile.TemporaryDirectory() as folder:
+            state = Path(folder)
+            enabled = mock.Mock(return_value=True)
+            names = {"flow_copy": flow_copy, "os": os}
+            refresh = panel_method("LGA_NKS_Projects_Panel.py", "_refresh_copy_notice", names)
+            dismiss = panel_method("LGA_NKS_Projects_Panel.py", "on_copy_notice_dismissed", names)
+
+            class Panel(QtWidgets.QWidget):
+                _refresh_copy_notice = refresh
+                on_copy_notice_dismissed = dismiss
+
+            panel = Panel()
+            UIManager._build_copy_notice(panel)
+            panel._copy_watcher = QtCore.QFileSystemWatcher(panel)
+            panel._copy_watcher.directoryChanged.connect(panel._refresh_copy_notice)
+            with mock.patch.object(flow_copy, "get_reverse_backup_dir", return_value=state), \
+                 mock.patch.object(flow_copy, "is_reverse_backup_enabled", enabled):
+                panel._refresh_copy_notice()
+                self.assertTrue(panel.copy_notice.isHidden())
+
+                flow_copy._count_copy_failure(state, {"shot_code": "PROJA_101_010"})
+                self.wait(lambda: not panel.copy_notice.isHidden())
+                self.assertEqual(
+                    panel.copy_notice_label.text(),
+                    "1 change was not copied to PipeSync. Last: PROJA_101_010.",
+                )
+                self.assertFalse(panel.copy_notice.isHidden())
+
+                enabled.return_value = False  # client
+                panel._refresh_copy_notice()
+                self.assertTrue(panel.copy_notice.isHidden())
+
+                enabled.return_value = True
+                panel.on_copy_notice_dismissed()
+                self.assertTrue(panel.copy_notice.isHidden())
+            panel._copy_watcher.removePaths(panel._copy_watcher.directories())
 
 
 class WithoutBlockingTests(QtTestCase):

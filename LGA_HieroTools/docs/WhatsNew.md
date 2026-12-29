@@ -13,6 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.036
+- [improved][studio] Si un cambio no se pudo copiar para quien todavía usa PipeSync, el Projects Panel te lo dice en una línea. En ShotSync queda guardado igual.
 - [improved] Los paneles y botones ya no se llaman Flow: `Flow Pull` es `Pull Status`, `Flow Review` es `Review Status`, `Flow | S3` es `Shots | S3` y `Reveal in Flow` es `Reveal in Web`. Hacen lo mismo, están en el mismo lugar y conservan sus atajos.
 - [improved][studio] Hiero Tools trabaja siempre con ShotSync: ya no hay que elegir la app en el Projects Panel. Si ShotSync no se puede actualizar, te avisa de cuándo son los datos y no guarda nada hasta que vuelva.
 - [improved][client] Cada proyecto usa siempre la app que le corresponde. Si en tu computadora falta, te lo dice en vez de usar la otra.

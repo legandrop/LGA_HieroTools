@@ -30,6 +30,25 @@ Si no encuentra a nadie, la nota se manda sin ese destinatario y el resultado es
 
 La usan también `LGA_NKS_Flow_Push_connector.py` (`get_author_firstname`), `LGA_NKS_Flow_CreateShot.py` (`resolve_reviewer_ids`) y `LGA_NKS_Flow_Assign_Assignee.py` (`ShotGridManager.find_user_by_name`). Pruebas: `LGA_HieroTools/tests/test_flow_people.py`.
 
+## Cuando una copia no llega
+
+La copia corre en otro proceso y termina después de la acción, que ya quedó en ShotSync. Lo que no llega a Flow se cuenta en `<state_dir>/copy_failures.json` (`{"count": 3, "shot": "PROJA_101_0010"}`) y el Projects Panel lo muestra en una línea, con un botón `Dismiss` que borra ese archivo. No frena ni demora nada, y no reintenta: el detalle está en `shotsync_reverse_flow_backup.jsonl`.
+
+- **Cuenta:** un error, credenciales de Flow que faltan, un shot, task o versión que no está en Flow, o un adjunto que no subió (`_is_copy_failure()`).
+- **No cuenta:** lo que sólo existe en ShotSync, porque no hay a quién avisarle: un proyecto o una persona que no están en Flow (`_NOT_A_FAILURE`, `_NOT_A_FAILURE_ITEMS`).
+- **Cómo se entera el panel:** `_refresh_copy_notice()` lee el archivo con cada escaneo, y un `QFileSystemWatcher` sobre la carpeta avisa cuando cambia. No hay timer. Si la carpeta todavía no existe, se empieza a mirar en el escaneo siguiente.
+- En client no hay copia, así que la línea no sale.
+
+## Cómo sacar la copia
+
+Cuando nadie del estudio use PipeSync:
+
+1. Las siete llamadas a `enqueue_reverse_flow_backup()` de la tabla de abajo, con su import, y lo que arma sus datos (`reverse_meta`, `reverse_items`).
+2. En `LGA_NKS_Projects_Panel.py`: el import `flow_copy`, `_copy_watcher`, `_refresh_copy_notice()` y `on_copy_notice_dismissed()`. En `LGA_NKS_UIManager.py`: `_build_copy_notice()`, su conexión y el tooltip `copy_failures`.
+3. `LGA_NKS_Flow_ReverseBackup.py`, `tests/test_reverse_flow_backup.py`, `CopyNoticeTests` de `tests/test_local_sync.py` y este documento.
+
+`LGA_NKS_Flow_People.py` se queda: lo usan las tools que trabajan contra Flow en client.
+
 ## Las 7 rutas conectadas
 
 | Ruta | `op` | Qué replica en Flow |

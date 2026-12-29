@@ -7,6 +7,7 @@ ____________________________________________________________________
   Centraliza creación de widgets, conexión de señales, y manejo de eventos.
 
   v1.14: Se van el toggle PipeSync | ShotSync y los botones de cambiar de app del aviso.
+         Linea con los cambios que no se copiaron a PipeSync (_build_copy_notice).
   v1.13: Aviso de datos viejos arriba de la lista (_build_data_notice). El toggle
          PipeSync | ShotSync nace con padre: al mostrarlo abria una ventana.
   v1.12: Los botones del rail usan el tooltip propio (set_custom_tooltip). El
@@ -80,6 +81,10 @@ TOOLTIPS = {
     "settings": "Configuración",
     "organize": "Organiza los clips en bins basándose en su ruta de archivo",
     "clean": "Elimina clips no usados del proyecto",
+    "copy_failures": (
+        "En ShotSync están guardados.<br>"
+        "Quien todavía usa PipeSync no los ve: avisale por otro lado."
+    ),
 }
 
 
@@ -154,6 +159,7 @@ class UIManager:
             projects_container_layout.addLayout(toggle_row)
 
         projects_container_layout.addWidget(UIManager._build_data_notice(panel))
+        projects_container_layout.addWidget(UIManager._build_copy_notice(panel))
         projects_container_layout.addWidget(scroll_area)
 
         # Información de estado (contador), debajo de la lista
@@ -416,11 +422,38 @@ class UIManager:
         return box
 
     @staticmethod
+    def _build_copy_notice(panel):
+        """Cambios que no se copiaron a Flow, para quien sigue en PipeSync. Arranca oculto.
+
+        Se va junto con la copia (LGA_NKS_Flow_ReverseBackup).
+        """
+        box = QtWidgets.QWidget()
+        row = QtWidgets.QHBoxLayout(box)
+        row.setContentsMargins(PROJECT_ITEM_LEFT_MARGIN, 2, PROJECT_ITEM_LEFT_MARGIN, 4)
+        row.setSpacing(6)
+
+        panel.copy_notice_label = QtWidgets.QLabel("")
+        panel.copy_notice_label.setWordWrap(True)
+        panel.copy_notice_label.setStyleSheet("QLabel { color: %s; }" % Color.TEXT)
+        set_custom_tooltip(panel.copy_notice_label, TOOLTIPS["copy_failures"])
+        row.addWidget(panel.copy_notice_label, 1)
+
+        panel.copy_notice_button = QtWidgets.QPushButton("Dismiss")
+        panel.copy_notice_button.setStyleSheet(Style.BTN_SMALL)
+        panel.copy_notice_button.setCursor(QtCore.Qt.PointingHandCursor)
+        row.addWidget(panel.copy_notice_button)
+
+        box.setVisible(False)
+        panel.copy_notice = box
+        return box
+
+    @staticmethod
     def setup_connections(panel):
         """Configurar las conexiones de señales del panel"""
         panel.refresh_button.clicked.connect(panel.on_refresh_clicked)
         for action, _text, handler in DATA_NOTICE_BUTTONS:
             panel.data_notice_buttons[action].clicked.connect(getattr(panel, handler))
+        panel.copy_notice_button.clicked.connect(panel.on_copy_notice_dismissed)
         if hasattr(panel, 'settings_button'):
             panel.settings_button.clicked.connect(panel.show_settings_view)
         if REIMPORT_BUTTON and hasattr(panel, 'reimport_button'):

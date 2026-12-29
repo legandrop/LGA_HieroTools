@@ -172,6 +172,7 @@ from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, is_widget_alive, iter_live_widgets
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
+from LGA_NKS_Shared import LGA_NKS_Flow_ReverseBackup as flow_copy
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     get_backend_label,
@@ -596,6 +597,8 @@ class ProjectsPanel(QtWidgets.QWidget):
         UIManager.setup_ui(self)
         UIManager.setup_connections(self)
         local_sync.on_update("projects_panel", self._on_local_data_updated)
+        self._copy_watcher = QtCore.QFileSystemWatcher(self)
+        self._copy_watcher.directoryChanged.connect(self._refresh_copy_notice)
         self.setAcceptDrops(True)
         self._create_media_drop_overlay()
         try:
@@ -2321,6 +2324,26 @@ class ProjectsPanel(QtWidgets.QWidget):
             for action, button in self.data_notice_buttons.items():
                 button.setVisible(action in notice.actions)
         self.data_notice.setVisible(notice is not None)
+        self._refresh_copy_notice()
+
+    def _refresh_copy_notice(self, _path=None):
+        """Muestra u oculta la linea de los cambios que no se copiaron a Flow."""
+        count, shot = 0, ""
+        if flow_copy.is_reverse_backup_enabled():
+            count, shot = flow_copy.copy_failures()
+            # La copia termina despues, en otro proceso: avisa la carpeta, sin timer.
+            folder = str(flow_copy.get_reverse_backup_dir())
+            if not self._copy_watcher.directories() and os.path.isdir(folder):
+                self._copy_watcher.addPath(folder)
+        if count:
+            what = "1 change was" if count == 1 else "%d changes were" % count
+            last = " Last: %s." % shot if shot else ""
+            self.copy_notice_label.setText("%s not copied to PipeSync.%s" % (what, last))
+        self.copy_notice.setVisible(count > 0)
+
+    def on_copy_notice_dismissed(self):
+        flow_copy.dismiss_copy_failures()
+        self._refresh_copy_notice()
 
     def on_open_shotsync_clicked(self):
         if not local_sync.open_shotsync():

@@ -64,7 +64,7 @@ probar un click en una fila del Pull, con y sin EditRef.
 
 ### Shot Info, Modify Shot y Assignee leen la base local como este
 
-El Projects Panel y Flow Pull ponen al dia la base de ShotSync antes de leerla
+El Projects Panel y Pull Status ponen al dia la base de ShotSync antes de leerla
 (`Docu_Base_Local_al_Dia.md`). Los demas leen lo que haya: con el auto-refresh del panel en
 5 min y la app cerrada, como mucho unos 10 minutos atras. Si molesta, llamar a
 `local_sync.request_update()` al abrir la ventana y refrescarla en `on_done`.
@@ -74,7 +74,8 @@ El Projects Panel y Flow Pull ponen al dia la base de ShotSync antes de leerla
 Mientras haya artistas en PipeSync, cada accion confirmada en ShotSync se copia a Flow
 (`LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_ReverseBackup.py`, ver `Docu_ShotSync_ReverseBackup.md`).
 Cuando pase el ultimo, se van ese modulo, `LGA_NKS_ShotSync_DualWrite.py` (el espejo contrario, que ya
-no corre en ningun caso) y sus llamadas en Push, asignados, prioridad, Create, Modify y Thumbnail.
+no corre en ningun caso) y sus llamadas en Push, asignados, prioridad, Create, Modify y Thumbnail. Los
+pasos estan en "Cómo sacar la copia" de ese documento.
 
 ### Sacar PipeSync Client cuando termine el ultimo proyecto en Flow
 
