@@ -4,6 +4,24 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.038",
+      "items": [
+        {
+          "kind": "fixed",
+          "text": "Create NK v000 pone el código del vendor en el nombre del script cuando el template lo lleva, así los renders salen con el nombre correcto. `Open in NukeX` encuentra ese script también desde el clip v000."
+        },
+        {
+          "kind": "fixed",
+          "text": "El Pull, Match Version y los Compare encuentran la última versión aunque unos renders del shot lleven el código del vendor en el nombre y otros no. Antes el clip se quedaba en la versión vieja."
+        },
+        {
+          "kind": "fixed",
+          "text": "La ventana de Shot Marks muestra la foto de cada shot al pasar de una marca a otra. Antes se quedaba con la primera que habías abierto."
+        }
+      ],
+      "date": "2026-12-29"
+    },
+    {
       "version": "4.037",
       "items": [
         {

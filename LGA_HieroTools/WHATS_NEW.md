@@ -1,5 +1,11 @@
 # What's new in LGA HieroTools
 
+## v4.038 (2026-12-29)
+
+- **Fixed:** Create NK v000 pone el código del vendor en el nombre del script cuando el template lo lleva, así los renders salen con el nombre correcto. `Open in NukeX` encuentra ese script también desde el clip v000.
+- **Fixed:** El Pull, Match Version y los Compare encuentran la última versión aunque unos renders del shot lleven el código del vendor en el nombre y otros no. Antes el clip se quedaba en la versión vieja.
+- **Fixed:** La ventana de Shot Marks muestra la foto de cada shot al pasar de una marca a otra. Antes se quedaba con la primera que habías abierto.
+
 ## v4.037 (2026-12-29)
 
 - **Improved:** Lo que hacés en Hiero se guarda sólo en ShotSync. Ya no se intenta copiar a PipeSync, así que no vuelve a salir el aviso de cambios que no se copiaron. (Studio only)
