@@ -2,7 +2,7 @@
 
 ## Por qué existe
 
-El pack no le pregunta al servidor: lee la base que la app deja en la PC. Flow Pull, Shot
+El pack no le pregunta al servidor: lee la base que la app deja en la PC. Pull Status, Shot
 Info, los colores y las personas salen de ahí. Si la app lleva un rato cerrada, esa base
 está vieja, y un Pull dice que no hay cambios cuando sí los hay.
 
@@ -29,7 +29,7 @@ avisa si no se pudo.
 | Límite | Valor | Por qué |
 |---|---|---|
 | Al abrir o refrescar el Projects Panel | 5 min | Es para no trabajar con datos de ayer; no hace falta más |
-| Antes de un Flow Pull | 1 min | Compara estados: ahí un publish recién hecho importa |
+| Antes de un Pull Status | 1 min | Compara estados: ahí un publish recién hecho importa |
 | Lo que se espera un sync | 20 s | Uno normal tarda menos de un segundo. Si la vez anterior ShotSync no contestó, 5 s: sin red, cada Pull esperaría el plazo entero para terminar igual |
 | Reintento después de un fallo | 60 s | Sólo para los refrescos automáticos. El botón Refresh y el Pull insisten siempre |
 
@@ -46,7 +46,7 @@ cuenta como que no hay.
 ## Lo que ve la persona
 
 - Mientras ShotSync sincroniza, el renglón de abajo del Projects Panel dice `Updating
-  ShotSync...`, y el botón Flow Pull, `Updating...`. La interfaz queda libre.
+  ShotSync...`, y el botón Pull Status, `Updating...`. La interfaz queda libre.
 - Si se lee una base que no está al día, el Projects Panel muestra un aviso arriba de la
   lista: de cuándo es, el motivo en palabras y qué hacer (`Open ShotSync`). El código de error queda en el log del panel.
 - Al volver a Hiero después de `Open ShotSync` se reintenta solo.

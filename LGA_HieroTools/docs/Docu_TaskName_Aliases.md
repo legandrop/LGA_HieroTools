@@ -158,7 +158,7 @@ Leyenda:
 
 ---
 
-### Flow Pull / Push / Info
+### Pull Status / Push / Info
 
 | Script | Estado |
 |--------|--------|
@@ -176,7 +176,7 @@ Leyenda:
 | `LGA_NKS_Assignee_Panel_py/LGA_NKS_Flow_Assign_Assignee.py` | ✅ Actualizado v1.25 — ídem |
 | `LGA_NKS_Assignee_Panel_py/LGA_NKS_Flow_Clear_Assignees.py` | ✅ Actualizado v1.25 — ídem |
 
-### Flow | S3 Panel
+### Shots | S3 Panel
 
 | Script | Estado |
 |--------|--------|

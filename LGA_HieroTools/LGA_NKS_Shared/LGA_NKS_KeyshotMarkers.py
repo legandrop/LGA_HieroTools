@@ -58,7 +58,7 @@ KEYSHOT_META_KEY = "tag.lga_keyshot"
 SHOTMARKS_META_KEY = "tag.lga_shotmarks"
 KEYSHOT_ICON = "icons:TagRed.png"
 KEYSHOT_NAME_SUFFIX = " Keyshot"
-KEYSHOT_NOTE = "Keyshot (PipeSync)"
+KEYSHOT_NOTE = "Keyshot"
 UNDO_NAME = "Keyshot Markers"
 
 

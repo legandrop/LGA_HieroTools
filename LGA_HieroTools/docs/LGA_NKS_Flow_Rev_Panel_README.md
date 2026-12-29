@@ -1,14 +1,14 @@
 > **Regla de documentacion**: este archivo describe el estado actual del codigo. No es un historial de cambios.
 
-# Flow Review Panel (`LGA_NKS_Flow_Panel`)
+# Review Status Panel (`LGA_NKS_Flow_Panel`)
 
 ## Por qué existe
 
-Flow Review reúne el recorrido de review sobre material ya sincronizado: traer el
+Review Status reúne el recorrido de review sobre material ya sincronizado: traer el
 estado actual desde Flow, inspeccionar un shot y sus comentarios, generar una
 imagen para notas y empujar el siguiente estado de revisión. El nombre anterior,
 `Flow`, era demasiado amplio y se confundía con las operaciones de creación,
-consulta y acceso que viven en Flow | S3.
+consulta y acceso que viven en Shots | S3.
 
 Solo cambia la identidad visible y la carpeta privada. El módulo
 `LGA_NKS_Flow_Panel.py`, la clase `ColorChangeWidget` y el `objectName`
@@ -26,13 +26,13 @@ nueva.
 
 ## Botones fijos
 
-1. **Flow Pull** — click procesa todos los shots del timeline; Shift+click solo el seleccionado.
+1. **Pull Status** — click procesa todos los shots del timeline; Shift+click solo el seleccionado.
    Antes de comparar pone al día la base local de ShotSync (`pull_when_updated()`): el botón
    dice `Updating...` y NKS queda libre. Corre siempre; si comparó contra datos viejos, lo dice
    abajo de la tabla. Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
    Click en una fila de resultados navega al shot; con el checkbox **Shot Info** prendido abre
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
-   [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-flow-pull).
+   [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-pull-status).
    Si el timeline de la fila ya es el activo, la navegación no llama al switch del Projects
    Panel ni a `processEvents()` (`_ensure_pull_result_sequence_active()`, v3.89): ese
    `processEvents()` vaciaba trabajo pendiente de NKS y un click llegaba a trabar 2 s.
@@ -173,9 +173,9 @@ nueva.
    sin mínimo propio usa el `minimumSizeHint` del scroll area, más alto que una
    fila (por eso lleva `setMinimumHeight(1)`).
 
-   **Columnas:** Shot, Task, v_Flow, v_NKS, descarga, Previous Status, New
+   **Columnas:** Shot, Task, v_Pub, v_NKS, descarga, Previous Status, New
    Status. Desde v3.75 no hay columna v_Status (el status de la versión en Flow
-   no se usaba para decidir nada) y v_SG pasó a llamarse v_Flow y a ir antes
+   no se usaba para decidir nada) y v_SG pasó a llamarse v_Pub y a ir antes
    que v_NKS, para leer "lo que hay en Flow / lo que tengo".
 
    **v_NKS es la versión DESPUÉS del Pull** (v3.76). La fila se agrega recién
@@ -192,7 +192,7 @@ nueva.
    celda entera es el botón: no hay una caja adentro, el hover ilumina la celda
    completa. Es un cell widget, así que se come el click: no selecciona la fila
    ni navega al clip, y no hace falta seleccionar nada antes. Cuando
-   v_NKS < v_Flow, la celda de v_NKS y la de descarga van en el violeta de
+   v_NKS < v_Pub, la celda de v_NKS y la de descarga van en el violeta de
    acción (`Color.ACCENT`, hover `ACCENT_HOVER`): el color une "estás atrasado"
    con "esto lo arregla". Al día la celda queda neutra (hover `SURFACE_HOVER`)
    y vuelve a bajar la última. El glifo es el de EXR Publish de PipeSync,
@@ -221,7 +221,7 @@ nueva.
    secuencia (salvo los de Shot Marks) y se pone uno por shot keyshot de PipeSync
    en el centro de su clip de task. Detalle: [Docu_Keyshot_Markers.md](Docu_Keyshot_Markers.md).
 2. **Shot Info** — muestra datos del shot y comentarios/versiones de la task; shortcut `Shift+T`.
-3. **Review Pic** — captura el viewer con número de frame y la abre en FrameRev para anotarla; Save en FrameRev deja la anotación en ese mismo JPG, que Flow Push sube con la nota (ver `Docu_FrameRev.md`).
+3. **Review Pic** — captura el viewer con número de frame y la abre en FrameRev para anotarla; Save en FrameRev deja la anotación en ese mismo JPG, que Push Status sube con la nota (ver `Docu_FrameRev.md`).
 
 ## Botones de estado
 
@@ -263,23 +263,23 @@ legible; el color aplicado al clip sigue siendo el valor real sin esa correcció
 
 ## Responsabilidades
 
-- **Flow Pull** lee Flow/PipeSync y actualiza el timeline.
+- **Pull Status** lee Flow/PipeSync y actualiza el timeline.
 - **Shot Info** es observación: consulta y presenta historial, notas y versiones.
 - **Review Pic** crea material auxiliar para comunicar feedback.
-- **Botones de estado** realizan Flow Push; el Shift+Click elige la Version de
+- **Botones de estado** realizan Push Status; el Shift+Click elige la Version de
   Flow de la nota (ver "Gestos de los botones de estado").
 
 El panel no crea shots, no administra vendor groups y no lanza operaciones S3.
-Esas responsabilidades pertenecen a Flow | S3 y Assignee.
+Esas responsabilidades pertenecen a Shots | S3 y Assignee.
 
 ## Referencias técnicas
 
 - `LGA_HieroTools/LGA_NKS_Flow_Panel.py`
-  - `ColorChangeWidget.__init__()` fija `Flow Review` como título visible sin cambiar el `objectName`.
+  - `ColorChangeWidget.__init__()` fija `Review Status` como título visible sin cambiar el `objectName`.
   - `build_buttons(mode)` arma los tres botones fijos y agrega los estados del contexto.
   - `on_context_changed(mode)` reconstruye el panel al alternar Studio/Client.
   - `run_FPT_pull_with_deselect()` y `run_FPT_pull()` ejecutan los dos alcances de Pull.
-  - `handle_color_button_click()` y `handle_color_button_shift_click()` enrutan Flow Push.
+  - `handle_color_button_click()` y `handle_color_button_shift_click()` enrutan Push Status.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_Status_Config.py`
   - `PUSH_BUTTONS` y `get_push_buttons(mode)` son la fuente única de labels, códigos, colores y orden.
   - `get_task_status_codes(mode)` da los estados del popup de filtro del Pull; `PERSONAL_REVIEW_CODES`, los de "Only in review".

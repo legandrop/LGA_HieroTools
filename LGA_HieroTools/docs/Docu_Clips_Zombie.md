@@ -45,7 +45,7 @@ se pueda atajar. Cualquier código que recorra clips tiene que chequear primero
 huérfano.
 
 `items()` hace lo mismo (medido el 2026-11-16 en NKS 16, lectura de NULL en
-`studio-16.0.4.dll`). Así se cayó NKS al terminar cada Flow Pull en una
+`studio-16.0.4.dll`). Así se cayó NKS al terminar cada Pull Status en una
 secuencia con 153 zombies: la pasada de MXF de Fix Colorspaces recorría las
 versiones de todos los BinItems del timeline. Desde `LGA_NKS_FixColorspaces`
 v1.28, su `_bin_item_seguro()` descarta los huérfanos antes de tocarlos. El

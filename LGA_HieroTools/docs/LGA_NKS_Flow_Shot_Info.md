@@ -15,9 +15,9 @@ Archivo: [LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py](../LGA_NKS_Flow_R
 
 Hay **una sola ventana de Shot Info**. Todas las formas de abrirla llaman a `open_shot_info()` de `LGA_NKS_Shared/LGA_NKS_ShotInfoOnReview.py`:
 
-1. **Boton Shot Info** del Flow Review Panel y su shortcut **Shift+T** (`LGA_NKS_Flow_Panel.py`, `run_shot_info_script`).
+1. **Boton Shot Info** del Review Status Panel y su shortcut **Shift+T** (`LGA_NKS_Flow_Panel.py`, `run_shot_info_script`).
 2. **Prev/Next Rev** del panel Viewer | TL (`LGA_NKS_ViewerTL_Panel.py`), al terminar el salto. Existe para revisar en cadena: cada shot nuevo trae su info sin un segundo click.
-3. **Click en una fila del Flow Pull** (`LGA_NKS_Flow_Pull.py`, `navigate_to_table_row`), con el checkbox **Shot Info** de esa ventana prendido. Vale para cualquier fila.
+3. **Click en una fila del Pull Status** (`LGA_NKS_Flow_Pull.py`, `navigate_to_table_row`), con el checkbox **Shot Info** de esa ventana prendido. Vale para cualquier fila.
 
 Reglas, iguales para las tres (Lega, 2026-11-24):
 
@@ -28,7 +28,7 @@ Reglas, iguales para las tres (Lega, 2026-11-24):
 
 ### Quien tiene la apertura automatica
 
-**Flow Pull:** quien prenda el checkbox **Shot Info**, apagado por default y guardado en `FlowPull.ini` (clave `shot_info`).
+**Pull Status:** quien prenda el checkbox **Shot Info**, apagado por default y guardado en `FlowPull.ini` (clave `shot_info`).
 
 **Prev/Next Rev del ViewerTL:** el clic recorre el estado personal y hoy abre Shot Info solo para Lega. Shift+clic recorre Review Dir y abre Shot Info para cualquier reviewer después de un salto efectivo. Por teclado, Ctrl+Alt+coma/punto recorre Review Dir y Ctrl+Alt+Shift+coma/punto recorre el estado personal. La lista para el salto personal es `REVIEWERS_WITH_AUTO_SHOT_INFO` en `LGA_NKS_ShotInfoOnReview.py`. **Para habilitarlo a otro reviewer basta con agregar su clave a ese set**: ViewerTL consulta `is_enabled_for()`. Las claves son las normalizadas que ya usan los dos paneles: `lega`, `sebas`, `juano`, `javi`, `charly`. Ojo con Sebas: en ViewerTL su `rev_type` es `sup`, y `execute_prevnext_rev` lo traduce a `sebas` antes de consultar. Para que un reviewer nuevo lo tenga, primero tiene que existir en `usuarios_config` de ViewerTL.
 

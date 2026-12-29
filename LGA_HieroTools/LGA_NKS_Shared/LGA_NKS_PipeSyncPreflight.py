@@ -241,23 +241,23 @@ def _build_error_text(action_name, state, require_flow_credentials=False):
     lines = [
         f"No se puede ejecutar {action_name} en modo '{state['mode']}'.",
         "",
-        "Faltan los siguientes prerequisitos de PipeSync:",
+        "Faltan los siguientes prerequisitos de PipeSync Client:",
         *missing,
         "",
-        "Abrí PipeSync, configurá Flow y sincronizá para generar cache/DB local.",
+        "Abrí PipeSync Client, configurá Flow y sincronizá para generar cache/DB local.",
     ]
     return "\n".join(lines)
 
 
 def validate_pull_preflight():
     state = _build_state(require_flow_credentials=False)
-    action_label = "ShotSync Pull" if state.get("backend") == "shotsync" else "Flow Pull"
+    action_label = "Pull Status"
     message = _build_error_text(action_label, state, require_flow_credentials=False)
     return message == "", message, state
 
 
 def validate_push_preflight():
     state = _build_state(require_flow_credentials=True)
-    action_label = "ShotSync Push" if state.get("backend") == "shotsync" else "Flow Push"
+    action_label = "Push Status"
     message = _build_error_text(action_label, state, require_flow_credentials=True)
     return message == "", message, state

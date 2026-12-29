@@ -1,8 +1,8 @@
-# Labels de XYplorer en el Flow Pull
+# Labels de XYplorer en el Pull Status
 
 ## Que hace y por que existe
 
-Al terminar de procesar cada shot, el Flow Pull (solo Windows) le pone a la
+Al terminar de procesar cada shot, el Pull Status (solo Windows) le pone a la
 carpeta del shot un **label** de XYplorer segun el estado de la task en Flow:
 `Corrections`, `Rev_Sup`, `Rev_Lega`, `Rev Hold`, `ReviewDir` o `Approved`.
 Asi, en XYplorer, las carpetas de shot quedan pintadas con el color del estado.
@@ -33,7 +33,7 @@ El mapeo estado -> label es la tercera columna de `TASK_STATUS_CATALOG`.
   respuesta volveria por otro `WM_COPYDATA` a una ventana nuestra), por eso se
   lee `tag.dat` directamente.
 
-## Comportamiento desde Flow Pull v3.78
+## Comportamiento desde Pull Status v3.78
 
 Antes de mandar el comando, el Pull lee los labels definidos en el `tag.dat`
 del XYplorer abierto (la ruta sale del exe dueño de la ventana). Si el label no

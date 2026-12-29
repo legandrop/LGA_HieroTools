@@ -45,7 +45,7 @@ class FlowS3PanelLayoutTests(unittest.TestCase):
                 "Thumbnail",
                 "Slate Frame",
                 "Shot Priority",
-                "Reveal in Flow",
+                "Reveal in Web",
                 "FileManagerS3",
                 "Download Shot",
                 "Upload Shot",
@@ -93,8 +93,8 @@ class FlowS3PanelLayoutTests(unittest.TestCase):
                 and isinstance(node.args[0].value, str)
             ]
 
-        self.assertIn("Flow Review", string_calls(flow_tree, "setWindowTitle"))
-        self.assertIn("Flow | S3", string_calls(s3_tree, "setWindowTitle"))
+        self.assertIn("Review Status", string_calls(flow_tree, "setWindowTitle"))
+        self.assertIn("Shots | S3", string_calls(s3_tree, "setWindowTitle"))
         self.assertIn("Viewer | TL", string_calls(viewer_tree, "setWindowTitle"))
         self.assertIn("com.lega.FPTPanel", string_calls(flow_tree, "setObjectName"))
         self.assertIn("com.lega.FlowProdPanel", string_calls(s3_tree, "setObjectName"))

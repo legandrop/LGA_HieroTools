@@ -1,9 +1,9 @@
 > **Regla de documentacion**: este archivo describe el estado actual del codigo. No es un historial de cambios, changelog ni bitacora temporal.
 > **Regla de documentacion**: este archivo debe incluir una seccion de referencias tecnicas con rutas completas a los archivos mas importantes relacionados, y para cada archivo nombrar las funciones, clases o metodos clave vinculados a este tema.
 
-# Triple Check (Flow | S3 Panel)
+# Triple Check (Shots | S3 Panel)
 
-Botón verde del panel **Flow | S3**, después de Modify Shot. Compara, para cada shot y task del
+Botón verde del panel **Shots | S3**, después de Modify Shot. Compara, para cada shot y task del
 timeline activo, la **última versión publicada (EXR)** en tres lugares:
 
 | Fuente | Qué se lee | Cómo |
@@ -28,7 +28,7 @@ varias personas:
 - El supervisor y el editor trabajan en máquinas distintas: lo que uno subió el otro lo tiene que bajar.
 
 Revisarlo card por card en PipeSync con 150 shots no es viable. El botón lo hace de una pasada y deja
-un **Download** o un **Upload** en cada fila que lo necesita, como la columna de descarga del Flow Pull.
+un **Download** o un **Upload** en cada fila que lo necesita, como la columna de descarga del Pull Status.
 
 ## Alcance
 
@@ -89,9 +89,9 @@ Una fila es un (shot, task). `F`, `W`, `L` son los números de Flow, Wasabi y Lo
 | Estado (texto en la UI) | Condición | Botón |
 |---|---|---|
 | `Error` | No se pudo leer Wasabi o el disco (policy, disco sin montar, publish plano) | — |
-| `Duplicate in Flow` | Flow tiene dos o más shots vivos con ese nombre y distinto id (creados dos veces desde la web). Detail da los ids. Convive con el estado de las versiones | — |
-| `Not in Flow` | El shot no existe en Flow (lo que hacía Check Shots Exist) | Upload, con pregunta |
-| `Task not in Flow` | El shot existe pero no tiene esa task | Upload, con pregunta |
+| `Duplicate shot` | Flow tiene dos o más shots vivos con ese nombre y distinto id (creados dos veces desde la web). Detail da los ids. Convive con el estado de las versiones | — |
+| `Not published` | El shot no existe en Flow (lo que hacía Check Shots Exist) | Upload, con pregunta |
+| `Task not published` | El shot existe pero no tiene esa task | Upload, con pregunta |
 | `Not in timeline` | Shot y task en Flow, sin clip en el track | Download si `W > L` (no entra en Download all) |
 | `Missing in Wasabi` | `F > W` y `F > L`: Flow tiene una versión que no está en ningún disco | — |
 | `Incomplete` | `W = L` pero una tiene menos archivos (descarga o subida cortada) | Download o Upload |
@@ -99,7 +99,7 @@ Una fila es un (shot, task). `F`, `W`, `L` son los números de Flow, Wasabi y Lo
 | `Wrong folder` | La carpeta **tope** (la versión más alta del publish) lleva el nombre de **otro shot**: no hay una propia de ese número o mayor | — |
 | `Upload` | `L > W` | Upload |
 | `Download` | `W > L` | Download |
-| `No Flow version` | `max(W, L) > F`: hay un publish sin Version en Flow | — |
+| `No published version` | `max(W, L) > F`: hay un publish sin Version en Flow | — |
 | `Extra folder` | Además de la versión tope, en el publish hay una carpeta de **otro shot** que sobra (una copia o material bajado al shot equivocado). Convive con `OK` | — |
 | `OK` | `F = W = L > 0` | — |
 | `No versions` | `F = W = L = 0` | — |
@@ -134,14 +134,14 @@ Flow admite dos Shots con el mismo `code` en un proyecto; PipeSync lo vio el 202
 caía por el `UNIQUE` de la base local, ver `Doc_Flow_Sync.md` de PipeSync). Antes, en el Triple Check el
 segundo shot pisaba al primero en el diccionario por nombre y **se perdían sus tasks y versions** sin
 aviso. Ahora `fetch_flow_project()` junta los dos en una entrada (`ids` con los dos, las tasks y versions
-de ambos), lo lista en `stats["duplicates"]`, la fila sale `Duplicate in Flow` y arriba de la tabla va
+de ambos), lo lista en `stats["duplicates"]`, la fila sale `Duplicate shot` y arriba de la tabla va
 una nota por cada repetido **de todo el proyecto**, no solo del timeline. **No cuesta tiempo:** los ids
 vienen en la misma consulta de Shots que ya se hacía. Se arregla en Flow, borrando o renombrando el que
 sobra; el Triple Check no escribe nada allá.
 
 ## Columnas, orden y filtro
 
-`Shot | (ir al timeline) | Task | Task Status | Flow | Wasabi | Local | Sync | (botón) | Detail`.
+`Shot | (ir al timeline) | Task | Task Status | Published | Wasabi | Local | Sync | (botón) | Detail`.
 
 - **Task Status:** el estado de la task en Flow (`sg_status_list`, leído en la misma consulta de Tasks),
   con el nombre y el color del catálogo `LGA_NKS_Flow_Status_Config`, los mismos de PipeSync y del Flow

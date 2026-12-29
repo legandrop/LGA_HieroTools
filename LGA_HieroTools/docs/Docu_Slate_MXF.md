@@ -12,8 +12,8 @@ Note** que escribe el supervisor y el **Slate Frame** que elige el coordinador.
 
 | Pieza | Quién | Dónde | Qué deja en Flow |
 |---|---|---|---|
-| Submission Note | Supervisor de VFX | Flow Review Panel, **Ctrl+Alt+Click en Rev Dir** | 3 campos de la Version |
-| Slate Frame | Coordinador / editor | Panel Flow \| S3, botón **Slate Frame** | 1 campo del Shot |
+| Submission Note | Supervisor de VFX | Review Status Panel, **Ctrl+Alt+Click en Rev Dir** | 3 campos de la Version |
+| Slate Frame | Coordinador / editor | Panel Shots \| S3, botón **Slate Frame** | 1 campo del Shot |
 | Slate del MXF | Editor de VFX | PipeSync, Tools tab | Nada: lee lo anterior y escribe el MXF con slate |
 
 Todo existe **solo en el sitio studio de Flow**. En contexto client el gesto y el botón avisan y no

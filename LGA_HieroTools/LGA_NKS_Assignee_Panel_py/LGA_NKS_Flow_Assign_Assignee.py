@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.33 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.34 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.34: Los textos de la ventana ya no nombran a Flow.
   v1.33: El usuario de Flow se busca con LGA_NKS_Flow_People: solo vale si el
          nombre coincide y es uno solo, nunca una cuenta deshabilitada.
   v1.32: En modo ShotSync, encola ReverseBackup tambien si se asigno el
@@ -274,7 +275,7 @@ def get_user_info_from_config(user_name):
 class FlowStatusWindow(QDialog):
     def __init__(self, user_name, user_color, task_type="asignar usuario", parent=None):
         super(FlowStatusWindow, self).__init__(parent)
-        self.setWindowTitle("Flow | Assign User")
+        self.setWindowTitle("Assign User")
         self.setModal(False)
         self.setMinimumWidth(560)
         self.setMinimumHeight(220)
@@ -385,21 +386,20 @@ class FlowStatusWindow(QDialog):
 
     def show_validation_message(self, shot_name):
         message = (
-            f"Verificando en Flow que el shot <span style='color:{Color.INFO};'>{shot_name}</span> exista "
-            "y recuperando sus tasks disponibles..."
+            f"Looking for shot <span style='color:{Color.INFO};'>{shot_name}</span> and its tasks..."
         )
         self.validation_label.setText(message)
         self._adjust_window_size()
 
     def show_shot_not_found(self, shot_name):
         message = (
-            f"<span style='color:{Color.ERROR_TEXT};'>El shot '{shot_name}' no existe en Flow Production Tracking.</span>"
+            f"<span style='color:{Color.ERROR_TEXT};'>Shot '{shot_name}' does not exist.</span>"
         )
         self.validation_label.setText(message)
         self.show_error("No hay tareas para procesar.")
 
     def show_processing_message(self, custom_text=None):
-        processing_html = custom_text or f"<span style='color: {Color.TEXT};'>Conectando a Flow Production Tracking...</span>"
+        processing_html = custom_text or f"<span style='color: {Color.TEXT};'>Connecting...</span>"
         self.result_label.setText(processing_html)
         self.result_label.setStyleSheet("padding: 10px;")
         self.clear_validation_message()
@@ -1345,7 +1345,7 @@ def assign_assignee_to_task(base_name, user_name, file_path=None):
         _status_window.clear_validation_message()
         if not tasks:
             _status_window.show_error(
-                "El shot existe pero no tiene tasks configuradas en Flow."
+                "The shot exists, but it has no tasks."
             )
             return
 
@@ -1357,7 +1357,7 @@ def assign_assignee_to_task(base_name, user_name, file_path=None):
                 return
             _status_window.clear_validation_message()
             _status_window.show_processing_message(
-                f"<span style='color:{Color.TEXT};'>Asignando tasks seleccionadas en Flow...</span>"
+                f"<span style='color:{Color.TEXT};'>Assigning the selected tasks...</span>"
             )
             _status_window.set_close_enabled(False)
             worker = AssignSelectedTasksWorker(
@@ -1384,7 +1384,7 @@ def assign_assignee_to_task(base_name, user_name, file_path=None):
             default_task=payload.get("default_task"),
             on_confirm=start_assignment,
             auto_confirm=auto_confirm,
-            action_label="Asignar en Flow",
+            action_label="Assign",
         )
 
     discovery_worker = ShotTaskDiscoveryWorker(base_name, file_path=file_path)

@@ -787,7 +787,7 @@ corrigieron cinco causas adicionales de degradación progresiva:
    entradas muertas. La firma pública `set_custom_tooltip()` no cambia (sin
    romper módulos ya cargados en `sys.modules`).
 2. **Ventanas y popups sin destrucción ni limpieza al cerrar**:
-   - `Flow Pull` (`v3.91`): `close_previous_flow_pull_windows()` cierra ventanas
+   - `Pull Status` (`v3.91`): `close_previous_flow_pull_windows()` cierra ventanas
      previas al abrir; `GUI_Table` y `StatusFilterPopup` llevan `WA_DeleteOnClose`;
      `StatusFilterPopup._apply()` preserva el callback antes de `close()`; cuando
      `update_table()` no muestra ventana (`rowCount() == 0`), `_dismiss_hidden_window()`
@@ -810,7 +810,7 @@ corrigieron cinco causas adicionales de degradación progresiva:
      `ReconnectPopup` en `LGA_NKS_Edit_Panel.py` (`v3.19`). Además
      `LGA_NKS_Edit_Panel_py/LGA_NKS_Reconnect.py` (`v1.21`) corrige `QtGui.QColor`
      en `fallback_color_from_track()`.
-3. **`VersionScanner().doScan()` innecesario en `Flow Pull` (`v3.91`)**:
+3. **`VersionScanner().doScan()` innecesario en `Pull Status` (`v3.91`)**:
    `HieroOperations._disk_max_version_for_clip()` pre-chequea con caché por corrida
    si existe en disco una versión mayor a `bin_max`. Distingue secuencias de
    imágenes vs archivos sueltos (evitando confundir carpetas como
@@ -851,7 +851,7 @@ corrigieron cinco causas adicionales de degradación progresiva:
 
 | Caso medido | Antes (Sonda 1 / Doc) | Post-fix NKS 17 (`54331`) | Smoke NKS 16 (`54330`) |
 |---|---|---|---|
-| `GUI_Table` tras 3x Flow Pull + `close()` | Retenida en memoria | `0 / 0 / 0` vivas | `0` vivas |
+| `GUI_Table` tras 3x Pull Status + `close()` | Retenida en memoria | `0 / 0 / 0` vivas | `0` vivas |
 | `StatusFilterPopup` al cerrar | Retenido si no se destruía | `0` vivos al soltar ref local | `0` vivos |
 | `CustomTooltip._texts` (Pull / `ShotMarkInfoWindow`) | Crecía por referencias fuertes | `50 -> 50` / `50 -> 60 -> 50` | `50 -> 50` |
 | `doScan()` en `change_to_highest_version()` | `13/13` innecesarias en timeline real | `0` innecesarias (`doscan_probe`) | — |

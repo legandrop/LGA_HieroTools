@@ -4,7 +4,7 @@ ____________________________________________________________________
 
   LGA_NKS_TripleCheck_Core v1.04 | Lega
 
-  Logica del Triple Check del panel Flow | S3: compara la ultima version
+  Logica del Triple Check del panel Shots | S3: compara la ultima version
   publicada (EXR) de cada shot y task en Flow, en Wasabi y en el disco
   local, y decide el estado de cada fila.
 

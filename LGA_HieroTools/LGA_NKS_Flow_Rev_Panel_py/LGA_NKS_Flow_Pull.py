@@ -1660,12 +1660,12 @@ _TOOLTIPS = {
         "es": (
             "Deja solo tu review<br>"
             "(Lega ve Review Lega, Javi ve Review Javi).<br>"
-            "El usuario sale del perfil de PipeSync."
+            "El usuario es el de tu login."
         ),
     },
     "only_for_me_off": {
         "es": (
-            "Tu usuario de Flow no figura como reviewer,<br>"
+            "Tu usuario no figura como reviewer,<br>"
             "así que no hay un review tuyo para filtrar."
         ),
     },
@@ -2787,7 +2787,7 @@ class GUI_Table(QtWidgets.QDialog):
             [
                 "Shot",
                 " Task ",
-                " v_Flow ",
+                " v_Pub ",
                 " v_NKS ",
                 "",
                 " Previous Status ",

@@ -40,8 +40,8 @@ Current persisted settings:
 ## Reusability
 
 - **Broadly reusable:** several tools in `Viewer | TL`, parts of `Edit`, parts of `Review`, and `ClipColor`
-- **Reusable with adaptation:** `Projects`, some `Flow Review` utilities, and some comparison / reconnect tools
-- **Strongly pipeline-specific:** most of `Flow Review`, `Flow | S3`, and `Assignee`, plus anything tied to Flow Production Tracking, Wasabi, PipeSync, or studio naming rules
+- **Reusable with adaptation:** `Projects`, some `Review Status` utilities, and some comparison / reconnect tools
+- **Strongly pipeline-specific:** most of `Review Status`, `Shots | S3`, and `Assignee`, plus anything tied to Flow Production Tracking, Wasabi, PipeSync, or studio naming rules
 
 ## Panels Overview
 
@@ -52,16 +52,16 @@ is written when that is not clear. In a Client project in ShotSync, shots can't 
 created from Hiero, and Modify Shot leaves the shot status, the description and the
 list of tasks as they are.
 
-### Flow Review Panel
+### Review Status Panel
 
 Tools for the Flow review cycle: pull current data, inspect shots, create review
 snapshots, and push context-valid review/delivery states. The runtime module and
 dock id remain `LGA_NKS_Flow_Panel` / `com.lega.FPTPanel`; only the visible title
 and private folder changed.
 
-Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Panel_README.md).
+Internal reference: [Review Status Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Panel_README.md).
 
-- **Flow Pull**  
+- **Pull Status**  
   Click: pull all shots from the timeline.  
   Shift+Click: pull only the selected shot.
   In ShotSync projects it first brings the local data up to date, with Nuke Studio
@@ -90,14 +90,14 @@ Internal reference: [Flow Review Panel](LGA_HieroTools/docs/LGA_NKS_Flow_Rev_Pan
   that red diamond at the right of their **New Status** cell.
   Each row has a download cell next to **v_NKS**: clicking it downloads the
   latest version of that row's clip from Wasabi S3, the same as **Download
-  Clip** in the Flow S3 panel, without selecting the row or the clip in the
+  Clip** in the Shots | S3 panel, without selecting the row or the clip in the
   timeline. When the timeline is behind Flow (**v_NKS** lower than
-  **v_Flow**), the **v_NKS** cell and the download cell turn violet.
+  **v_Pub**), the **v_NKS** cell and the download cell turn violet.
 - **Shot Info**  
   Shows shot information and version comments for the task resolved from the
   active context (Comp, Roto, Cleanup, or another enabled task scope).
   There is only one Shot Info window: opening it again (from this button,
-  Shift+T, Prev/Next Rev or a Flow Pull row) replaces its content where you
+  Shift+T, Prev/Next Rev or a Pull Status row) replaces its content where you
   left it. The first one opens against the left edge of the screen, as tall
   as its content up to a maximum height. It never takes the keyboard focus,
   so your shortcuts keep working in Nuke Studio. **Keep on top** (on by
@@ -142,14 +142,14 @@ Tools for assigning artists to Flow tasks and managing related Wasabi access pol
   Shift+Click: runs the same canonical PipeSync grant engine for that user. In Client, the Wasabi step is always skipped.
   Ctrl+Shift+Click: opens a window to manage the shots currently assigned to that user's Wasabi policy.
 
-### Flow | S3 Panel
+### Shots | S3 Panel
 
 Production-facing tools split into two visual blocks. The first seven actions
 belong to Flow; the final five belong to FileManagerS3/Wasabi S3. The runtime
 module is `LGA_NKS_Flow_S3_Panel`; the dock id remains
 `com.lega.FlowProdPanel` for layout compatibility.
 
-Internal reference: [Flow | S3 Panel](LGA_HieroTools/docs/LGA_NKS_Flow_S3_Panel_README.md).
+Internal reference: [Shots | S3 Panel](LGA_HieroTools/docs/LGA_NKS_Flow_S3_Panel_README.md).
 
 - **Create Shot**  
   Creates a shot in Flow based on the selected clip. In Client, external vendor
@@ -194,7 +194,7 @@ Internal reference: [Flow | S3 Panel](LGA_HieroTools/docs/LGA_NKS_Flow_S3_Panel_
 - **Shot Priority**  
   Toggles shot priority between high and normal. Its green/red gradient keeps
   it in the Flow block while signalling priority.
-- **Reveal in Flow** — Click opens the preferred context task in Flow (Comp;
+- **Reveal in Web** — Click opens the preferred context task in Flow (Comp;
   CG fallback in Client); Shift+Click opens the full shot. Shortcut:
   `Ctrl+Shift+F`. Its green/gray gradient closes the Flow block.
 - **FileManagerS3**  
@@ -250,7 +250,7 @@ or `TL |`, so similarly colored controls do not imply an unrelated function.
   Searches for the next clip with that user's review status and adjusts the view by setting In / Out from EditRef, selecting the clip, and fitting the zoom.
   For every reviewer, Shift+click jumps to **Review Dir** and opens **Shot Info**.
   Use **Ctrl+Alt+,** for previous and **Ctrl+Alt+.** for next. Add **Shift** to either shortcut to jump to your own review status.
-  For Lega, both Prev and Next Rev also open **Shot Info** (Flow Review Panel)
+  For Lega, both Prev and Next Rev also open **Shot Info** (Review Status Panel)
   for the new shot after the jump, in the same single Shot Info window.
   For personal review jumps, other reviewers can be enabled in
   `LGA_NKS_ShotInfoOnReview.py`.
@@ -289,7 +289,7 @@ indicators.
   Uses the project's PipeSync color-management settings when enabled, on every
   loaded version of each clip; otherwise detects and fixes clips using `rec709`
   or `gamma2.2`. In both cases it also sets every MXF in the active timeline to
-  Video Range and display Rec.709 (also run after a Flow Pull).
+  Video Range and display Rec.709 (also run after a Pull Status).
 - **Apply AMF**
   Adds or removes the shot's CDL/CLF/.cube effects on selected EXRs, or on EXRs
   under the playhead when fewer than two clips are selected. A .csp LUT in
@@ -531,10 +531,10 @@ changing any Flow status.
   Sets the clip color to the Magenta color.
 - **Cyan**  
   Sets the clip color to the Cyan color.
-- **Corrections** — Sets the clip color used by the Corrections state in Flow Review.
-- **Review Lega** — Sets the clip color used by the Review Lega state in Flow Review.
-- **Review Dir** — Sets the clip color used by the Review Dir state in Flow Review.
-- **Approved** — Sets the final approval clip color used by Flow Review.
+- **Corrections** — Sets the clip color used by the Corrections state in Review Status.
+- **Review Lega** — Sets the clip color used by the Review Lega state in Review Status.
+- **Review Dir** — Sets the clip color used by the Review Dir state in Review Status.
+- **Approved** — Sets the final approval clip color used by Review Status.
 
 Internal reference: [ClipColor Panel](LGA_HieroTools/docs/Docu_ClipColor_Panel.md).
 

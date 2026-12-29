@@ -55,7 +55,7 @@ Los colores del catalogo se eligen para identificar el estado, no pensando en
 que arriba va texto. Cada lugar donde se pintan resuelve la legibilidad a su
 manera, y son criterios distintos a proposito:
 
-- **Botones del Flow Review Panel y del Assignee Panel:** el texto es fijo (`#d8d8d8`),
+- **Botones del Review Status Panel y del Assignee Panel:** el texto es fijo (`#d8d8d8`),
   asi que lo que se ajusta es el FONDO. `ensure_max_luminance()` (en
   `LGA_NKS_Shared/LGA_NKS_StyleUtils.py`) le pone un techo de luminancia de 135
   bajando el brillo pero manteniendo el tono. Se topea **solo el fondo del
@@ -123,7 +123,7 @@ de nota, opcional, y manda la Version a `vwd` como los demas.
 
 **Default en Create Shot:** `ready` (Ready to start), shot y task.
 
-## Botones de push del Flow Review Panel
+## Botones de push del Review Status Panel
 
 Salen de `PUSH_BUTTONS` y se filtran con `get_push_buttons(mode)`. El **label es
 la clave** con la que viaja el push hasta el conector, asi que el label y el
@@ -139,7 +139,7 @@ el nombre completo del estado esta en el catalogo.
 
 ## Que se filtra por contexto y que no
 
-- **Se filtra** todo lo que ESCRIBE estado: botones del Flow Review Panel y dropdowns
+- **Se filtra** todo lo que ESCRIBE estado: botones del Review Status Panel y dropdowns
   de Create Shot. Ofrecer un codigo que el sitio no tiene es un error garantizado.
 - **NO se filtra** el catalogo que solo MUESTRA o pinta (`TASK_STATUS_CATALOG`).
   La DB local puede tener codigos sincronizados del otro sitio; filtrarlos los
@@ -174,7 +174,7 @@ En contexto client no hay assignees: ver
   - `TASK_STATUS_CATALOG` — code -> (nombre, color de clip, tag XYplorer). Superset, sin filtrar.
     Los labels de XYplorer: ver [Docu_XYplorer_Labels.md](Docu_XYplorer_Labels.md).
   - `TASK_STATUS_CODES_BY_MODE`, `SHOT_STATUS_CODES_BY_MODE` — espejo del `sg_status_list` de cada sitio.
-  - `PUSH_BUTTONS`, `get_push_buttons(mode)` — botones del Flow Review Panel por contexto.
+  - `PUSH_BUTTONS`, `get_push_buttons(mode)` — botones del Review Status Panel por contexto.
   - `get_status_translation(mode=None)` — label -> codigo, para Push y conector.
   - `get_task_status_dict()`, `get_status_info()`, `get_status_color()` — catalogo para mostrar y pintar.
   - `filter_states_for_mode(states, mode, entity)` — filtra listas `(label, code, color)`.

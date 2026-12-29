@@ -291,7 +291,7 @@ class VendorSecurityTests(unittest.TestCase):
             lambda: {"status": "partial", "error": "IAM denied"},
         )
         self.assertEqual("partial", result["status"])
-        self.assertTrue(any("pipesync.db" in error for error in result["errors"]))
+        self.assertTrue(any("local database" in error for error in result["errors"]))
         self.assertIn("IAM denied", result["errors"])
 
     def test_stats_failure_blocks_grant(self):

@@ -294,7 +294,7 @@ def panel_method(file_name, name, namespace):
 
 class Button:
     def __init__(self):
-        self.label, self.enabled = "Flow Pull", True
+        self.label, self.enabled = "Pull Status", True
 
     def text(self):
         return self.label
@@ -307,7 +307,7 @@ class Button:
 
 
 class PullButtonTests(unittest.TestCase):
-    """El botón Flow Pull espera a que la base esté al día, y corre siempre."""
+    """El botón Pull Status espera a que la base esté al día, y corre siempre."""
 
     def press(self):
         """(botón, Pulls corridos, pedidos de sync) después de un click."""
@@ -342,7 +342,7 @@ class PullButtonTests(unittest.TestCase):
             options["on_start"]()
             self.assertEqual(button.label, "Updating...")
             options["on_done"]()
-            self.assertEqual((button.label, button.enabled), ("Flow Pull", True))
+            self.assertEqual((button.label, button.enabled), ("Pull Status", True))
             self.assertEqual(pulls, [SHOTSYNC])
 
     def test_en_un_timeline_mezclado_alcanza_con_que_una_base_este_vieja(self):

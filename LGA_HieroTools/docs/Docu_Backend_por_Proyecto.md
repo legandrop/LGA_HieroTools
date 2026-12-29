@@ -132,12 +132,12 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 
 | Tool | Qué hace |
 |---|---|
-| Flow Pull | Pone al día la base client de ShotSync y la lee. Cada shot se compara con la base de la app de su proyecto |
+| Pull Status | Pone al día la base client de ShotSync y la lee. Cada shot se compara con la base de la app de su proyecto |
 | Botones de estado (Push) | Estado de la task, estado de la versión, nota e imágenes a ShotSync. Con clips de dos apps, cada clip va a la suya |
 | Shot Info | Lee la base client de ShotSync y pide ahí los adjuntos de las notas. La app sale del clip del playhead |
 | Create Shot | No se puede: los planos entran por la importación del BID en ShotSync. Si el plano ya existe, abre Modify Shot |
 | Modify Shot | Estado y reviewers de las tasks (los que el usuario ve en el proyecto), prioridad y miniatura. Apagados, con el motivo a la vista: estado del plano, descripción y lista de tasks |
-| Shot Priority, Thumbnail, Reveal in Flow | Igual que siempre, contra ShotSync |
+| Shot Priority, Thumbnail, Reveal in Web | Igual que siempre, contra ShotSync |
 | Slate Frame, Submission Note | Sólo existen en studio |
 | Triple Check | Un chequeo por app: cada proyecto se compara con su servidor y con las claves de Wasabi de esa app |
 | Abrir el plano en la app (`LGA_NKS_PipeSync_OpenPath`) | Abre ShotSync del lado client |

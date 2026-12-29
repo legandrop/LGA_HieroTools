@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShowInFlow v1.33 | Lega
+  LGA_NKS_Flow_ShowInFlow v1.34 | Lega
 
   Abre la URL de la task del shot que corresponde al contexto (Comp en studio;
   Comp o, si no existe, CG en client), tomando información del clip en
@@ -10,6 +10,7 @@ ____________________________________________________________________
   Verifica si existe más de un shot con el mismo nombre y te pide que selecciones uno.
   Usa el módulo utilitario LGA_NKS_GetClip para obtener clips.
 
+  v1.34: El boton pasa a llamarse Reveal in Web.
   v1.33: Abre el shot en la app que tiene el proyecto. Con un solo clip, el
          error se muestra: antes quedaba solo en el log.
   v1.32: La task a abrir sale de _task_preferida() y no del literal "Comp"
@@ -548,7 +549,7 @@ class ShowInFlowWorker(QRunnable):
         except Exception as e:
             # Otros errores durante la conexion o procesamiento
             error_message = (
-                f"Ocurrió un error al conectar o procesar la información de ShotGrid: {e}"
+                f"No se pudo leer el shot: {e}"
             )
             debug_print(f"Error detallado: {e}")
             self.signals.error.emit(error_message, self.clip_info)
@@ -585,7 +586,7 @@ def show_in_flow_from_selected_clip():
     if not clips:
         msg = QMessageBox()
         msg.setIcon(QMessageBox.Warning)
-        msg.setWindowTitle("Show in Flow - Error")
+        msg.setWindowTitle("Reveal in Web - Error")
         msg.setText("No se pudo obtener ningún clip. Verifique que haya un clip en el track bajo el playhead o que haya seleccionado clips válidos.")
         msg.exec_()
         return
@@ -618,7 +619,7 @@ def show_in_flow_from_selected_clip():
         debug_print(f"Error procesando clip {os.path.basename(file_path)}: {error_msg}")
         # Con varios clips no se abre un cartel por cada uno: solo se loguea
         if len(clips) == 1:
-            show_warning(None, "Reveal in Flow", error_msg)
+            show_warning(None, "Reveal in Web", error_msg)
     
     # Procesar todos los clips en paralelo sin bloquear el hilo principal
     for clip in clips:
@@ -665,7 +666,7 @@ def show_shot_in_flow_from_selected_clip():
     if not clips:
         msg = QMessageBox()
         msg.setIcon(QMessageBox.Warning)
-        msg.setWindowTitle("Show Shot in Flow - Error")
+        msg.setWindowTitle("Reveal in Web - Error")
         msg.setText("No se pudo obtener ningún clip. Verifique que haya un clip en el track bajo el playhead o que haya seleccionado clips válidos.")
         msg.exec_()
         return
@@ -699,7 +700,7 @@ def show_shot_in_flow_from_selected_clip():
         debug_print(f"Error procesando clip {os.path.basename(file_path)}: {error_msg}")
         # Con varios clips no se abre un cartel por cada uno: solo se loguea
         if len(clips) == 1:
-            show_warning(None, "Reveal in Flow", error_msg)
+            show_warning(None, "Reveal in Web", error_msg)
 
     # Procesar todos los clips en paralelo sin bloquear el hilo principal
     for clip in clips:
@@ -846,7 +847,7 @@ class ShowShotInFlowWorker(QRunnable):
         except Exception as e:
             # Otros errores durante la conexion o procesamiento
             error_message = (
-                f"Ocurrió un error al conectar o procesar la información de ShotGrid: {e}"
+                f"No se pudo leer el shot: {e}"
             )
             debug_print(f"Error detallado: {e}")
             self.signals.error.emit(error_message, self.clip_info)

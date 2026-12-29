@@ -194,7 +194,7 @@ class RemoteNavServer(QtCore.QObject):
             )
             # Consola del host, como OpenInNukeX: deja claro cual sesion atiende.
             console_print("{0} inactive: port {1} already in use ({2}). Another Hiero / "
-                          "NukeStudio is answering PipeSync.".format(
+                          "NukeStudio is answering ShotSync / PipeSync.".format(
                               SERVER_NAME, PORT, self._server.errorString()))
             return False
         debug_print("Escuchando en {0}:{1} (pid {2})".format(HOST, PORT, os.getpid()))

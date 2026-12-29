@@ -161,7 +161,7 @@ import configparser
 _TOOLTIPS = {
     "thumbnail": (
         tooltip_label("Click:") + " abre {name}<sbr/>"
-        + tooltip_label("Shift+Click:") + " vuelve a bajar los thumbnails desde Flow"
+        + tooltip_label("Shift+Click:") + " vuelve a bajar los thumbnails"
     ),
     "assigned_then": (
         "Quién tenía asignada la task cuando se escribió esto.<br>"
@@ -2706,8 +2706,8 @@ class GUIWindow(QWidget):
             )
             show_warning(
                 self,
-                "PipeSync Update Required",
-                "Update PipeSync to use this feature.",
+                "PipeSync Client Update Required",
+                "Update PipeSync Client to use this feature.",
             )
             return
 

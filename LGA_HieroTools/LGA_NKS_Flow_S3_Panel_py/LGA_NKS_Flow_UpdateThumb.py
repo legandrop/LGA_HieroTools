@@ -1,17 +1,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_UpdateThumb v1.08 | Lega
+  LGA_NKS_Flow_UpdateThumb v1.09 | Lega
 
   Reemplaza una imagen de un shot existente en Flow (ShotGrid) con un snapshot
   del viewer actual de Hiero. Dos destinos (TARGETS):
   - "thumbnail": el thumbnail del shot. Click normal del boton "Thumbnail" del
-    panel Flow | S3.
+    panel Shots | S3.
   - "slate_frame": el campo File/Link sg_slate_frame del shot, con el frame del
     aPlate que va en el slate de entrega. Boton "Slate Frame" del mismo panel.
     Es otra imagen a proposito: el thumbnail se pisa seguido y el slate frame
     lo elige el coordinador una vez.
 
+  v1.09: Los textos de la ventana ya no nombran a Flow.
   v1.08: Trabaja con la app que tiene el proyecto del clip.
   v1.07: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
          Studio (thumb o slate_frame) con staging síncrono de la captura
@@ -95,26 +96,26 @@ TARGET_THUMBNAIL = "thumbnail"
 TARGET_SLATE_FRAME = "slate_frame"
 TARGETS = {
     TARGET_THUMBNAIL: {
-        "window_title": "Flow | Update Thumbnail",
-        "title": "Replace the shot thumbnail in Flow",
-        "current_header": "Current in Flow",
+        "window_title": "Update Thumbnail",
+        "title": "Replace the shot thumbnail",
+        "current_header": "Current thumbnail",
         "empty": "No thumbnail",
         "ready": "The current thumbnail will be replaced with the new snapshot.",
-        "uploading": "Uploading thumbnail to Flow...",
-        "done": "Thumbnail updated in Flow.",
-        "upload_failed": "Could not upload the thumbnail to Flow.",
+        "uploading": "Uploading thumbnail...",
+        "done": "Thumbnail updated.",
+        "upload_failed": "Could not upload the thumbnail.",
         "jpeg_quality": -1,
         "temp_prefix": "LGA_FlowThumb_",
     },
     TARGET_SLATE_FRAME: {
-        "window_title": "Flow | Slate Frame",
-        "title": "Replace the delivery slate frame in Flow",
+        "window_title": "Slate Frame",
+        "title": "Replace the delivery slate frame",
         "current_header": "Current slate frame",
         "empty": "No slate frame",
         "ready": "This frame will be used in the delivery slate of the shot.",
-        "uploading": "Uploading slate frame to Flow...",
-        "done": "Slate frame updated in Flow.",
-        "upload_failed": "Could not upload the slate frame to Flow.",
+        "uploading": "Uploading slate frame...",
+        "done": "Slate frame updated.",
+        "upload_failed": "Could not upload the slate frame.",
         # El slate lo muestra grande (38 % del frame): calidad alta.
         "jpeg_quality": 95,
         "temp_prefix": "LGA_FlowSlateFrame_",
@@ -733,7 +734,7 @@ class ThumbReplaceDialog(QDialog):
         self._set_pixmap(self.new_image_label, self.new_thumb_path)
 
         # Etiqueta de estado/resultado
-        self.status_label = QLabel("Searching the shot in Flow...")
+        self.status_label = QLabel("Searching the shot...")
         self.status_label.setAlignment(Qt.AlignCenter)
         self.status_label.setWordWrap(True)
         self.status_label.setTextFormat(Qt.RichText)
@@ -1020,7 +1021,7 @@ def main():
 
 
 def main_slate_frame():
-    """Boton Slate Frame del panel Flow | S3."""
+    """Boton Slate Frame del panel Shots | S3."""
     update_thumbnail_in_flow(TARGET_SLATE_FRAME)
 
 

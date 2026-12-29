@@ -249,7 +249,7 @@ lo busca.
 - **Ventana de la marca (`_Nav v1.17`).** Un rombo y «Keyshot» al principio de la linea de status, en
   `KEYSHOT_COLOR`, el violeta del icono aclarado para el fondo oscuro (distinto del violeta de los
   cambios locales).
-- No es el keyshot de PipeSync (rombo rojo en PROD, markers rojos que pone Flow Pull): ese sale de
+- No es el keyshot de PipeSync (rombo rojo en PROD, markers rojos que pone Pull Status): ese sale de
   `pipesync_stats.db`; este, de la planilla.
 
 ## Cambios locales desde la ventanita
@@ -456,7 +456,7 @@ texto de la planilla y Find salta a esa marca, mostrandola en la ventanita de Pr
   empezar en el mismo cuadro); si el usuario movio el playhead, desde el playhead. Despues del
   ultimo vuelve al primero y lo avisa. Enter con el mismo texto es Next; con texto nuevo, Find.
 - **Siempre arriba** (`Keep this window on top`, prendido por defecto, en
-  `%APPDATA%\LGA\HieroTools\ShotMarksFind.ini`), con el mismo mecanismo que el Flow Pull: en
+  `%APPDATA%\LGA\HieroTools\ShotMarksFind.ini`), con el mismo mecanismo que el Pull Status: en
   Windows `SetWindowPos` con `HWND_TOPMOST`, que cambia solo el z-order. Hornear
   `WindowStaysOnTopHint` en los flags y cambiarlo despues recrea la ventana nativa (parpadeo); se
   usa solo fuera de Windows. Se aplica con `singleShot(0)` despues del `show`, porque Qt

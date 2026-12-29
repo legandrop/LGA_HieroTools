@@ -6,7 +6,7 @@ ____________________________________________________________________
   Fuente unica de los datos del slate que viajan por Flow: los codigos de
   los campos custom, las opciones de los selectores y el boton que dispara
   la submission note. La usan el Flow Review Panel, el push y su conector,
-  y el boton Slate Frame del panel Flow | S3. No importa hiero ni Qt: el
+  y el boton Slate Frame del panel Shots | S3. No importa hiero ni Qt: el
   conector corre en el Python de PipeSync, fuera de NKS.
 
   Los cuatro campos existen SOLO en el sitio studio de Flow. Los crea
@@ -63,7 +63,7 @@ TOOLTIPS = {
     "rev_dir": "Ctrl+Alt+Click: Submission Note del slate de entrega",
     "slate_frame": (
         "Click: guardar el frame actual del viewer como imagen del slate de "
-        "entrega del shot en Flow (campo Slate Frame). Solo en contexto studio."
+        "entrega del shot (campo Slate Frame). Solo en contexto studio."
     ),
 }
 

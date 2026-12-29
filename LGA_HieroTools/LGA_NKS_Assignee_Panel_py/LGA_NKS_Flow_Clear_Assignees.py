@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Clear_Assignees v1.31 | Lega
+  LGA_NKS_Flow_Clear_Assignees v1.32 | Lega
 
   Elimina los asignados de una tarea en ShotGrid (Flow) a partir del base_name
 
+  v1.32: Los textos de la ventana ya no nombran a Flow.
   v1.31: En modo ShotSync, ante un error a mitad de varias tasks detalla
          que tasks ya quedaron limpiadas y cuales quedaron sin procesar.
   v1.30: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
@@ -250,7 +251,7 @@ class FlowStatusWindow(QDialog):
         self, user_name, user_color, task_type="limpiar asignados", parent=None
     ):
         super(FlowStatusWindow, self).__init__(parent)
-        self.setWindowTitle("Flow | Clear Assignees")
+        self.setWindowTitle("Clear Assignees")
         self.setModal(False)
         self.setMinimumWidth(540)
         self.setMinimumHeight(180)
@@ -319,7 +320,7 @@ class FlowStatusWindow(QDialog):
         self.result_label.setTextFormat(Qt.RichText)
         layout.addWidget(self.result_label)
 
-        self.action_button = QPushButton("Limpiar en Flow")
+        self.action_button = QPushButton("Clear")
         self.action_button.setStyleSheet(Style.BTN_PRIMARY)
         self.action_button.setVisible(False)
         self.action_button.setEnabled(False)
@@ -352,20 +353,19 @@ class FlowStatusWindow(QDialog):
 
     def show_validation_message(self, shot_name):
         message = (
-            f"Verificando en Flow que el shot <span style='color:{Color.INFO};'>{shot_name}</span> exista "
-            "y recuperando sus tasks disponibles..."
+            f"Looking for shot <span style='color:{Color.INFO};'>{shot_name}</span> and its tasks..."
         )
         self.validation_label.setText(message)
         self._adjust_window_size()
 
     def show_shot_not_found(self, shot_name):
         self.validation_label.setText(
-            f"<span style='color:{Color.ERROR_TEXT};'>El shot '{shot_name}' no existe en Flow Production Tracking.</span>"
+            f"<span style='color:{Color.ERROR_TEXT};'>Shot '{shot_name}' does not exist.</span>"
         )
         self.show_error("No hay tareas para limpiar.")
 
     def show_processing_message(self, custom_text=None):
-        processing_html = custom_text or f"<span style='color: {Color.TEXT};'>Conectando a Flow Production Tracking...</span>"
+        processing_html = custom_text or f"<span style='color: {Color.TEXT};'>Connecting...</span>"
         self.result_label.setText(processing_html)
         self.result_label.setStyleSheet("padding: 10px;")
         self.clear_validation_message()
@@ -377,7 +377,7 @@ class FlowStatusWindow(QDialog):
         default_task=None,
         on_confirm=None,
         auto_confirm=False,
-        action_label="Limpiar en Flow",
+        action_label="Clear",
         enable_selection=True,
     ):
         self._task_confirm_callback = on_confirm if enable_selection else None
@@ -955,7 +955,7 @@ def clear_task_assignees_from_base_name(base_name, file_path=None):
         _status_window.clear_validation_message()
         if not tasks:
             _status_window.show_error(
-                "El shot existe pero no tiene tasks configuradas en Flow."
+                "The shot exists, but it has no tasks."
             )
             return
 
@@ -967,7 +967,7 @@ def clear_task_assignees_from_base_name(base_name, file_path=None):
                 return
             _status_window.clear_validation_message()
             _status_window.show_processing_message(
-                f"<span style='color:{Color.TEXT};'>Eliminando asignados en Flow...</span>"
+                f"<span style='color:{Color.TEXT};'>Clearing assignees...</span>"
             )
             _status_window.set_close_enabled(False)
             worker = ClearSelectedTasksWorker(
@@ -993,7 +993,7 @@ def clear_task_assignees_from_base_name(base_name, file_path=None):
             default_task=payload.get("default_task"),
             on_confirm=start_clear,
             auto_confirm=auto_confirm,
-            action_label="Limpiar en Flow",
+            action_label="Clear",
         )
 
     discovery_worker = ShotTaskDiscoveryWorker(base_name, file_path=file_path)

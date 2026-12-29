@@ -1,15 +1,15 @@
-# Markers de keyshot (Flow Pull)
+# Markers de keyshot (Pull Status)
 
 ## Qué hace
 
-En cada **Flow Pull** (Click o Shift+Click, haya cambios o no), al terminar de
+En cada **Pull Status** (Click o Shift+Click, haya cambios o no), al terminar de
 procesar los clips, el timeline activo queda con un **marker rojo de secuencia**
 sobre cada shot que en PipeSync es keyshot. Es el mismo dato que en el tab PROD de
 PipeSync se ve como el rombo rojo al lado del nombre del shot.
 
 - Icono `icons:TagRed.png` (el rojo del bin Markers de los Tag Presets de NKS).
 - Nombre `<shot> Keyshot` (por ejemplo `PROJA_010_0100 Keyshot`), nota
-  `Keyshot (PipeSync)`, metadata `tag.lga_keyshot = 1`.
+  `Keyshot`, metadata `tag.lga_keyshot = 1`.
 - Es un marker de **un cuadro, en el centro** del clip del shot. En el primer
   cuadro (la primera versión cubría el rango desde ahí) quedaba pegado al corte
   y no se leía a qué clip apuntaba.

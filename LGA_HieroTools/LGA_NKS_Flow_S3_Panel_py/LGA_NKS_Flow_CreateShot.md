@@ -201,7 +201,7 @@ Cada task tiene su propia fila con:
 
 ```
 ┌──────────────────────────────────────────────────────────────────────────────┐
-│                        Flow | Shot Creation                                   │
+│                        Shot Creation                                          │
 ├──────────────────────────────────────────────────────────────────────────────┤
 │  Configuración del Shot (3 columnas):                                         │
 │  [Thumbnail]  [Description]  │  [Sequence]  │  [Status + Priority]           │

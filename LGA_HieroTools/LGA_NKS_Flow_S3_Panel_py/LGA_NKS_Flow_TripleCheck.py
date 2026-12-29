@@ -1,9 +1,9 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_TripleCheck v1.05 | Lega
+  LGA_NKS_Flow_TripleCheck v1.06 | Lega
 
-  Triple Check del panel Flow | S3: para cada shot y task del timeline
+  Triple Check del panel Shots | S3: para cada shot y task del timeline
   activo compara la ultima version publicada (EXR) en Flow, en Wasabi y en
   el disco local, y ofrece Download o Upload en cada fila que lo necesita.
   Cruza ademas los shots del timeline con los de Flow en las dos
@@ -15,6 +15,8 @@ ____________________________________________________________________
   junta los clips del timeline, corre el chequeo fuera del hilo principal
   y muestra la ventana. Detalle: docs/Docu_TripleCheck.md.
 
+  v1.06: La columna Flow pasa a Published. Detail nombra el servidor de cada
+         fila (ShotSync o Flow).
   v1.05: Un chequeo por app: cada proyecto del timeline se compara con su
          servidor y su Wasabi (_run_by_app).
   v1.04: Estado Duplicate in Flow para un shot que Flow tiene dos veces
@@ -96,7 +98,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_NamingUtils import (
 # FileManagerS3: mismo flag que el resto de los scripts del panel.
 Desarrollo = True
 
-WINDOW_TITLE = "Flow | Triple Check"
+WINDOW_TITLE = "Triple Check"
 SCAN_WORKERS = 12
 
 # ── Log: siempre a archivo, consola apagada (regla del repo) ─────────────────
@@ -141,16 +143,16 @@ core.on_retry = debug_print
 # ── Textos visibles (ingles) y tooltips (castellano) ─────────────────────────
 STATUS_LABELS = {
     core.ST_ERROR: "Error",
-    core.ST_DUPLICATE_IN_FLOW: "Duplicate in Flow",
-    core.ST_NOT_IN_FLOW: "Not in Flow",
-    core.ST_TASK_NOT_IN_FLOW: "Task not in Flow",
+    core.ST_DUPLICATE_IN_FLOW: "Duplicate shot",
+    core.ST_NOT_IN_FLOW: "Not published",
+    core.ST_TASK_NOT_IN_FLOW: "Task not published",
     core.ST_NOT_IN_TIMELINE: "Not in timeline",
     core.ST_MISSING_STORAGE: "Missing in Wasabi",
     core.ST_INCOMPLETE: "Incomplete",
     core.ST_MISNAMED: "Wrong folder",
     core.ST_UPLOAD: "Upload",
     core.ST_DOWNLOAD: "Download",
-    core.ST_NOT_IN_FLOW_VERSION: "No Flow version",
+    core.ST_NOT_IN_FLOW_VERSION: "No published version",
     core.ST_STRAY: "Extra folder",
     core.ST_OK: "OK",
     core.ST_NO_VERSIONS: "No versions",
@@ -177,7 +179,7 @@ TOOLTIPS = {
     "download": "Baja de Wasabi la {version} a la carpeta del shot.",
     "upload": "Sube a Wasabi la {version} local.",
     "only_issues": (
-        "Oculta los shots donde Flow, Wasabi y Local coinciden<br>"
+        "Oculta los shots donde Published, Wasabi y Local coinciden<br>"
         "y los que todavia no tienen versiones."
     ),
     "download_all": (
@@ -186,13 +188,13 @@ TOOLTIPS = {
     ),
     "upload_all": (
         "Sube a Wasabi las versiones locales que faltan, de las filas que se ven.<br>"
-        "Las que son mas nuevas que Flow se suben de a una, desde su fila."
+        "Las que son mas nuevas que la publicada se suben de a una, desde su fila."
     ),
-    "recheck": "Vuelve a leer Flow, Wasabi y el disco.",
+    "recheck": "Vuelve a leer el servidor, Wasabi y el disco.",
     "goto": "Lleva el timeline a este shot.",
     "keep_on_top": "Mantiene esta ventana arriba de NKS.",
     "task_status_filter": (
-        "Muestra solo los shots cuya task esta en ese estado de Flow.<br>"
+        "Muestra solo los shots cuya task esta en ese estado.<br>"
         "Se suma al filtro de Only issues."
     ),
 }
@@ -203,7 +205,7 @@ TOOLTIPS = {
 ) = range(10)
 # "Sync" y no "Status": al lado de "Task Status" (el estado de la task en
 # Flow) dos columnas "Status" se confundian.
-HEADERS = ["Shot", "", "Task", "Task Status", "Flow", "Wasabi", "Local", "Sync", "", "Detail"]
+HEADERS = ["Shot", "", "Task", "Task Status", "Published", "Wasabi", "Local", "Sync", "", "Detail"]
 ALL_TASK_STATUSES = "All task statuses"
 ACTION_CELL_WIDTH = 36
 GOTO_CELL_WIDTH = 30
@@ -338,7 +340,7 @@ def _flow_connection():
 
     url, login, password = get_flow_credentials()
     if not (url and login and password):
-        raise RuntimeError("Flow credentials not found in PipeSync's secure config.")
+        raise RuntimeError("Flow credentials not found in PipeSync Client's secure config.")
     return shotgun_api3.Shotgun(url, login=login, password=password)
 
 
@@ -441,6 +443,8 @@ class TripleCheckWorker(QtCore.QRunnable):
             resolve_project_backend,
         )
 
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_server_label
+
         t0 = time.time()
         groups, rows, notes = {}, [], []
         for entry in self.entries:
@@ -454,6 +458,8 @@ class TripleCheckWorker(QtCore.QRunnable):
         for target, entries in groups.values():
             with project_scope(target):
                 result = self._run(entries)
+            for row in result["rows"]:
+                row["server"] = get_server_label(target.backend)
             rows.extend(result["rows"])
             notes.extend(result["notes"])
         return {"rows": rows, "notes": notes, "seconds": time.time() - t0}
@@ -461,7 +467,7 @@ class TripleCheckWorker(QtCore.QRunnable):
     def _run(self, timeline_entries):
         t0 = time.time()
         from LGA_NKS_Shared.LGA_NKS_BucketResolver import resolve_bucket_for_project
-        from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
+        from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_server_label, is_shotsync_backend
         from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_alt_work_root
 
         by_project = {}
@@ -518,8 +524,8 @@ class TripleCheckWorker(QtCore.QRunnable):
                 # Todo el proyecto, no solo el timeline: es un error de Flow
                 # que conviene ver aunque el shot no este en este corte.
                 notes.append(
-                    "Duplicate shot in Flow: %s (ids %s)."
-                    % (code, ", ".join(str(i) for i in ids))
+                    "Duplicate shot in %s: %s (ids %s)."
+                    % (get_server_label(), code, ", ".join(str(i) for i in ids))
                 )
             debug_print(
                 "Flow %s: encontrado=%s shots=%d versions=%s"
@@ -737,12 +743,17 @@ def version_color(row, source):
     return None
 
 
+def _sentence_start(text):
+    return text[:1].upper() + text[1:]
+
+
 def detail_text(row):
     """Una oracion por estado. En castellano (pedido de Lega, 2026-11-20): es
     la explicacion de la fila, no un rotulo de la UI."""
     parts = []
     w = row.get("wasabi") or {}
     l = row.get("local") or {}
+    server = row.get("server") or "el servidor"
     for status in row.get("statuses", []):
         if status == core.ST_ERROR:
             for label, scan in (("Wasabi", w), ("Local", l)):
@@ -751,38 +762,38 @@ def detail_text(row):
         elif status == core.ST_DUPLICATE_IN_FLOW:
             ids = row.get("flow_shot_ids") or []
             parts.append(
-                "En Flow hay %d shots con este nombre (ids %s): acá se suman las "
-                "tasks y versiones de todos. Borrá o renombrá en Flow el que sobra."
-                % (len(ids), ", ".join(str(i) for i in ids))
+                "En %s hay %d shots con este nombre (ids %s): acá se suman las "
+                "tasks y versiones de todos. Borrá o renombrá ahí el que sobra."
+                % (server, len(ids), ", ".join(str(i) for i in ids))
             )
         elif status == core.ST_NOT_IN_FLOW:
-            parts.append("El shot no existe en Flow.")
+            parts.append("El shot no existe en %s." % server)
         elif status == core.ST_TASK_NOT_IN_FLOW:
-            parts.append("El shot no tiene la task %s en Flow." % task_display_name(row["task"]))
+            parts.append("El shot no tiene la task %s en %s." % (task_display_name(row["task"]), server))
         elif status == core.ST_NOT_IN_TIMELINE:
             track = exr_track_for_task(row["task"])
             if core.has_no_versions(row):
                 # Shot creado y asignado que todavia no se empezo: lo que
                 # falta es armarlo en el timeline.
                 parts.append(
-                    "Está en Flow pero no en el track %s. Todavía no hay nada "
-                    "publicado: falta poner el plate y la v000 en el timeline." % track
+                    "Está en %s pero no en el track %s. Todavía no hay nada "
+                    "publicado: falta poner el plate y la v000 en el timeline." % (server, track)
                 )
             else:
-                parts.append("Está en Flow pero no en el track %s." % track)
+                parts.append("Está en %s pero no en el track %s." % (server, track))
         elif status == core.ST_MISSING_STORAGE:
             version = (
                 _short_name(row["flow_code"], row["shot"]) if row["is_cg"]
                 else core.format_version(row["flow"])
             )
-            parts.append("Flow tiene la %s, que no está ni en Wasabi ni en local." % version)
+            parts.append("%s tiene la %s, que no está ni en Wasabi ni en local." % (_sentence_start(server), version))
         elif status == core.ST_DOWNLOAD:
             parts.append("Wasabi tiene la %s, que no está en el disco local." % (w.get("name") or "-"))
         elif status == core.ST_UPLOAD:
             parts.append("En local está la %s, que no está en Wasabi." % (l.get("name") or "-"))
         elif status == core.ST_NOT_IN_FLOW_VERSION:
             top = max((w.get("number") or 0), (l.get("number") or 0))
-            parts.append("La %s no tiene Version en Flow." % core.format_version(top))
+            parts.append("La %s no tiene Version en %s." % (core.format_version(top), server))
         elif status == core.ST_INCOMPLETE:
             content = row.get("content") or {}
             l_n, l_b = content.get("local", (0, 0))
@@ -1178,7 +1189,7 @@ class TripleCheckDialog(QtWidgets.QDialog):
         layout.addWidget(self.table, 1)
 
         self.empty_label = QtWidgets.QLabel(
-            "Everything matches: Flow, Wasabi and local have the same versions."
+            "Everything matches: published, Wasabi and local have the same versions."
         )
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setVisible(False)
@@ -1265,7 +1276,7 @@ class TripleCheckDialog(QtWidgets.QDialog):
             counts[code] = counts.get(code, 0) + 1
         self.status_filter.addItem(ALL_TASK_STATUSES, None)
         for code in sorted(counts, key=lambda c: core.task_status_info(c, self.catalog)[2]):
-            name = core.task_status_info(code, self.catalog)[0] or "No task in Flow"
+            name = core.task_status_info(code, self.catalog)[0] or "No task"
             self.status_filter.addItem("%s (%d)" % (name, counts[code]), code)
 
     def _fill_table(self):
@@ -1481,9 +1492,9 @@ class TripleCheckDialog(QtWidgets.QDialog):
     def _upload_row(self, row):
         if row.get("upload_needs_confirm"):
             if not row["task_in_flow"]:
-                reason = "This shot has no %s task in Flow." % task_display_name(row["task"])
+                reason = "This shot has no %s task." % task_display_name(row["task"])
             else:
-                reason = "It is newer than the last Version in Flow (%s)." % (
+                reason = "It is newer than the last published version (%s)." % (
                     core.format_version(row["flow"]))
             if not ask_question(
                 self, "Upload",

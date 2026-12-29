@@ -89,7 +89,7 @@ como parte de esa task, y un `_roto_` nuevo entra debajo de `_compRev_`, no en e
   - `openInTimeline()` **no se puede llamar siempre**: abre otra pestaña y otro visor aunque ya esté abierta.
     Una pestaña de fondo se trae al frente con el `setCurrentWidget()` de su `QStackedWidget`.
   - Cualquier ventana no modal que guarde la secuencia tiene el mismo riesgo. Usan `ensure_sequence_open()`
-    Import Shot, el Preview In/Out de Create v000, el cartel Task / Track Mismatch y las filas de Flow Pull.
+    Import Shot, el Preview In/Out de Create v000, el cartel Task / Track Mismatch y las filas de Pull Status.
   - Límite conocido: el título no distingue dos secuencias con el mismo nombre en proyectos distintos.
 
 ## Verificado

@@ -10,8 +10,8 @@ Cuando entra o sale un reviewer del estudio hay que actualizar Flow y todos los 
 1. En Flow/ShotGrid, agregar o quitar el estado de task correspondiente en `Task.sg_status_list`.
 2. Definir el codigo SG del estado, el nombre visible y los colores de UI/timeline.
 3. Actualizar Create/Modify Shot para que el reviewer exista como checkbox de `task_reviewers`.
-4. Actualizar Flow Push para traducir botones/estados de Hiero hacia el codigo SG.
-5. Actualizar Flow Pull para reconocer el estado, pintar clips, taggear carpetas y mostrar filas de review del usuario actual.
+4. Actualizar Push Status para traducir botones/estados de Hiero hacia el codigo SG.
+5. Actualizar Pull Status para reconocer el estado, pintar clips, taggear carpetas y mostrar filas de review del usuario actual.
 6. Actualizar ViewerTL para que el usuario tenga botones dinamicos `Prev Rev` / `Next Rev`.
 7. Actualizar `PrevNext Rev` para que pueda buscar clips con el color del reviewer.
 8. Actualizar la documentacion de estados/reviewers y el changelog general.
@@ -46,7 +46,7 @@ capturado al abrir el diálogo.
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ModifyShot.py`
   - `ModifyShotWorker` - aplica cambios de estado y reviewers a tasks existentes.
 - `LGA_HieroTools/LGA_NKS_Flow_Panel.py`
-  - Configuracion de botones de Flow Review Panel, incluyendo botones `Rev <Reviewer>`.
+  - Configuracion de botones de Review Status Panel, incluyendo botones `Rev <Reviewer>`.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py`
   - `status_translation` - traduce labels de botones a codigos SG.
   - `task_status_dict` - colores/tags asociados a estados.

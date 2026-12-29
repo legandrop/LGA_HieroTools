@@ -382,7 +382,7 @@ Prioriza clips del track objetivo, pero incluye shots de otros tracks si no hay 
 
 **`TASK_EXR_TRACKS = [TRACK_comp_EXR, TRACK_roto_EXR]`**
 - Lista centralizada de todos los tracks de tasks EXR
-- Usada por Flow Pull y Flow Push para operar sobre múltiples tasks
+- Usada por Pull Status y Push Status para operar sobre múltiples tasks
 - Para agregar una nueva task: solo agregar su track aquí
 - **No hardcodear** nombres de tasks en scripts — siempre referenciar esta lista
 - Próxima task prevista: `_cleanup_`, que deberá sumarse aquí cuando exista `TRACK_cleanup_EXR`

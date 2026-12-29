@@ -57,7 +57,7 @@ eso puede haber varios tracks `_cg_` en el mismo timeline (uno por stream) y
 los helpers de `GetClip.py` que buscan por nombre de track recorren todos los
 que coincidan, en vez de asumir uno solo. El emparejamiento de versión más
 alta por stream se resuelve en la DB de PipeSync vía la columna
-`version_code`, no por nombre de track (ver sección 5.2, Flow Pull/Push).
+`version_code`, no por nombre de track (ver sección 5.2, Pull Status/Push).
 
 ## 3. Scope de tasks por contexto: `LGA_NKS_TaskScope.py`
 
@@ -165,7 +165,7 @@ Leyenda:
 
 Nada pendiente.
 
-### 5.2. Flow Review Panel
+### 5.2. Review Status Panel
 
 | Script | comp EXR | roto EXR | cleanup EXR | cg EXR (client) | comp Rev | roto Rev | cleanup Rev |
 |---|---|---|---|---|---|---|---|
@@ -174,13 +174,13 @@ Nada pendiente.
 | [LGA_NKS_Flow_Shot_info.py](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py) | ✅ | ✅ | ✅ | ❓ | — | — | — |
 | [LGA_NKS_ReviewPic.py](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_ReviewPic.py) | ✅ | ❓ | ❓ | ❓ | — | — | — |
 
-**Flow Pull — notas:**
+**Pull Status — notas:**
 - Multi-task completo (v3.41). El filtro de filename acepta cualquier task de `TASK_EXR_TRACKS` (`_comp_`, `_roto_`, `_cleanup_`, `_cg_`); antes hardcodeaba `_comp_` y descartaba roto/cleanup.
 - Comparación de versión SG vs NKS por task: `find_highest_version_for_task(shot, task, task_name)` ([Flow_Pull.py:312](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py:312)) recorre solo `task["versions"]` de la task detectada y devuelve el string como `_{task}_v{n}`. Antes mezclaba todas las tasks del shot y rotulaba como `_comp_`, lo que producía falsos mismatches (ej: comp v9 en NKS comparado contra roto v33 en SG).
 - Tabla de cambios incluye columna `Task` (la detectada del filename), para distinguir a qué task corresponden la versión y el status mostrados.
 - v3.58: los clips que viven en un track `_cg_` se procesan aunque el filename no traiga un token de task conocido (ahi el filename lleva el stream y no "cg"); los demas tracks conservan el filtro historico por filename. Para CG, `find_highest_version_for_task()` recibe además `stream_token` (helper `_stream_token_from_code()`) y compara la versión más alta **por stream**, usando la columna `version_code` de la DB de PipeSync — no alcanza con el número de versión porque cada stream tiene su propia numeración. Al terminar el pull, si la DB tiene streams de CG sin clip en ningún track `_cg_` del timeline, se muestra un aviso listando shot/stream/código.
 
-**Flow Push — notas:**
+**Push Status — notas:**
 - v3.97 implementó multi-task correctamente: itera `TASK_EXR_TRACKS`, detecta la task del filename y, cuando hay clips de varias tasks seleccionadas, muestra un diálogo para elegir a cuál aplicar el status (`_show_task_selection_dialog`, [Flow_Push.py:2325](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py:2325)).
 - Para cleanup: apenas se agregue a `TASK_EXR_TRACKS` (ya hecho), Push lo detecta automáticamente. Pendiente validar con timeline real.
 - v4.07: mismo bypass de filtro que Pull, limitado al track `_cg_` (procesa clips de CG aunque el filename no tenga token de task; los demas tracks conservan el filtro historico). `find_version_by_number`, `find_latest_version` y `update_version_status` del DBManager aceptan `stream_token` y discriminan por `version_code` entre versiones que comparten número dentro de la task CG.
@@ -190,7 +190,7 @@ Nada pendiente.
 - v1.86 resolvió el hardcode a `comp`. Antes llamaba siempre a `find_task(shot, "comp")`.
 - Ahora resuelve la task vía el helper compartido [LGA_NKS_Shared/LGA_NKS_TaskSelectionDialog.py](../LGA_NKS_Shared/LGA_NKS_TaskSelectionDialog.py): si el playhead atraviesa clips de varias tasks de `TASK_EXR_TRACKS`, abre un popover con un botón por task.
 
-**Flow ReviewPic:** no auditado en detalle. Posibles hardcodes a revisar; pendiente integrar el mismo helper.
+**Review Pic:** no auditado en detalle. Posibles hardcodes a revisar; pendiente integrar el mismo helper.
 
 ### 5.3. Viewer | TL Panel: toggles por task
 
@@ -240,7 +240,7 @@ roto no existe ahí.
 | [LGA_import_shots.py](../LGA_NKS_Edit_Panel_py/LGA_import_shots.py) | ✅ | ✅ | ✅ | ✅ | CG es task de primera clase en el import: color (`_CLR_CG`), orden de track (`_cg_` bajo `_comp_`), carpeta de publish (`_task_folders_for_context()`) y "última versión" calculada **por stream** (`_stream_token()`), porque una sola carpeta CG agrupa disciplinas con numeración independiente |
 | [LGA_import_shots_preview.py](../LGA_NKS_Edit_Panel_py/LGA_import_shots_preview.py) | ✅ | ✅ | ✅ | ✅ | `classify_track_type()` reconoce `_cg_` vía `exr_track_for_task(CG_TASK_NAME)`; devuelve el tipo `"cg"` |
 
-### 5.5. Flow | S3 Panel
+### 5.5. Shots | S3 Panel
 
 | Script | comp | roto (studio) | cleanup (studio) | cg (client) | Notas |
 |---|---|---|---|---|---|
@@ -298,8 +298,8 @@ Ejemplo: un clip llamado `SHOW_SEQ_SHOT_comp_v003.exr` ubicado en el track `_rot
 
 | Herramienta | Cuándo aparece la ventana |
 |---|---|
-| Flow Pull | Al finalizar, después de procesar todos los clips |
-| Flow Push | Al iniciar, antes del diálogo de selección de task |
+| Pull Status | Al finalizar, después de procesar todos los clips |
+| Push Status | Al iniciar, antes del diálogo de selección de task |
 
 ### Formato
 
@@ -317,23 +317,23 @@ Una fila por clip con tres columnas: **Clip**, **Task (filename)**, **Track**.
 Lista de pendientes concretos, en orden sugerido:
 
 1. **Viewer | TL Panel** — crear wrapper y botón para `TL | ON/OFF _cleanup_` (el de `_cg_` ya existe: `LGA_NKS_Clip_DisableCG.py`).
-2. **Flow Push** — migrar `_show_task_selection_dialog` interno al helper compartido `LGA_NKS_TaskSelectionDialog`.
-3. **Flow Push** — decidir política del assignee del shot (`get_comp_assignee`) y ajustar si corresponde.
-4. **Flow ReviewPic** — auditar hardcodes a comp e integrar `LGA_NKS_TaskSelectionDialog`.
+2. **Push Status** — migrar `_show_task_selection_dialog` interno al helper compartido `LGA_NKS_TaskSelectionDialog`.
+3. **Push Status** — decidir política del assignee del shot (`get_comp_assignee`) y ajustar si corresponde.
+4. **Review Pic** — auditar hardcodes a comp e integrar `LGA_NKS_TaskSelectionDialog`.
 5. **Review Panel** — extender MatchVerToEXR y CompareVerToEditref a operar por task iterando `TASK_EXR_TRACKS` / `TASK_REV_TRACKS`.
 6. **Review Panel** — evaluar si EXRTrack_Difference y Compare_Versions deben trabajar por task o seguir siendo comp-only.
-7. **Scripts no auditados** — pasar el filtro de hardcodes por Assignee, ViewerTL. (Flow | S3 Panel — Create Shot, Show in Flow, Check Shots — ya se auditó para el scope de CG, ver sección 5.5.)
+7. **Scripts no auditados** — pasar el filtro de hardcodes por Assignee, ViewerTL. (Shots | S3 Panel — Create Shot, Reveal in Web, Check Shots — ya se auditó para el scope de CG, ver sección 5.5.)
 
 ## 8. Tests manuales sugeridos
 
 Con un timeline que tenga un shot con clips en `_comp_`, `_roto_`, `_cleanup_`, `_compRev_`, `_rotoRev_`, `_cleanupRev_`:
 
-- Flow Pull (Shift+Click = solo shot seleccionado):
+- Pull Status (Shift+Click = solo shot seleccionado):
   - El clip `_comp_` debe recibir color del status de la task comp.
   - El clip `_roto_` debe recibir color del status de la task roto.
   - El clip `_cleanup_` debe recibir color del status de la task cleanup.
   - La tabla de cambios debe mostrar la columna `Task` con `comp`/`roto`/`cleanup` según el filename del clip.
-- Flow Push con un status:
+- Push Status con un status:
   - Seleccionar clips de varias tasks → debe mostrar el diálogo preguntando a cuál aplicar.
   - Aplicar a una sola task → el status debe escribirse únicamente en esa task en SG.
 - Viewer | TL Panel:
@@ -351,7 +351,7 @@ con `PROJA_1013_0800_layout_v003` y otro `_cg_` con
 - **Create Shot:** el diálogo debe ofrecer únicamente las tasks `Comp` y `CG`, sin Roto/Cleanup/DMP/3D.
 - **Create v000:** los botones de task deben ser `comp` y `cg` únicamente; crear una v000 de `cg` debe publicar en la carpeta `CG`.
 - **Viewer | TL Panel:** el segundo botón ON/OFF (`Ctrl+Shift+D`) debe leer `TL | ON/OFF _cg_` y alternar el clip de un track `_cg_` bajo el playhead, no de `_roto_`.
-- **Show in Flow:** un shot sin task Comp pero con task CG debe abrir la URL de la task CG, no la del shot pelado.
+- **Reveal in Web:** un shot sin task Comp pero con task CG debe abrir la URL de la task CG, no la del shot pelado.
 - **Check Shots:** debe reportar como existentes los shots que solo tienen clip en `_cg_`; si hay varios tracks `_cg_`, tiene que revisarlos todos, no solo el primero.
 - **Import Shots:** una carpeta de publish `CG` con streams `layout` y `lighting` numerados de forma independiente (`..._layout_v001`, `..._layout_v002`, `..._lighting_v001`) tiene que marcar `is_latest=True` en la versión más alta de CADA stream, no solo en el máximo global de la carpeta.
 - **Cambiar el contexto a `studio`** y repetir Create Shot / Create v000 / Viewer | TL Panel: ninguno debe ofrecer ni mostrar `cg`.
@@ -369,9 +369,9 @@ con `PROJA_1013_0800_layout_v003` y otro `_cg_` con
 - **Catálogo de tasks (Flow):** [LGA_NKS_Shared/LGA_NKS_Flow_Task_Config.py](../LGA_NKS_Shared/LGA_NKS_Flow_Task_Config.py)
   - Datos: `AVAILABLE_TASKS` (cada entrada declara `contexts`)
   - Funciones: `get_available_tasks()`, `get_available_task_names()`, `get_task_color()`
-- **Flow Pull:** [LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py)
+- **Pull Status:** [LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py)
   - Métodos: `HieroOperations.process_selected_clips()`, `HieroOperations.enable_or_disable_clips()`, `SGManager.find_highest_version_for_task()`
-- **Flow Push:** [LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py)
+- **Push Status:** [LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py](../LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py)
   - Funciones: `push_from_selected_clips()`, `_show_task_selection_dialog()`, `get_comp_assignee()`
 - **Viewer | TL Panel (panel):** [LGA_NKS_ViewerTL_Panel.py](../LGA_NKS_ViewerTL_Panel.py)
   - Métodos: `enable_or_disable_all_clips()`, `enable_or_disable_selected_clips()`, `toggle_comp_clip()`, `_segunda_task()`, `_second_task_button()`, `toggle_second_task_clip()`
@@ -387,7 +387,7 @@ con `PROJA_1013_0800_layout_v003` y otro `_cg_` con
 - **Create Shot:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot.py)
   - Clase: `ShotConfigDialog` (genera secciones desde `get_available_tasks()`)
   - Carpetas: [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_CreateShot_Folders.py) (`TASK_FOLDER_STRUCTURE`, `task_relative_folders()`, `create_task_folders()`)
-- **Show in Flow:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py)
+- **Reveal in Web:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py)
   - Funciones: `_nombres_preferidos()`, `_task_preferida()`
 - **Triple Check:** [LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_TripleCheck.py](../LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_TripleCheck.py)
   - Funciones: `collect_timeline()`

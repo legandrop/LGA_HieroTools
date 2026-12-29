@@ -3,13 +3,14 @@ ____________________________________________________________________
 
   LGA_NKS_Flow_Panel v2.68 | Lega
 
-  Panel Flow Review con herramientas de review que interactuan con las tasks de
+  Panel Review Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
   Actualizado para ser compatible con ambos sistemas de nomenclatura:
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
   v2.68: Antes del Pull se mira la app de cada proyecto del timeline.
+         El panel pasa a llamarse Review Status y su boton, Pull Status.
   v2.67: Flow Pull pone al dia la base local de ShotSync antes de comparar
          (pull_when_updated), con el boton en espera y la interfaz libre.
   v2.66: Los prerequisitos de Pull y Push los chequea cada uno, que sabe de
@@ -132,8 +133,8 @@ MAX_STATUS_BG_LUMINANCE = 135
 # Formato de los demas paneles: una linea por gesto ("Click: ...").
 PUSH_TOOLTIPS = {
     "fpt_pull": (
-        "Click: Pull de todos los shots del timeline\n"
-        "Shift+Click: Pull solo del shot seleccionado"
+        "Click: trae el estado y la última versión de todos los shots del timeline\n"
+        "Shift+Click: solo del shot seleccionado"
     ),
     "review_pic": (
         "Crea un snapshot del viewer y lo guarda con su número de frame para "
@@ -144,7 +145,7 @@ PUSH_TOOLTIPS = {
         "la task comp (Shift+T)"
     ),
     "status_click": "Click: cambia el estado de la task",
-    "status_shift": "Shift+Click: elegir la versión de Flow de la nota",
+    "status_shift": "Shift+Click: elegir la versión de la nota",
 }
 
 
@@ -317,7 +318,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
         super(ColorChangeWidget, self).__init__()
 
         self.setObjectName("com.lega.FPTPanel")
-        self.setWindowTitle("Flow Review")
+        self.setWindowTitle("Review Status")
         debug_print("=== FlowPanel init ===")
 
         self.root_layout = QtWidgets.QVBoxLayout()
@@ -375,7 +376,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
         """
         buttons = [
             {
-                "name": "Flow Pull",
+                "name": "Pull Status",
                 "color": None,
                 "style": "#1f1f1f",
                 "action": "fpt_pull",
@@ -1015,7 +1016,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
                     debug_print(f"Error cambiando color del clip {exr_name}: {e}")
                     show_error(
                         self,
-                        "Flow Push - Error post-push",
+                        "Push Status - Local Update Error",
                         (
                             "El Push termino, pero fallo la actualizacion local del clip:\n\n"
                             f"{e}"

@@ -3,7 +3,7 @@ ____________________________________________________________________
 
   Install_XYplorer_Labels v1.00 | Lega
 
-  Instala en el XYplorer de esta maquina los labels que usa Flow Pull para
+  Instala en el XYplorer de esta maquina los labels que usa Pull Status para
   pintar las carpetas de shot segun el estado de Flow (Corrections, Rev_Sup,
   Rev_Lega, Rev Hold, ReviewDir, Approved), y un Color Filter por label para
   que se pinte la fila entera.
@@ -79,7 +79,7 @@ function Find-DataDir {
 }
 
 Write-Host ""
-Write-Host "XYplorer labels for Flow Pull"
+Write-Host "XYplorer labels for Pull Status"
 Write-Host "-----------------------------"
 
 if (-not $NoProcessCheck -and (Get-Process -Name "XYplorer*" -ErrorAction SilentlyContinue)) {
@@ -191,5 +191,5 @@ if ($new.Count) {
 }
 
 Write-Host ""
-Write-Host "Done. Open XYplorer and run Flow Pull again." -ForegroundColor Green
+Write-Host "Done. Open XYplorer and run Pull Status again." -ForegroundColor Green
 exit 0

@@ -2,7 +2,7 @@
 
 ## Qué hace y por qué
 
-Review Pic (Flow Review Panel) y Viewer | Snapshot (ViewerTL Panel) capturan el viewer con
+Review Pic (Review Status Panel) y Viewer | Snapshot (ViewerTL Panel) capturan el viewer con
 `hiero.ui.currentViewer().image()`. Esa imagen es **el viewer entero** a la resolución de pantalla, con
 el negro que rodea al cuadro. Las dos tools le sacan solo ese negro, de cualquier lado, con
 `crop_black_borders()` de `LGA_NKS_Shared/LGA_NKS_ViewerCrop.py`.
@@ -11,7 +11,7 @@ Hasta la v3.96 recortaban **centrado al aspect ratio de la secuencia**. Eso solo
 imagen centrada y entera en el viewer. Con zoom o paneo cortaba imagen de un lado y dejaba negro del
 otro. Ahora da lo mismo dónde esté la imagen: se queda todo lo que no es el fondo del viewer.
 
-Las herramientas de thumbnail del Flow | S3 Panel (Thumbs, Update Thumb, Create Shot) siguen con su
+Las herramientas de thumbnail del Shots | S3 Panel (Thumbs, Update Thumb, Create Shot) siguen con su
 recorte al aspect ratio: hacen zoom to fill antes de capturar y no tienen este problema.
 
 ## Cómo decide qué es borde

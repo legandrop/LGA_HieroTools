@@ -49,7 +49,7 @@ def parse_wasabi_result(stdout):
     for line in reversed((stdout or "").splitlines()):
         if line.startswith(RESULT_PREFIX):
             return json.loads(line[len(RESULT_PREFIX):].strip())
-    raise ValueError("PipeSync did not return a structured Wasabi result.")
+    raise ValueError("The Wasabi policy script did not return a structured result.")
 
 
 def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, runner=subprocess.run, path_resolver=get_pipesync_runtime_paths):
@@ -153,7 +153,7 @@ def run_canonical_wasabi_grant(flow_user_name, is_client=False, profile=None, ru
 
     grants_missing = int(data.get("total_add") or 0) > 0 and int(data.get("applied_users") or 0) == 0
     ok = bool(data.get("ok")) and not data.get("failed_users") and not grants_missing
-    return {"status": "complete" if ok else "partial", "skipped": False, "data": data, "error": None if ok else "PipeSync reported IAM failures."}
+    return {"status": "complete" if ok else "partial", "skipped": False, "data": data, "error": None if ok else "The Wasabi policy script reported IAM failures."}
 
 
 def run_post_flow_saga(main_mirror, stats_mirror, grant):
@@ -164,13 +164,13 @@ def run_post_flow_saga(main_mirror, stats_mirror, grant):
     except Exception as exc:
         result["errors"].append("main: {0}".format(exc))
     if not result["main"]:
-        result["errors"].append("pipesync.db could not be updated.")
+        result["errors"].append("The local database could not be updated.")
     try:
         result["stats"] = bool(stats_mirror())
     except Exception as exc:
         result["errors"].append("stats: {0}".format(exc))
     if not result["stats"]:
-        result["errors"].append("pipesync_stats.db could not be updated; Wasabi was not run.")
+        result["errors"].append("The local assignments database could not be updated; Wasabi was not run.")
         result["status"] = "partial"
         return result
     try:

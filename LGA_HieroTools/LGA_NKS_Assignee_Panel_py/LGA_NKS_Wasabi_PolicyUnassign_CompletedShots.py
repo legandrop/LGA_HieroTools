@@ -88,7 +88,7 @@ def get_db_path():
 def get_completed_shots_map():
     db_path = get_db_path()
     if not os.path.exists(db_path):
-        raise RuntimeError(f"No se encontró pipesync.db en: {db_path}")
+        raise RuntimeError(f"No se encontró la base local en: {db_path}")
 
     # Estados de shot que cuentan como terminado. Faltaba `pubsh` (OK for
     # Delivery). `pbshed` se acepta solo por data vieja: el Shot de projb lo usaba
@@ -446,7 +446,7 @@ class CompletedShotsPolicyWindow(QDialog):
 
     def show_scanning_message(self):
         self.status_label.setText(
-            f"<span style='color:{Color.TEXT};'>Escaneando shots ya entregados en pipesync.db y buscando coincidencias en policies de Wasabi...</span>"
+            f"<span style='color:{Color.TEXT};'>Escaneando shots ya entregados en la base local y buscando coincidencias en policies de Wasabi...</span>"
         )
 
     def _display_status_label(self, internal_status):

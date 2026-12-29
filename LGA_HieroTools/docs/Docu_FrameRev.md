@@ -2,7 +2,7 @@
 
 ## Por qué existe
 
-Review Pic (Flow Review Panel) y el Shift+Click de Viewer | Snapshot (ViewerTL Panel) abren
+Review Pic (Review Status Panel) y el Shift+Click de Viewer | Snapshot (ViewerTL Panel) abren
 una imagen del viewer para anotarla. Hasta la v3.96 el editor era **ShareX ImageEditor LGA**,
 el editor de ShareX extraído a un `.exe` propio, que viajaba dentro del pack en
 `LGA_NKS_Flow_Rev_Panel_py/ShareX_ImageEditor_LGA/`: 5,5 MB y 103 archivos que solo
@@ -39,7 +39,7 @@ versión vieja sin forma de saberlo. Si el registro falta, se avisa.
 
 | Tool | Flag | Qué hace FrameRev | Qué pasa al guardar |
 |---|---|---|---|
-| Review Pic | `--edit-image <jpg>` | Abre el JPG del `ReviewPic_Cache` y **no lo borra** | Save pisa ese mismo JPG, que es el que Flow Push sube con la nota |
+| Review Pic | `--edit-image <jpg>` | Abre el JPG del `ReviewPic_Cache` y **no lo borra** | Save pisa ese mismo JPG, que es el que Push Status sube con la nota |
 | Snapshot (Shift+Click) | `--open-capture <png> --capture-app-name Hiero` | Abre un PNG temporal y **lo borra apenas lo lee** | Save pregunta dónde guardar (nombre sugerido `Hiero_<fecha>_<hora>`) |
 
 Las dos abren una **ventana secundaria** de FrameRev: sin ícono en la bandeja, sin atajos

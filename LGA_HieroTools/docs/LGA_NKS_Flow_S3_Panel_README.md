@@ -1,10 +1,10 @@
 > **Regla de documentacion**: este archivo describe el estado actual del codigo. No es un historial de cambios, changelog ni bitacora temporal.
 > **Regla de documentacion**: este archivo debe incluir una seccion de referencias tecnicas con rutas completas a los archivos mas importantes relacionados, y para cada archivo nombrar las funciones, clases o metodos clave vinculados a este tema.
 
-# Flow | S3 Panel (`LGA_NKS_Flow_S3_Panel`)
+# Shots | S3 Panel (`LGA_NKS_Flow_S3_Panel`)
 
 ## Descripción
-Flow | S3 separa en un solo dock dos etapas contiguas del trabajo de producción:
+Shots | S3 separa en un solo dock dos etapas contiguas del trabajo de producción:
 las primeras seis acciones operan sobre Flow Production Tracking y las cinco
 restantes preparan o transfieren datos mediante FileManagerS3/Wasabi S3. El
 nombre visible describe esa frontera; el módulo se llama `LGA_NKS_Flow_S3_Panel`,
@@ -62,14 +62,14 @@ Cómo se elige, y qué botones quedan limitados en un proyecto client de ShotSyn
 - **Script utilizado**: `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShotPriority.py`
 - **Presentación**: Gradiente verde/rojo. El anclaje verde lo mantiene dentro del bloque Flow; el rojo comunica prioridad.
 
-### 7. Reveal in Flow
+### 7. Reveal in Web
 - **Shortcut**: `Ctrl+Shift+F` (abre el Shot completo)
 - **Función Click normal**: Abre la task preferida del contexto en el navegador predeterminado: Comp, o CG en Client si no existe Comp
 - **Función Shift+Click/Shortcut**: Abre el Shot completo en el navegador predeterminado (sin la task específica)
 - **Tooltip**: Se muestra el shortcut y funcionalidad de Shift+Click al hacer hover sobre el botón
 - **Script utilizado**: `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py`
 - **Comportamiento**: Click normal busca el shot y la task preferida correspondiente al clip seleccionado. Shift+Click o Ctrl+Shift+F abre directamente la URL del shot completo sin especificar una task.
-- **Presentación**: Gradiente verde/gris. Cierra el bloque Flow conservando el gris histórico de Reveal in Flow.
+- **Presentación**: Gradiente verde/gris. Cierra el bloque Flow conservando el gris histórico de Reveal in Web.
 
 ### Herramienta retirada: .Psync
 - **Estado**: Fuera de uso y oculta en la interfaz. No forma parte del listado de botones visibles.
@@ -128,7 +128,7 @@ El sistema detecta automáticamente el formato utilizado sin necesidad de config
 
 La lectura visual es intencional:
 
-- **Flow:** cinco botones verdes, Shot Priority verde/rojo y Reveal in Flow verde/gris.
+- **Flow:** cinco botones verdes, Shot Priority verde/rojo y Reveal in Web verde/gris.
 - **S3:** los cinco botones siguientes comparten el gradiente violeta.
 - El color refuerza el grupo, pero cada acción conserva un label explícito; no se depende solo del color.
 
@@ -139,7 +139,7 @@ La lectura visual es intencional:
 4. **Thumbnail** - Reemplaza el thumbnail en Flow; con Shift guarda el snapshot local
 5. **Slate Frame** - Guarda el frame del viewer como imagen del slate de entrega (solo studio)
 6. **Shot Priority** - Cambia la prioridad del shot (alta ↔ normal)
-7. **Reveal in Flow** - `Ctrl+Shift+F` - Abre la task preferida o el Shot en Flow
+7. **Reveal in Web** - `Ctrl+Shift+F` - Abre la task preferida o el Shot en Flow
 8. **FileManagerS3** - Abre carpeta del shot en FileManagerS3
 9. **Download Shot** - Descarga el shot desde Wasabi S3
 10. **Upload Shot** - Sube el shot a Wasabi S3
@@ -176,7 +176,7 @@ La lectura visual es intencional:
 
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel.py` - `FlowProdPanel.__init__()` define identidad visible, orden y categoría visual; `FlowProdPanel.create_buttons()` construye el layout; `create_thumbnail_for_selected_clip()` y `update_thumbnail_in_flow_for_selected_clip()` resuelven los dos gestos de Thumbnail; `update_slate_frame_for_selected_clip()` resuelve Slate Frame. El id del dock `com.lega.FlowProdPanel` se conserva por compatibilidad con los layouts guardados.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_StyleUtils.py` - `GRADIENT_COLORS` contiene los gradientes semánticos; `create_gradient_style()` compone estados normal, hover y pressed.
-- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py` - Funcionalidad de Reveal in Flow
+- `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py` - Funcionalidad de Reveal in Web
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_Thumbs.py` - `main()` guarda el snapshot local; `zoom_to_fill_simple()` y `crop_to_aspect_ratio()` preparan la imagen
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_UpdateThumb.py` - `update_thumbnail_in_flow()` inicia el reemplazo; `ThumbReplaceDialog` presenta la comparación; `UploadThumbWorker` sube sin bloquear la UI
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ThumbnailCapture.py` - `capture_viewer_image_without_burnin()` protege la lectura del viewer; `temporarily_disable_burnin_tracks()` identifica, apaga y restaura todos los tracks de burn-in.

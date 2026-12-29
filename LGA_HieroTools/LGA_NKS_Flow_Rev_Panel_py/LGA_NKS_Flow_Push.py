@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.29 | Lega
+  LGA_NKS_Flow_Push v4.30 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.30: Ofrecer solo la task se decide por error_code y no por el texto del
+         error. Los avisos pasan a Push Status.
   v4.29: En client cada clip se pushea con la app que tiene su proyecto: la
          base local, el servidor y el aviso salen de la misma eleccion
          (LGA_NKS_ProjectBackend). Si no se sabe, no escribe nada y avisa.
@@ -235,7 +237,11 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_push_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context, is_shotsync_backend
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+    get_backend_label,
+    is_client_context,
+    is_shotsync_backend,
+)
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
     in_project_scope,
     not_written_message,
@@ -2480,13 +2486,14 @@ class Worker(QRunnable):
         context = "\n".join(self._push_context_lines())
         return f"{error_message}\n\nContexto de busqueda:\n{context}"
 
-    def _is_task_only_candidate(self, error_message):
-        text = str(error_message or "").lower()
-        return (
-            "no se encontr" in text
-            and "ninguna versi" in text
-            and ("flow" in text or "shotsync" in text)
-        )
+    @staticmethod
+    def _is_task_only_candidate(result):
+        """La task existe y le falta la Version: se puede ofrecer cambiar solo la task.
+
+        Se decide por el codigo del resultado y no por el texto del error, que
+        es para la persona y puede cambiar.
+        """
+        return result.get("error_code") == "version_not_found"
 
     @Slot()
     @in_project_scope
@@ -2617,7 +2624,7 @@ class Worker(QRunnable):
                 self.last_error_message = self._format_error_with_context(error_message)
                 debug_print(f"Worker: Error en operación de red: {error_message}")
                 debug_print(self.last_error_message)
-                if self._is_task_only_candidate(error_message):
+                if self._is_task_only_candidate(result):
                     self.task_only_prompt_context = self._push_context_dict()
                 success = False
 
@@ -3039,7 +3046,7 @@ class MessageBoxManager:
             app = QApplication([])
         # Cartel con el estilo del pack; sigue siendo no modal y vive en la
         # lista para que no lo recoja el garbage collector.
-        msg_box = styled_message_box(None, "ShotGrid Version Warning", "")
+        msg_box = styled_message_box(None, "Version Warning", "")
         msg_box.setTextFormat(Qt.RichText)  # Permite el formato HTML
         msg_box.setText(info)
         msg_box.setStandardButtons(QMessageBox.Ok)
@@ -3156,7 +3163,7 @@ class PushVersionDialog(QDialog):
             None  # None = cancelado, True = continuar con versión actual
         )
 
-        self.setWindowTitle("Verificación de Versión")
+        self.setWindowTitle("Version Check")
         self.setModal(True)
         self.setStyleSheet(Style.FORM)
 
@@ -3235,7 +3242,7 @@ def show_version_dialog(base_name, local_version, flow_version):
         app = QApplication([])
 
     # Cartel a medida con el estilo del pack (dos botones con texto propio)
-    msgBox = styled_message_box(None, "Verificación de Versión", "")
+    msgBox = styled_message_box(None, "Version Check", "")
     msgBox.setTextFormat(Qt.RichText)
 
     # Formatear el nombre base con la versión resaltada
@@ -3251,7 +3258,7 @@ def show_version_dialog(base_name, local_version, flow_version):
         f"La versión que intentas actualizar no es la más reciente:<br><br>"
         f"<span style='font-weight: bold;'>{base_version_highlighted}</span><br><br>"
         f"Versión local: <span style='color: {Color.WARNING_TEXT};'>v{local_version}</span><br>"
-        f"Última versión en Flow: <span style='color: {Color.OK_TEXT};'>v{flow_version}</span><br><br>"
+        f"Última versión publicada: <span style='color: {Color.OK_TEXT};'>v{flow_version}</span><br><br>"
         f"¿Deseas continuar de todos modos?</div>"
     )
 
@@ -3275,7 +3282,7 @@ def show_flow_version_selection_dialog(base_name, versions):
         app = QApplication([])
 
     dialog = QDialog()
-    dialog.setWindowTitle("Seleccionar versión de Flow")
+    dialog.setWindowTitle("Select Version")
     dialog.setStyleSheet(Style.FORM)
     layout = QVBoxLayout(dialog)
 
@@ -3368,14 +3375,14 @@ def show_push_warning_message(warning_text):
     Avisos de un push que Flow acepto a medias. No es un error -el estado se
     aplico- pero el usuario tiene que enterarse de lo que no se escribio.
     """
-    show_warning(None, "Flow Push - Advertencia", warning_text)
+    show_warning(None, "Push Status - Warning", warning_text)
 
 
 def show_push_error_message(error_text):
     debug_print(f"Mostrando error de Push al usuario: {error_text}")
     show_error(
         None,
-        "Flow Push - Error",
+        "Push Status - Error",
         f"No se pudo completar el Push:\n\n{error_text}",
     )
 
@@ -3390,7 +3397,7 @@ def handle_task_only_confirmation(context, worker):
         f"Archivo: {context.get('Archivo', 'No disponible')}",
     ]
     message = (
-        "No se encontro la Version en Flow, pero si se encontro el proyecto, "
+        "No se encontro la Version, pero si se encontro el proyecto, "
         "el shot y la task.\n\n"
         + "\n".join(context_lines)
         + "\n\nNo se puede enviar mensaje ni adjuntar imagenes porque no existe Version.\n"
@@ -3399,7 +3406,7 @@ def handle_task_only_confirmation(context, worker):
     # recommended=False: el default original era No, ningun boton empujado
     response = ask_question(
         None,
-        "Flow Push - Version no encontrada",
+        "Push Status - Version Not Found",
         message,
         recommended=False,
     )
@@ -3443,12 +3450,7 @@ def _validated_push_preflight():
     if is_valid:
         return state
     debug_print(f"Preflight Push falló:\n{error_text}")
-    is_shotsync = isinstance(state, dict) and state.get("backend") == "shotsync"
-    show_warning(
-        None,
-        "ShotSync no configurado" if is_shotsync else "PipeSync no configurado",
-        error_text,
-    )
+    show_warning(None, "%s Not Configured" % get_backend_label(state["backend"]), error_text)
     return None
 
 
@@ -3872,7 +3874,7 @@ def push_from_selected_clips(
             )
             show_warning(
                 None,
-                "Push to Flow - Selection",
+                "Push Status - Selection",
                 f"{len(selected_in_track)} clips are selected, but none of them is "
                 "under the playhead.\n\n"
                 "Move the playhead onto one of the selected clips, or select a "
@@ -3909,7 +3911,7 @@ def push_from_selected_clips(
     if not clips:
         show_warning(
             None,
-            "Push to Flow - Error",
+            "Push Status - Error",
             "No se pudo obtener ningún clip. Verifique que haya un clip en los tracks de task bajo el playhead o que haya seleccionado clips válidos.",
         )
         return False
@@ -3964,7 +3966,7 @@ def push_from_selected_clips(
         task_names_str = ", ".join(f"_{n}_" for n in task_name_patterns if n != "cmp")
         show_warning(
             None,
-            "Push to Flow - Error",
+            "Push Status - Error",
             f"No se encontraron clips válidos de task tracks ({task_names_str}).",
         )
         return False
@@ -4003,7 +4005,7 @@ def push_from_selected_clips(
                     debug_print(f"Error ejecutando per_clip_callback: {e}")
                     show_error(
                         None,
-                        "Flow Push - Error post-push",
+                        "Push Status - Local Update Error",
                         f"El Push termino, pero fallo la actualizacion local:\n\n{e}",
                     )
         return callback_wrapper
@@ -4079,7 +4081,7 @@ def push_from_selected_clips(
             show_warning(
                 None,
                 "Submission Note - Error",
-                f"Could not read the clip's version in Flow:\n{error_text}",
+                f"Could not read the clip's version:\n{error_text}",
             )
 
         # Primero la base de PipeSync: el sync de Reviewer/Coordinator ya baja los
@@ -4117,7 +4119,7 @@ def push_from_selected_clips(
             show_warning(
                 None,
                 "Shift+Click - Selección inválida",
-                "Shift+Click para elegir versión de Flow solo admite 1 clip seleccionado.",
+                "Shift+Click para elegir versión solo admite 1 clip seleccionado.",
             )
             return False
         else:
@@ -4141,7 +4143,7 @@ def push_from_selected_clips(
                     show_warning(
                         None,
                         "Shift+Click - Sin versiones",
-                        "No se encontraron versiones en Flow para esta task.",
+                        "No se encontraron versiones para esta task.",
                     )
                     return
 
@@ -4166,7 +4168,7 @@ def push_from_selected_clips(
                 show_warning(
                     None,
                     "Shift+Click - Error",
-                    f"No se pudieron listar versiones de Flow:\n{error_text}",
+                    f"No se pudieron listar las versiones:\n{error_text}",
                 )
 
             loader_worker.signals.loaded.connect(_on_versions_loaded)

@@ -146,7 +146,7 @@ Desde `LGA_NKS_FixColorspaces v1.27`, `pasar_mxf_a_video_range()` pasa a **Video
 **Rec.709 de display** (`resolve_video_ocio_name`) todos los `.mxf` de la secuencia activa, en
 cualquier track, y las versiones MXF ya cargadas del BinItem de cada clip del timeline (aunque la
 visible sea un EXR). Corre despues del camino managed o del viejo, sea cual sea, en el boton y al
-terminar el Flow Pull (`fix_colorspaces_si_proyecto_managed()`). **Por que existe:** los MXF de
+terminar el Pull Status (`fix_colorspaces_si_proyecto_managed()`). **Por que existe:** los MXF de
 review (DNxHR) son video legal en Rec.709, pero NKS los abre en Full Range y se ven lavados, y un
 track sin regla (por ejemplo `MXF`) el camino managed no lo toca.
 
@@ -301,7 +301,7 @@ y la pasada por versiones:
 | Disparador | Donde | Quien abre el grupo de undo |
 |---|---|---|
 | Boton `Fix Colorspaces` del Edit Panel | `LGA_NKS_Edit_Panel.py::fix_colorspaces()` -> `main()` | el panel, con `beginUndo("Fix Colorspaces")` |
-| Al terminar un **Flow Pull** | `LGA_NKS_Flow_Pull.py::fix_colorspaces_si_proyecto_managed()` | el Flow Review Panel, con `beginUndo("Run External Script")` |
+| Al terminar un **Pull Status** | `LGA_NKS_Flow_Pull.py::fix_colorspaces_si_proyecto_managed()` | el Review Status Panel, con `beginUndo("Run External Script")` |
 | Boton **Compare Versions** del Review Panel | `LGA_NKS_Compare_Versions.py::aplicar_color_management()` | Compare, con `beginUndo("Scan and Downgrade New Clip Version")` |
 
 🔴 **`run_if_color_managed()` NO abre grupo de undo. Lo abre siempre el llamador**, que es la

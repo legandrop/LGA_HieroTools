@@ -64,7 +64,7 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
    como `sequence`, y el resto. Gana la primera secuencia que tenga el shot.
 4. **Un clip es del shot** si alguna carpeta de la ruta de su media se llama como el shot
    (segmento entero), o si `extract_shot_code(clean_base_name(filename))` da el shot. Es el
-   mismo criterio que el Flow Pull. Si la ruta tiene `VFX-<otro>`, el clip se descarta.
+   mismo criterio que el Pull Status. Si la ruta tiene `VFX-<otro>`, el clip se descarta.
    Se ignoran los `EffectTrackItem`.
 5. **Que clip se elige** dentro de la secuencia: el del track de la task pedida (o uno
    cuyo filename sea de esa task), despues `_comp_`, despues el resto de `TASK_EXR_TRACKS`,
@@ -84,7 +84,7 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
   seleccionado. Vale tambien despues de abrir un proyecto, porque la post-apertura usa el
   mismo switch.
 - **Zoom to Fit necesita el foco en el timeline:** antes de dispararlo se activa la ventana
-  del timeline, igual que el Flow Pull.
+  del timeline, igual que el Pull Status.
 - **Un pedido vencido no navega:** si el watchdog ya libero el pedido (por ejemplo, la
   apertura tardo mas de 170 s), `goto_shot()` recibe `is_current()` en `False` y no mueve el
   timeline, para no pisar un pedido que haya entrado despues.

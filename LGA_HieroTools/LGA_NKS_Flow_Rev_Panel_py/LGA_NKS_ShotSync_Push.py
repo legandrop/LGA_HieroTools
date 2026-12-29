@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Push v1.02 | Lega
+  LGA_NKS_ShotSync_Push v1.03 | Lega
 
   Ejecutor de operaciones de Flow Push para el backend `ShotSync`
   (`ShotSync.exe --cmd` y `--upload-file`), sin `shotgun_api3`.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   Devuelve exactamente el mismo contrato de diccionarios que
   `LGA_NKS_Flow_Push_connector.py` espera en `LGA_NKS_Flow_Push.py`.
 
+  v1.03: El resultado sin Version lleva error_code = version_not_found.
   v1.02: Informa el numero de la nota creada (applied["note_id"]).
   v1.01: _extract_version_number toma el ultimo _vN; _filter_versions soporta
          _cmp_ y TASK_NAME_ALIASES; _pick_version no salta al listado sin
@@ -639,6 +640,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             }
         return {
             "success": False,
+            "error_code": "version_not_found",
             "error": (
                 f"No se encontró ninguna versión en ShotSync para shot {parsed['shot_code']} "
                 f"y task {parsed['task_name']}"

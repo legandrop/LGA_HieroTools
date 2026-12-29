@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ModifyShot v1.45 | Lega
+  LGA_NKS_Flow_ModifyShot v1.46 | Lega
 
   Script para modificar shots existentes en ShotGrid sin afectar estados.
   - Carga información actual del shot (descripción, tasks) desde Flow.
@@ -10,6 +10,7 @@ ____________________________________________________________________
   - Reutiliza los componentes de Create Shot sin compartir su versionado interno.
   - Desde v1.33, Create Shot dispara este flujo automáticamente cuando detecta un shot único que ya existe.
 
+  v1.46: Los textos de la ventana ya no nombran a Flow.
   v1.45: Los reviewers que el usuario no ve en el proyecto salen apagados, y si
          uno no se puede asignar lo dice.
   v1.44: Trabaja con la app que tiene el proyecto y apaga, diciendo por que,
@@ -587,7 +588,7 @@ class ModifyShotWorker(QRunnable):
             # Subir el thumbnail capturado en el dialogo (si el usuario tomo uno)
             thumb_uploaded = False
             if self.thumbnail_path:
-                self.signals.step_update.emit("Subiendo thumbnail a Flow...")
+                self.signals.step_update.emit("Uploading thumbnail...")
                 if sg_manager.upload_thumbnail("Shot", shot_id, self.thumbnail_path):
                     thumb_uploaded = True
                 else:
@@ -916,7 +917,7 @@ def modify_shot_from_selected_clip():
     global _loader_window
     _loader_window = FlowStatusWindow("modificar shot")
     _loader_window.show()
-    _loader_window.show_step_message("Cargando informacion del shot desde Flow...")
+    _loader_window.show_step_message("Loading shot...")
 
     loader = LoadShotInfoWorker(
         clip_info["project_name"],

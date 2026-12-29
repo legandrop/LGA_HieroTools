@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assignee_Panel v1.64 | Lega
+  LGA_NKS_Flow_Assignee_Panel v1.65 | Lega
 
   Panel para obtener los asignados de la tarea del clip seleccionado en Flow,
   limpiarlos o sumar asignados a la tarea comp.
 
+  v1.65: Los tooltips ya no nombran a Flow.
   v1.64: Rearma los botones si el sync de la base local trajo otras personas.
   v1.63: El motivo del panel deshabilitado en Client vale también para los
          proyectos de ShotSync, y su tooltip es el del pack.
@@ -277,7 +278,7 @@ SCROLLBAR_VISIBLE = False
 CLIENT_NOTICE_TEXT = "Assignees are not available in Client mode."
 CLIENT_NOTICE_TOOLTIP = (
     "En Client los asignados no se cambian desde Hiero.\n"
-    "En los proyectos de ShotSync se asignan en ShotSync. En los de PipeSync no "
+    "En los proyectos de ShotSync se asignan en ShotSync. En los de PipeSync Client no "
     "hay asignados: el sitio de Flow del cliente no los usa."
 )
 
@@ -355,15 +356,15 @@ class AssigneePanel(QtWidgets.QWidget):
                 self.get_assignees_for_selected_clip,
                 "#202233",
                 None,
-                "Obtiene los usuarios asignados en Flow para las tasks seleccionadas (comp por defecto). Si hay múltiples clips seleccionados, procesa todos; si hay uno solo, usa el playhead.",
+                "Obtiene los usuarios asignados a las tasks seleccionadas (comp por defecto). Si hay múltiples clips seleccionados, procesa todos; si hay uno solo, usa el playhead.",
             ),
             (
                 "Clear Assignees",
                 self.clear_assignees_for_selected_clip,
                 "#202233",
                 self.clear_wasabi_policies_for_completed_shots,
-                "Click: Elimina los asignados en Flow para las tasks seleccionadas (comp por defecto). Si hay múltiples clips seleccionados, procesa todos; si hay uno solo, usa el playhead.\n"
-                "Shift+Click: Escanea shots approved/delivery_checked en pipesync.db y permite limpiar sus líneas en policies de Wasabi.",
+                "Click: Elimina los asignados de las tasks seleccionadas (comp por defecto). Si hay múltiples clips seleccionados, procesa todos; si hay uno solo, usa el playhead.\n"
+                "Shift+Click: Escanea shots approved/delivery_checked en la base local y permite limpiar sus líneas en policies de Wasabi.",
             ),
         ]
 
@@ -644,7 +645,7 @@ class AssigneePanel(QtWidgets.QWidget):
             # Obtener el texto del tooltip para asignarlo después
             if is_user_button:
                 tooltip_text = (
-                    "Click: Asigna el usuario a las tasks seleccionadas (comp por defecto) en Flow Production Tracking\n"
+                    "Click: Asigna el usuario a las tasks seleccionadas (comp por defecto)\n"
                     "Shift+Click: Crea/actualiza políticas IAM de Wasabi para el usuario\n"
                     "Ctrl+Shift+Click: Abre ventana de gestión de shots asignados en policy de Wasabi"
                 )

@@ -47,7 +47,7 @@ El cliente `LGA_NKS_ShotSync_DualWrite.py` resuelve esto de forma autónoma usan
 
 | Ruta | Operación `op_type` | Comandos en `shotsync-gateway` |
 | --- | --- | --- |
-| Flow Review Push | `push` | `version.update`, `task.set_status`, `note.prepare_attachment` + PUT R2 + `note.create` (`id` exacto de Flow) |
+| Review Status Push | `push` | `version.update`, `task.set_status`, `note.prepare_attachment` + PUT R2 + `note.create` (`id` exacto de Flow) |
 | Assign Assignee | `assign_assignee` | `people.update_projects` (si se sumó al proyecto) + `task.set_people` (`responsible_ids`) |
 | Clear Assignees | `clear_assignees` | `task.set_people` (`responsible_ids: []`) |
 | Create Shot | `create_shot` | `sequence.ensure`, `shot.create`, `task.create`, `task.set_people` (`reviewer_ids`), `shot.prepare_media_upload` + PUT R2 + `shot.set_media` |

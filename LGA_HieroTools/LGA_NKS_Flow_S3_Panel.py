@@ -1,14 +1,15 @@
 """
 ____________________________________________________________________________________
 
-  LGA_NKS_Flow_S3_Panel v1.39 | Lega
-  Panel Flow | S3 para operaciones de produccion con Flow y almacenamiento S3:
+  LGA_NKS_Flow_S3_Panel v1.40 | Lega
+  Panel Shots | S3 para operaciones de produccion con Flow y almacenamiento S3:
   - Revelar clips en Flow
   - Crear shots automáticamente
   - Crear thumbnails
   - Cambiar prioridad de shots
   - Integración con FileManagerS3 (Open, Download, Upload)
 
+  v1.40: El panel pasa a llamarse Shots | S3 y Reveal in Flow, Reveal in Web.
   v1.39: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.38: Se saca Check Shots Exist: Triple Check hace lo mismo (shots del
@@ -312,7 +313,7 @@ class FlowProdPanel(QtWidgets.QWidget):
     def __init__(self):
         super(FlowProdPanel, self).__init__()
         self.setObjectName("com.lega.FlowProdPanel")
-        self.setWindowTitle("Flow | S3")
+        self.setWindowTitle("Shots | S3")
         debug_print("=== FlowProdPanel init ===")
         self.root_layout = QtWidgets.QVBoxLayout()
         self.root_layout.setContentsMargins(0, 0, 0, 0)
@@ -347,14 +348,14 @@ class FlowProdPanel(QtWidgets.QWidget):
                 self.create_shot_for_selected_clip,
                 SHOT_WORKFLOW_COLOR,
                 None,
-                "Crear shot en Flow basado en el clip seleccionado",
+                "Crear shot basado en el clip seleccionado",
             ),
             (
                 "Modify Shot",
                 self.modify_shot_for_selected_clip,
                 SHOT_WORKFLOW_COLOR,
                 None,
-                "Modificar shot existente en Flow (1 clip a la vez)",
+                "Modificar shot existente (1 clip a la vez)",
             ),
             (
                 "Triple Check",
@@ -362,8 +363,8 @@ class FlowProdPanel(QtWidgets.QWidget):
                 SHOT_WORKFLOW_COLOR,
                 None,
                 "Compara la ultima version publicada (EXR) de cada shot del timeline<br>"
-                "en Flow, en Wasabi y en el disco local.<br>"
-                "Avisa los shots que faltan en Flow o en el timeline<br>"
+                "en el servidor, en Wasabi y en el disco local.<br>"
+                "Avisa los shots que faltan en el servidor o en el timeline<br>"
                 "y deja bajar o subir lo que no coincide.",
             ),
             (
@@ -371,7 +372,7 @@ class FlowProdPanel(QtWidgets.QWidget):
                 self.create_thumbnail_for_selected_clip,
                 SHOT_WORKFLOW_COLOR,
                 None,
-                "Click: reemplazar el thumbnail del shot en Flow con un snapshot\n"
+                "Click: reemplazar el thumbnail del shot con un snapshot\n"
                 "Shift+Click: guardar snapshot del viewer en N:/proyecto/Thumbs",
             ),
             (
@@ -389,11 +390,11 @@ class FlowProdPanel(QtWidgets.QWidget):
                 "Cambiar prioridad del shot (alta ↔ normal)",
             ),
             (
-                "Reveal in Flow",
+                "Reveal in Web",
                 self.show_in_flow_for_selected_clip,
                 "gradient_flow_reveal",
                 "Ctrl+Shift+F",
-                "Click: Abrir task preferida en Flow (Comp; CG en Client si no existe Comp)\nShift+Click: Abrir Shot completo en Flow (Ctrl+Shift+F)",
+                "Click: Abrir la task preferida en la web (Comp; CG en Client si no existe Comp)\nShift+Click: Abrir el shot completo en la web (Ctrl+Shift+F)",
             ),
             (
                 "FileManagerS3",
@@ -478,14 +479,14 @@ class FlowProdPanel(QtWidgets.QWidget):
                 # botones de color, con caja, texto, hover y foco centralizados.
                 button_stylesheet = create_data_button_stylesheet(style)
 
-            # Usar CustomButton para el bot?n "Reveal in Flow" para soportar Shift+Click
+            # Usar CustomButton para el bot?n "Reveal in Web" para soportar Shift+Click
             if name == "Thumbnail":
                 button = CustomButton(name)
                 button.setCustomClickHandler(
                     self.update_thumbnail_in_flow_for_selected_clip
                 )
                 button.setShiftClickHandler(handler)
-            elif name == "Reveal in Flow":
+            elif name == "Reveal in Web":
                 button = CustomButton(name)
                 button.setCustomClickHandler(handler)
                 button.setShiftClickHandler(self.show_shot_in_flow_for_selected_clip)

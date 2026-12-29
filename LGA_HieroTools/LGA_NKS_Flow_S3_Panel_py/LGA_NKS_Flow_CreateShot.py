@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.67 | Lega
+  LGA_NKS_Flow_CreateShot v1.68 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.68: Los textos de la ventana ya no nombran a Flow.
   v1.67: resolve_reviewer_ids() busca con LGA_NKS_Flow_People: solo vale si el
          nombre coincide y es uno solo, nunca una cuenta deshabilitada.
   v1.66: disable_missing_reviewers() apaga a los reviewers que el usuario no ve
@@ -271,10 +272,10 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Sequence import (
 
 TASK_ROLE_UI = {
     "reviewers_label": "Reviewers",
-    "flow_assignee_label": "Flow Assignee",
+    "flow_assignee_label": "Assignee",
     "sup_assignee_label": "SUP Assignee",
     "sup_assignee_tooltip": (
-        "En los shots SUP, esta task se asigna siempre a Lega en Flow. "
+        "En los shots SUP, esta task se asigna siempre a Lega. "
         "Es independiente del checkbox de reviewer."
     ),
 }
@@ -943,7 +944,7 @@ class ShotConfigDialog(QDialog):
         self.existing_thumb_path = existing_thumb_path
         self.context_mode = context_mode or get_context_mode()
         self.setWindowTitle(
-            "Flow | Modify Shot" if dialog_mode == "modify" else "Flow | Shot Creation"
+            "Modify Shot" if dialog_mode == "modify" else "Shot Creation"
         )
         self.setModal(False)
         self.setWindowModality(Qt.NonModal)
@@ -1833,11 +1834,11 @@ class FlowStatusWindow(QDialog):
         super(FlowStatusWindow, self).__init__(parent)
         self.task_type = task_type
         if task_type == "crear shot":
-            self.setWindowTitle("Flow | Create Shot")
+            self.setWindowTitle("Create Shot")
         elif task_type == "modificar shot":
-            self.setWindowTitle("Flow | Modify Shot")
+            self.setWindowTitle("Modify Shot")
         else:
-            self.setWindowTitle("Flow | Flow")
+            self.setWindowTitle("Shots")
         self.setModal(False)  # Cambiar a no modal para evitar problemas
         self.setMinimumWidth(500)
         self.setMinimumHeight(150)  # Establecer una altura minima
@@ -1926,7 +1927,7 @@ class FlowStatusWindow(QDialog):
 
     def show_processing_message(self):
         """Muestra el mensaje de procesamiento"""
-        processing_html = f"<span style='color: {Color.TEXT}; '>Conectando a Flow Production Tracking...</span>"
+        processing_html = f"<span style='color: {Color.TEXT}; '>Connecting...</span>"
         self.result_label.setText(processing_html)
         self.result_label.setStyleSheet("padding: 10px;")
         self._adjust_window_size()
@@ -3243,12 +3244,12 @@ def format_missing_sequences_prompt(missing_sequences):
     )
     if len(rows) == 1:
         return (
-            "This Sequence does not exist in Flow:\n\n"
+            "This Sequence does not exist yet:\n\n"
             "{0}\n\n"
             "Do you want to create it and continue creating the shot?"
         ).format(rows[0])
     return (
-        "These Sequences do not exist in Flow:\n\n"
+        "These Sequences do not exist yet:\n\n"
         "{0}\n\n"
         "Do you want to create them and continue creating the shots?"
     ).format("\n".join("• " + row for row in rows))
@@ -3259,7 +3260,7 @@ def ask_create_missing_sequences(parent, missing_sequences):
     plural = len(missing_sequences) != 1
     return ask_question(
         parent,
-        "Flow | Missing Sequence",
+        "Missing Sequence",
         format_missing_sequences_prompt(missing_sequences),
         yes_text="Create Sequences" if plural else "Create Sequence",
         no_text="Cancel",
@@ -3284,7 +3285,7 @@ def launch_modify_shot_script():
         debug_print("No se encontró el script Modify Shot", level="warning")
         show_warning(
             None,
-            "Flow | Modify Shot",
+            "Modify Shot",
             f"No se encontró el script Modify Shot en: {script_path}",
         )
         return
@@ -3302,7 +3303,7 @@ def launch_modify_shot_script():
         module.main()
     except Exception as e:
         debug_print(f"Error lanzando Modify Shot: {e}", level="error")
-        show_warning(None, "Flow | Modify Shot", str(e))
+        show_warning(None, "Modify Shot", str(e))
 
 
 def create_shots_from_selected_clips():
@@ -3367,7 +3368,7 @@ def start_shot_existence_check(clips_info, sequence_name, operation_mode):
     )
     _status_window = FlowStatusWindow("crear shot")
     _status_window.show()
-    _status_window.show_step_message("Comprobando existencia de los shots en Flow...")
+    _status_window.show_step_message("Checking whether the shots already exist...")
 
     worker = ShotExistenceCheckWorker(clips_info, operation_mode)
 
@@ -3388,7 +3389,7 @@ def handle_shot_existence_error(message):
     if _status_window:
         _status_window.show_error(message)
     else:
-        show_warning(None, "Flow | Create Shot", message)
+        show_warning(None, "Create Shot", message)
 
 
 def handle_shot_existence_result(existing_shots, clips_info, sequence_name, operation_mode):
@@ -3425,8 +3426,8 @@ def handle_shot_existence_result(existing_shots, clips_info, sequence_name, oper
             else:
                 show_warning(
                     None,
-                    "Shots ya existentes",
-                    "Ya existen en Flow:\n" + "\n".join(sorted(shot_names)),
+                    "Shots Already Exist",
+                    "These shots already exist:\n" + "\n".join(sorted(shot_names)),
                 )
             return
 
@@ -3588,7 +3589,7 @@ def handle_missing_sequences(
         )
     )
     if _status_window:
-        _status_window.show_step_message("Creating missing Sequences in Flow...")
+        _status_window.show_step_message("Creating missing Sequences...")
     start_create_shot_worker(
         shot_config,
         clips_info,

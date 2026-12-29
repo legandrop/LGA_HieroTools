@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assignee v1.28 | Lega
+  LGA_NKS_Flow_Assignee v1.29 | Lega
 
   Imprime los asignados de una tarea en ShotGrid (Flow) a partir del base_name.
   Se usa desde el panel de assignee de LGA_NKS_Assignee_Panel.py
@@ -9,6 +9,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.29: Los textos de la ventana ya no nombran a Flow.
   v1.28: La ventana lleva la fuente del pack (apply_ui_font), al
          armarla y de nuevo al listar las tasks; sin eso salia con
          la fuente del host.
@@ -148,7 +149,7 @@ class FlowStatusWindow(QDialog):
         self, user_name, user_color, task_type="obtener asignados", parent=None
     ):
         super(FlowStatusWindow, self).__init__(parent)
-        self.setWindowTitle("Flow | Assignees")
+        self.setWindowTitle("Assignees")
         self.setModal(False)
         self.setMinimumWidth(540)
         self.setMinimumHeight(180)
@@ -250,20 +251,19 @@ class FlowStatusWindow(QDialog):
 
     def show_validation_message(self, shot_name):
         message = (
-            f"Verificando en Flow que el shot <span style='color:{Color.INFO};'>{shot_name}</span> exista "
-            "y recuperando sus tasks disponibles..."
+            f"Looking for shot <span style='color:{Color.INFO};'>{shot_name}</span> and its tasks..."
         )
         self.validation_label.setText(message)
         self._adjust_window_size()
 
     def show_shot_not_found(self, shot_name):
         self.validation_label.setText(
-            f"<span style='color:{Color.ERROR_TEXT};'>El shot '{shot_name}' no existe en Flow Production Tracking.</span>"
+            f"<span style='color:{Color.ERROR_TEXT};'>Shot '{shot_name}' does not exist.</span>"
         )
         self.show_error("No hay tareas para consultar.")
 
     def show_processing_message(self, custom_text=None):
-        processing_html = custom_text or f"<span style='color: {Color.TEXT};'>Conectando a Flow Production Tracking...</span>"
+        processing_html = custom_text or f"<span style='color: {Color.TEXT};'>Connecting...</span>"
         self.result_label.setText(processing_html)
         self.result_label.setStyleSheet("padding: 10px;")
         self.clear_validation_message()
@@ -317,7 +317,7 @@ class FlowStatusWindow(QDialog):
         self._clear_task_rows()
         if tasks:
             instruction = QLabel(
-                f"<span style='color:{Color.TEXT};'>Tasks y asignados en Flow:</span>"
+                f"<span style='color:{Color.TEXT};'>Tasks and assignees:</span>"
             )
             instruction.setWordWrap(True)
             self.task_widget_layout.addWidget(instruction)
@@ -619,7 +619,7 @@ def show_task_assignees_from_base_name(base_name, file_path=None):
         _status_window.clear_validation_message()
         if not tasks:
             _status_window.show_error(
-                "El shot existe pero no tiene tasks configuradas en Flow."
+                "The shot exists, but it has no tasks."
             )
             return
 

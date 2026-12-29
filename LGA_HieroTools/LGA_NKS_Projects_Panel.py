@@ -2550,11 +2550,9 @@ class ProjectsPanel(QtWidgets.QWidget):
         colors_label.setStyleSheet("font-weight: bold; font-size: 14px; color: #d8d8d8;")
         layout.addWidget(colors_label)
 
-        colors_hint = QtWidgets.QLabel(
-            "Read-only. Edit them in PipeSync or ShotSync > Project Settings."
-        )
-        colors_hint.setStyleSheet("color: #888888; font-size: 11px;")
-        layout.addWidget(colors_hint)
+        self.colors_hint = QtWidgets.QLabel("")
+        self.colors_hint.setStyleSheet("color: #888888; font-size: 11px;")
+        layout.addWidget(self.colors_hint)
 
         self.settings_rows = []
         self.settings_list_container = QtWidgets.QWidget()
@@ -2640,6 +2638,8 @@ class ProjectsPanel(QtWidgets.QWidget):
             if item.widget():
                 item.widget().setParent(None)
         self.settings_rows = []
+        apps = "ShotSync or PipeSync Client" if get_context_mode() == "client" else "ShotSync"
+        self.colors_hint.setText("Read-only. Edit them in %s > Project Settings." % apps)
 
         load_project_colors()
 

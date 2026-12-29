@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push_connector v1.18 | Lega
+  LGA_NKS_Flow_Push_connector v1.19 | Lega
 
   Conector simple para operaciones de red con Flow
   Este script se ejecuta con Python personalizado para evitar problemas de dependencias
@@ -11,6 +11,7 @@ ____________________________________________________________________
   - PROYECTO_TEMP_EP_SEQ_SHOT_DESC1_DESC2 (6 bloques con descripción)
   - PROYECTO_TEMP_EP_SEQ_SHOT (4 bloques simplificado)
 
+  v1.19: El resultado sin Version lleva error_code = version_not_found.
   v1.18: get_author_firstname comprueba que la fila sea la cuenta con la que se
          entro, con LGA_NKS_Flow_People.
   v1.17: execute_full_push devuelve el diccionario flow_ids con los IDs exactos
@@ -1328,6 +1329,7 @@ def execute_full_push_operation(
                 }
             return {
                 "success": False,
+                "error_code": "version_not_found",
                 "error": (
                     f"No se encontró ninguna versión en Flow para shot {shot_code} "
                     f"y task {task_name}"

@@ -543,7 +543,7 @@ class ShotSyncPushFlowTests(unittest.TestCase):
             file_path=r"T:\VFX-PROJA\101\PROJA_101_010_WAN\PROJA_101_010_WAN_comp_v005.exr",
         )
 
-        # Sin versiones + allow_task_only=False -> mensaje detectable por _is_task_only_candidate
+        # Sin versiones + allow_task_only=False -> codigo que lee _is_task_only_candidate
         run_no_ver = make_runner(versions=[])
         with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=run_no_ver), \
              mock.patch.object(sp_push, "sp_run_command", side_effect=run_no_ver):
@@ -576,10 +576,13 @@ class ShotSyncPushFlowTests(unittest.TestCase):
         )
         ns = {}
         exec(compile(ast.Module(body=[fn_node], type_ignores=[]), "Flow_Push.py", "exec"), ns)
-        checker = ns["_is_task_only_candidate"]
-        self.assertTrue(checker(None, res_err["error"]))
-        self.assertTrue(checker(None, "No se encontró ninguna versión en Flow para shot X"))
-        self.assertFalse(checker(None, "Error de conexion generico"))
+        checker = ns["_is_task_only_candidate"].__func__
+        self.assertTrue(checker(res_err))
+        # El texto no decide: ni alcanza con el, ni hace falta.
+        self.assertTrue(checker({"success": False, "error": "x", "error_code": "version_not_found"}))
+        self.assertFalse(checker({"success": False, "error": "No se encontró ninguna versión en Flow"}))
+        connector_src = (REPO_ROOT / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Push_connector.py").read_text(encoding="utf-8-sig")
+        self.assertEqual(connector_src.count('"error_code": "version_not_found"'), 1)
 
         # note.create falla -> note_applied=False
         run_fail_note = make_runner(versions=v5, fail_note=True)

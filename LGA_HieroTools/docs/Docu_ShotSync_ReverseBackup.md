@@ -34,7 +34,7 @@ La usan también `LGA_NKS_Flow_Push_connector.py` (`get_author_firstname`), `LGA
 
 | Ruta | `op` | Qué replica en Flow |
 | --- | --- | --- |
-| Flow Review Push (`LGA_NKS_Flow_Push.py` + `LGA_NKS_ShotSync_Push.py`) | `push` | `Submission Note` (si aplica), `Task.sg_status_list`, `Version.sg_status_list` (`vwd`/`rev`), `Note` con `subject` consistente, destinatarios y adjuntos staged (`annot_version_<id>.<frame:04d><ext>` en `review_images`, basename en `extra_images`, con hasta 2 reintentos), creando nota solo si `note_applied` es `True` y el estado es `note_capable` |
+| Review Status Push (`LGA_NKS_Flow_Push.py` + `LGA_NKS_ShotSync_Push.py`) | `push` | `Submission Note` (si aplica), `Task.sg_status_list`, `Version.sg_status_list` (`vwd`/`rev`), `Note` con `subject` consistente, destinatarios y adjuntos staged (`annot_version_<id>.<frame:04d><ext>` en `review_images`, basename en `extra_images`, con hasta 2 reintentos), creando nota solo si `note_applied` es `True` y el estado es `note_capable` |
 | Assign Assignee (`LGA_NKS_Flow_Assign_Assignee.py`) | `assign_assignee` | Alta del proyecto en `HumanUser.projects` (con fallback a `Project.users`) y asignación en `Task.task_assignees` (saltea usuarios solo en ShotSync) |
 | Clear Assignees (`LGA_NKS_Flow_Clear_Assignees.py`) | `clear_assignees` | Limpia `Task.task_assignees` |
 | Shot Priority (`LGA_NKS_Flow_ShotPriority.py`) | `shot_priority` | Actualiza `Shot.sg_prioridad` (`high` / `None`) |

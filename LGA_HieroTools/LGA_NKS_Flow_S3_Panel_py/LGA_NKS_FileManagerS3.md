@@ -260,11 +260,11 @@ Cuando se usa **Download Clip**, al terminar la descarga el clip se reconecta so
    { "requested_path": "T:/..._v05.mov", "latest": true }
    ```
    para que Hiero matchee el clip por ruta original y haga `setActiveVersion()` al nuevo media.
-3. **El watcher** `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_DownloadClip_Watcher.py` (lo arranca el Flow | S3 Panel al iniciar Hiero) revisa esa carpeta cada ~5 s con un `QTimer`. Por cada marcador:
+3. **El watcher** `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_DownloadClip_Watcher.py` (lo arranca el Shots | S3 Panel al iniciar Hiero) revisa esa carpeta cada ~5 s con un `QTimer`. Por cada marcador:
    - Si `success` es `false` → no reconecta, descarta el marcador.
    - Si `success` es `true` → busca el/los clip(s) cuyo media coincide (`file` = ruta exacta; `folder` = `dirname` del media de la secuencia), ejecuta `reconnectMedia()` con fallback `refresh()`, hace un **toggle del estado `enabled`** del track item (restaurando el original) para forzar el refresco del viewer, y borra el marcador.
 
-   > **Por qué el toggle de `enabled`**: tras `reconnectMedia()` el clip figura online pero el viewer mantiene cacheado el frame negro/offline. Cambiar el estado `enabled` del track item y volverlo a su valor obliga a Hiero a re-renderizarlo (es el mismo efecto que el disable/enable manual). Flow Pull no sufre esto porque al final llama a `enable_or_disable_clips()`, que hace `setEnabled()` sobre cada clip.
+   > **Por qué el toggle de `enabled`**: tras `reconnectMedia()` el clip figura online pero el viewer mantiene cacheado el frame negro/offline. Cambiar el estado `enabled` del track item y volverlo a su valor obliga a Hiero a re-renderizarlo (es el mismo efecto que el disable/enable manual). Pull Status no sufre esto porque al final llama a `enable_or_disable_clips()`, que hace `setEnabled()` sobre cada clip.
 
 ### Garantías de robustez
 
@@ -281,7 +281,7 @@ Cuando se usa **Download Clip**, al terminar la descarga el clip se reconecta so
 ### Hallazgos de investigacion (estado actual)
 
 - **Panel con doble accion ya resuelta en otros botones**:
-  `LGA_NKS_Flow_S3_Panel.py` ya implementa `CustomButton` + `setShiftClickHandler()` para `Reveal in Flow` y `.Psync`, con tooltip explicito `Click` / `Shift+Click`.
+  `LGA_NKS_Flow_S3_Panel.py` ya implementa `CustomButton` + `setShiftClickHandler()` para `Reveal in Web` y `.Psync`, con tooltip explicito `Click` / `Shift+Click`.
 - **Download Clip actual en Startup**:
   `LGA_NKS_FileManagerS3_DownloadClip.py` soporta modo normal y modo latest:
   - normal: `--download` / `--download-file`
@@ -321,9 +321,9 @@ Cuando se usa **Download Clip**, al terminar la descarga el clip se reconecta so
    - Para video: se lista carpeta padre del archivo.
    - Para secuencias: se lista carpeta contenedora de las carpetas de version.
 
-5. **Reconexion con cambio de version en Hiero (alineado a Flow Pull)**
+5. **Reconexion con cambio de version en Hiero (alineado a Pull Status)**
    - El watcher soporta marker latest con `requested_path`.
-   - Cuando aplica, matchea el clip original y ejecuta subida de version en timeline (flujo equivalente a Flow Pull).
+   - Cuando aplica, matchea el clip original y ejecuta subida de version en timeline (flujo equivalente a Pull Status).
 
 6. **Verificacion**
    - Casos: clip offline/online, video unico, secuencia, multiples clips seleccionados, markers sin match, path sin version, multiples `_v` en nombre.
@@ -367,7 +367,7 @@ Cuando se usa **Download Clip**, al terminar la descarga el clip se reconecta so
   - `get_notify_dir()`: devuelve la carpeta de marcadores (`logs/download_clip_done`).
   - `setup_debug_logging()`, `debug_print()`: sistema de logging a archivo.
 
-- **`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_DownloadClip_Watcher.py`** (lo arranca el Flow | S3 Panel al iniciar Hiero)
+- **`LGA_NKS_Flow_S3_Panel_py/LGA_NKS_DownloadClip_Watcher.py`** (lo arranca el Shots | S3 Panel al iniciar Hiero)
   - `DownloadClipWatcher`: `QObject` con un `QTimer` que vigila la carpeta de marcadores.
   - `start_watcher()`: crea la instancia del watcher (se llama al cargarse el módulo).
   - `_scan_markers()`, `_process_marker()`: leen y procesan los marcadores `.json`.
