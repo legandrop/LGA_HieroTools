@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateNKScript v1.20 | Lega
+  LGA_NKS_CreateNKScript v1.21 | Lega
 
   Crea el script de comp de Nuke de un shot a partir del template .nk
   del proyecto (<raiz>/ASSETS/*.nk), editandolo como texto plano:
@@ -12,6 +12,10 @@ ____________________________________________________________________
   el frame range del proyecto. El resultado se escribe en
   <shot>/Comp/1_projects/<shot>_comp_v000.nk (si existe, pregunta antes de pisar).
 
+  v1.21: Donde el vendor va en los renders y no en el shot, el script lo lleva
+         (PROJA_020_010_VEN_comp_v000.nk). Sale del nombre del template. El
+         publish y el review toman su nombre del script, asi que tambien
+         salian sin vendor.
   v1.20: Sin carpeta de comp en disco la ruta se arma con `Comp` (vuelve
          la convencion con mayuscula del 2026-12-02); un `comp/` existente
          se sigue reusando. `1_projects`, `2_prerenders` y `4_publish` se
@@ -1722,11 +1726,24 @@ def find_templates(project_root):
     ]
 
 
-def v000_output(shot_root, shot_name):
-    """<shot>/Comp/1_projects/<shot>_comp_v000.nk — la herramienta crea
+def vendor_outside_shot(template_text, template_name, shot_name):
+    """Vendor que lleva el script y no el shot, o "".
+
+    Lo dice el template: PROJA_000_000_VEN_comp_v003.nk, con rutas de un shot
+    PROJA_009_010 sin vendor. Si el shot de sus rutas lo lleva, el vendor es
+    parte del nombre del shot y no hay nada que agregar."""
+    match = re.match(r"%s_([A-Z][A-Z0-9]{1,3})_comp_v\d+" % _SHOT_BODY, template_name)
+    if not match or not re.match(r"%s$" % _SHOT_BODY, shot_name):
+        return ""
+    source_shot, _ = detect_source_shot(template_text, template_name, shot_name)
+    return match.group(1) if re.match(r"%s$" % _SHOT_BODY, source_shot) else ""
+
+
+def v000_output(shot_root, shot_name, vendor=""):
+    """<shot>/Comp/1_projects/<shot>[_<vendor>]_comp_v000.nk — la herramienta crea
     siempre la v000 del comp; si ya existe, write_script rechaza pisarla."""
     return os.path.join(
-        shot_root, *_projects_subpath(shot_root), "%s_comp_v000.nk" % shot_name
+        shot_root, *_projects_subpath(shot_root), "%s%s_comp_v000.nk" % (shot_name, "_" + vendor if vendor else ""),
     )
 
 
@@ -2351,6 +2368,9 @@ def _make_controller():
                         "editref_frames": frames,
                         "publish_v000": publish,
                         "template_keys": template_keys,
+                    "vendor": vendor_outside_shot(
+                        template_text, os.path.basename(self.template_path), self.shot_name
+                    ),
                     }
                 )
             except Exception as error:
@@ -2475,7 +2495,9 @@ def _make_controller():
                     return
                 self.keep_missing_denoised = True
 
-            out_path = v000_output(self.shot_root, self.shot_name)
+            out_path = v000_output(
+                self.shot_root, self.shot_name, data.get("vendor", "")
+            )
             # Si el v000 ya existe se pregunta, no se aborta: rehacerlo es
             # un caso normal. Sin recomendada, porque pisar es destructivo
             # y el cartel no tiene que empujar a ninguna de las dos.

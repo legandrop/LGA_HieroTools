@@ -28,6 +28,14 @@ en los proyectos que llevan vendor al final. El vendor es opcional y no se
 consulta la lista de vendors de PipeSync: con la carpeta alcanza, y así la tool
 no depende de que el vendor esté cargado.
 
+**Donde el vendor va en los renders y no en el shot, el script lo lleva:** el shot
+`PROJA_020_010` da `PROJA_020_010_VEN_comp_v000.nk`, y de ese nombre salen los
+del publish y el review. El vendor sale del nombre del template
+(`PROJA_000_000_VEN_comp_v003.nk`), y sólo se agrega si los shots de las rutas
+del template no lo llevan (`vendor_outside_shot()`). Un shot con cuarto bloque
+propio, como `_SUP`, queda como está. El EXR v000 se sigue creando sin vendor;
+`Open in NukeX` encuentra el script igual.
+
 Lo que sí importa es **dónde** se lee el nombre. El cuarto bloque solo se puede
 decidir por estructura cuando el nombre está completo y delimitado (la carpeta,
 un segmento entre barras). Suelto en el texto no: `PROJA_010_020_comp` y

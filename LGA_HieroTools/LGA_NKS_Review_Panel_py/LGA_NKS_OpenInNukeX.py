@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_OpenInNukeX v1.34 | Lega
+  LGA_NKS_OpenInNukeX v1.35 | Lega
 
   Abre el script asociado al clip seleccionado en NukeX
   Verifica si hay una version mas reciente y pregunta si desea abrirla
 
 
+  v1.35 - Encuentra el script aunque lleve el vendor en el nombre y el clip
+          no, o al reves (el EXR v000 se crea sin vendor)
   v1.34 - La carpeta "Comp" de get_project_path() se resuelve contra el
           disco del shot con resolve_task_folder() de LGA_NKS_TaskScope, para
           que los shots viejos con "comp/" en minuscula se sigan encontrando
@@ -30,6 +32,7 @@ import socket
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, Metric, apply_ui_font
 from LGA_NKS_Shared.LGA_NKS_MessageBox import styled_message_box
+from LGA_NKS_Shared.LGA_NKS_VersionScan import sibling_names
 
 DEBUG = False
 
@@ -240,6 +243,13 @@ def get_version_label(filename):
     return None
 
 
+def existing_script(script_path):
+    """`script_path`, o el de la misma version con el vendor puesto o sacado."""
+    if os.path.exists(script_path):
+        return script_path
+    return next((p for p in sibling_names(script_path) if os.path.exists(p)), script_path)
+
+
 def find_all_versions(script_path):
     """Devuelve una lista de (version, ruta) de todas las versiones existentes, ordenada de mayor a menor."""
     debug_print(f"Buscando versiones en: {script_path}")
@@ -257,7 +267,12 @@ def find_all_versions(script_path):
         return versions
 
     # Buscar todos los archivos que coincidan con el patrón (1 a 3 digitos)
-    pattern = re.compile(f"{re.escape(base_name)}_v\\d{{1,3}}\\.nk$")
+    base_names = [base_name] + [
+        re.sub(r"_v\d+\.nk$", "", os.path.basename(p)) for p in sibling_names(script_path)
+    ]
+    pattern = re.compile(
+        r"(?:%s)_v\d{1,3}\.nk$" % "|".join(re.escape(name) for name in base_names)
+    )
 
     debug_print(f"Buscando archivos en directorio: {directory}")
     for file in os.listdir(directory):
@@ -504,7 +519,10 @@ def main():
 
                 project_path = get_project_path(file_path)
                 script_name = get_script_name(file_path)
-                script_full_path = os.path.join(project_path, script_name)
+                script_full_path = existing_script(
+                    os.path.join(project_path, script_name)
+                )
+                script_name = os.path.basename(script_full_path)
                 debug_print(f"Ruta completa del script: {script_full_path}")
 
                 if os.path.exists(script_full_path):

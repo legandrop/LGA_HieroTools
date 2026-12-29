@@ -109,5 +109,36 @@ class DetectSourceShotTest(unittest.TestCase):
             )
 
 
+class VendorInScriptNameTest(unittest.TestCase):
+    """Donde el vendor va en el render y no en el shot, el script lo lleva."""
+
+    def setUp(self):
+        self.module = load_script()
+
+    def _name(self, template_text, template_name, shot_name):
+        vendor = self.module.vendor_outside_shot(template_text, template_name, shot_name)
+        return Path(self.module.v000_output("Z:/no/existe/" + shot_name, shot_name, vendor)).name
+
+    def test_names(self):
+        cases = [
+            # Vendor en el template y no en los shots.
+            (TEMPLATE_SIN_VENDOR, "PROJA_000_000_VEN_comp_v003.nk", "PROJA_020_010",
+             "PROJA_020_010_VEN_comp_v000.nk"),
+            # Un shot que ya lleva su cuarto bloque queda como esta.
+            (TEMPLATE_SIN_VENDOR, "PROJA_000_000_VEN_comp_v003.nk", "PROJA_020_010_SUP",
+             "PROJA_020_010_SUP_comp_v000.nk"),
+            # Template sin vendor.
+            (TEMPLATE_SIN_VENDOR, "PROJA_000_000_comp_v002.nk", "PROJA_020_010",
+             "PROJA_020_010_comp_v000.nk"),
+            # El vendor es parte del shot: no se agrega ni se repite.
+            (TEMPLATE_CON_VENDOR, "PROJB_0000_0000_VEN_comp_v009.nk", "PROJB_1010_0200_VEN",
+             "PROJB_1010_0200_VEN_comp_v000.nk"),
+            (TEMPLATE_CON_VENDOR, "PROJB_0000_0000_VEN_comp_v009.nk", "PROJB_1010_0200",
+             "PROJB_1010_0200_comp_v000.nk"),
+        ]
+        for text, template, shot, expected in cases:
+            self.assertEqual(self._name(text, template, shot), expected)
+
+
 if __name__ == "__main__":
     unittest.main()
