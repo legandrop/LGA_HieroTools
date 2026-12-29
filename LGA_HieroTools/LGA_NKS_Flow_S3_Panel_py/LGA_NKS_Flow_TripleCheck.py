@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_TripleCheck v1.06 | Lega
+  LGA_NKS_Flow_TripleCheck v1.07 | Lega
 
   Triple Check del panel Shots | S3: para cada shot y task del timeline
   activo compara la ultima version publicada (EXR) en Flow, en Wasabi y en
@@ -15,6 +15,8 @@ ____________________________________________________________________
   junta los clips del timeline, corre el chequeo fuera del hilo principal
   y muestra la ventana. Detalle: docs/Docu_TripleCheck.md.
 
+  v1.07: Checkbox Hide Size differs in Delivery Apr (prendido al abrir): esa
+         combinacion es normal. Una fila con otro problema se sigue viendo.
   v1.06: La columna Flow pasa a Published. Detail nombra el servidor de cada
          fila (ShotSync o Flow).
   v1.05: Un chequeo por app: cada proyecto del timeline se compara con su
@@ -182,6 +184,10 @@ TOOLTIPS = {
         "Oculta los shots donde Published, Wasabi y Local coinciden<br>"
         "y los que todavia no tienen versiones."
     ),
+    "hide_approved_differs": (
+        "En un shot aprobado es normal que el peso difiera.<br>"
+        "Si la fila tiene ademas otro problema, se sigue viendo."
+    ),
     "download_all": (
         "Baja de Wasabi las versiones que faltan en local.<br>"
         "Solo los shots del timeline que se ven en la tabla."
@@ -207,6 +213,8 @@ TOOLTIPS = {
 # Flow) dos columnas "Status" se confundian.
 HEADERS = ["Shot", "", "Task", "Task Status", "Published", "Wasabi", "Local", "Sync", "", "Detail"]
 ALL_TASK_STATUSES = "All task statuses"
+APPROVED_STATUS = "apr"  # "Delivery Apr" en LGA_NKS_Flow_Status_Config
+EMPTY_TEXT = "Everything matches: published, Wasabi and local have the same versions."
 ACTION_CELL_WIDTH = 36
 GOTO_CELL_WIDTH = 30
 # Ancho de Detail al abrir: si la ventana se achica, el texto pasa a dos o mas
@@ -994,6 +1002,15 @@ def bulk_upload_rows(rows):
     return [r for r in rows if r["can_upload"] and not r.get("upload_needs_confirm")]
 
 
+def is_approved_size_differs(row):
+    """True si la task esta en Delivery Apr y lo UNICO distinto es el peso."""
+    return (
+        row.get("flow_status") == APPROVED_STATUS
+        and row.get("incomplete") == "differs"
+        and row.get("statuses") == [core.ST_INCOMPLETE]
+    )
+
+
 # ── Columna Detail ───────────────────────────────────────────────────────────
 class OneLineDelegate(QtWidgets.QStyledItemDelegate):
     """Las demas columnas piden una sola fila de ROW_HEIGHT.
@@ -1141,6 +1158,12 @@ class TripleCheckDialog(QtWidgets.QDialog):
         self.only_issues.toggled.connect(self._apply_filter)
         set_custom_tooltip(self.only_issues, TOOLTIPS["only_issues"])
         options.addWidget(self.only_issues)
+        self.hide_approved_differs = QtWidgets.QCheckBox("Hide Size differs in Delivery Apr")
+        self.hide_approved_differs.setProperty("lgaLabeled", True)
+        self.hide_approved_differs.setChecked(True)
+        self.hide_approved_differs.toggled.connect(self._apply_filter)
+        set_custom_tooltip(self.hide_approved_differs, TOOLTIPS["hide_approved_differs"])
+        options.addWidget(self.hide_approved_differs)
         self.status_filter = QtWidgets.QComboBox()
         self.status_filter.setStyleSheet(Style.COMBO)
         self._fill_status_filter()
@@ -1188,9 +1211,7 @@ class TripleCheckDialog(QtWidgets.QDialog):
         self._fill_table()
         layout.addWidget(self.table, 1)
 
-        self.empty_label = QtWidgets.QLabel(
-            "Everything matches: published, Wasabi and local have the same versions."
-        )
+        self.empty_label = QtWidgets.QLabel(EMPTY_TEXT)
         self.empty_label.setAlignment(Qt.AlignCenter)
         self.empty_label.setVisible(False)
         layout.addWidget(self.empty_label, 1)
@@ -1465,15 +1486,24 @@ class TripleCheckDialog(QtWidgets.QDialog):
 
     def _apply_filter(self):
         only = self.only_issues.isChecked()
+        hide_differs = self.hide_approved_differs.isChecked()
         wanted = self.status_filter.currentData()
         visible = 0
+        hidden_differs = 0
         for index, row in enumerate(self.rows):
             hide = only and not core.is_issue(row)
             if wanted is not None and (row.get("flow_status") or "") != wanted:
                 hide = True
+            if not hide and hide_differs and is_approved_size_differs(row):
+                hide = True
+                hidden_differs += 1
             self.table.setRowHidden(index, hide)
             visible += 0 if hide else 1
         self.table.setVisible(visible > 0)
+        self.empty_label.setText(
+            "Only Size differs in Delivery Apr left (%d hidden)." % hidden_differs
+            if hidden_differs else EMPTY_TEXT
+        )
         self.empty_label.setVisible(visible == 0)
         downloads = len(bulk_download_rows(self._visible_rows()))
         uploads = len(bulk_upload_rows(self._visible_rows()))

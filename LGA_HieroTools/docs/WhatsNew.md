@@ -12,6 +12,9 @@ platforms: [win, mac]
 
 ## Unreleased
 
+## v4.039
+- [new] Triple Check tiene el checkbox `Hide Size differs in Delivery Apr`, prendido al abrir: oculta los shots aprobados donde lo único distinto es el peso.
+
 ## v4.038
 - [fixed] Create NK v000 pone el código del vendor en el nombre del script cuando el template lo lleva, así los renders salen con el nombre correcto. `Open in NukeX` encuentra ese script también desde el clip v000.
 - [fixed] El Pull, Match Version y los Compare encuentran la última versión aunque unos renders del shot lleven el código del vendor en el nombre y otros no. Antes el clip se quedaba en la versión vieja.

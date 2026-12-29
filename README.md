@@ -173,6 +173,8 @@ Internal reference: [Shots | S3 Panel](LGA_HieroTools/docs/LGA_NKS_Flow_S3_Panel
   version folders, shots that are not in Flow, and Flow shots of the same
   sequences that are not in the timeline. Rows that need it get a Download or
   Upload button (through FileManagerS3), plus Download all / Upload all.
+  `Hide Size differs in Delivery Apr` (on by default) hides approved shots whose
+  only difference is the total size.
   Shows the Flow status of each task, can be filtered by status and sorted
   by clicking any column header. Each timeline row has a button that takes
   the timeline to that shot.

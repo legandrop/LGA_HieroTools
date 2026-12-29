@@ -1,3 +1,7 @@
+v4.039:
+Triple Check mostraba como problema algo normal - En un shot en Delivery Apr es habitual que el peso de la última versión difiera entre Wasabi y local, y esas filas tapaban a las que sí hay que mirar. El checkbox nuevo `Hide Size differs in Delivery Apr`, prendido al abrir, las oculta. Sólo si el peso es lo único distinto: una fila que además tiene otro problema, o que está en otro estado, se sigue viendo. `LGA_NKS_Flow_TripleCheck v1.07`. Probado fuera de Nuke Studio; falta verlo adentro.
+[ Triple Check - Ocultar Size differs en Delivery Apr ]
+
 v4.038:
 Create NK v000 no ponía el vendor en el nombre del script - En los proyectos donde el vendor va en los renders y no en el shot creaba `PROJA_020_010_comp_v000.nk`. El publish y el review del template toman su nombre del script, así que también salían sin vendor. Ahora `vendor_outside_shot()` (`LGA_NKS_CreateNKScript v1.21`) lo toma del nombre del template, y lo agrega sólo si los shots de sus rutas no lo llevan; donde es parte del shot no cambia nada. El EXR v000 se sigue creando sin vendor, así que `Open in NukeX` (v1.35) busca el script con los dos nombres. Probado con los templates reales de los dos tipos de proyecto fuera de Nuke Studio; falta verlo adentro. Prueba: `test_create_nk_shot_naming.py`.
 [ Create NK v000 - El script lleva el vendor donde va en el render ]

@@ -159,6 +159,10 @@ sobra; el Triple Check no escribe nada allá.
   (`Review Lega (12)`) y `No task in Flow`. Se suma a `Only issues`: con los dos se ve qué shots en
   Review Lega tienen algo desparejo; con `Only issues` apagado, todos los de ese estado. Download all y
   Upload all trabajan sobre lo que queda visible.
+- **`Hide Size differs in Delivery Apr`** (prendido al abrir): oculta las filas `Size differs` cuya task está
+  en Delivery Apr (`apr`), porque esa combinación es normal (Lega, 2026-12-29). `is_approved_size_differs()`
+  sólo oculta si el peso es lo único distinto: con otro estado además (`Extra folder`, por ejemplo) la fila
+  se sigue viendo. El resumen de arriba las sigue contando en `Incomplete`.
 
 **`Incomplete`** compara cantidad de archivos y bytes de la versión tope, solo cuando Wasabi y local
 tienen la misma. Un listado completo de esa carpeta en Wasabi y un `os.walk` local por fila.
