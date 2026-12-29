@@ -1,4 +1,7 @@
 v4.039:
+Triple Check daba error en los minicuts - Un shot con el plano en ceros (`PROJA_1001_0000_VND`) es la secuencia entera y entrega un video suelto, no EXR. Triple Check lo trataba como un plano, encontraba archivos sueltos en `4_publish` y ponía `Error`. Ahora lo reconoce con la regla de ShotSync y PipeSync (`uses_minicut()`), no compara versiones ni lo marca `Not in timeline`, y `Only issues` lo oculta. Al destildarlo sale como `Minicut`, con el nombre en el azul de las apps. Un plano común con archivos sueltos sigue siendo error. `LGA_NKS_TripleCheck_Core v1.05`, `LGA_NKS_Flow_TripleCheck v1.08`. Probado fuera de Nuke Studio; falta verlo adentro.
+[ Triple Check - Los minicuts no dan error ]
+
 Triple Check mostraba como problema algo normal - En un shot en Delivery Apr es habitual que el peso de la última versión difiera entre Wasabi y local, y esas filas tapaban a las que sí hay que mirar. El checkbox nuevo `Hide Size differs in Delivery Apr`, prendido al abrir, las oculta. Sólo si el peso es lo único distinto: una fila que además tiene otro problema, o que está en otro estado, se sigue viendo. `LGA_NKS_Flow_TripleCheck v1.07`. Probado fuera de Nuke Studio; falta verlo adentro.
 [ Triple Check - Ocultar Size differs en Delivery Apr ]
 

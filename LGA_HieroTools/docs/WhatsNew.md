@@ -13,6 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 
 ## v4.039
+- [fixed] Triple Check ya no marca error en los minicuts (los shots con el plano en 0000): entregan un video y no EXR. Si destildás `Only issues`, los ves con el nombre en celeste, como en ShotSync.
 - [new] Triple Check tiene el checkbox `Hide Size differs in Delivery Apr`, prendido al abrir: oculta los shots aprobados donde lo único distinto es el peso.
 
 ## v4.038

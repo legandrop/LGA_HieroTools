@@ -515,5 +515,29 @@ class TaskStatusTest(unittest.TestCase):
         self.assertFalse(core.has_no_versions(dict(row, flow=2)))
 
 
+class MinicutTest(unittest.TestCase):
+    def test_rule_is_the_one_of_shotsync(self):
+        for shot, task, expected in (
+            ("PROJA_1001_0000_VND", "comp", True),
+            ("PROJB_010_000", "Comp2", True),
+            ("PROJA_1001_0000_VND", "roto", False),
+            ("PROJA_1001_0100_VND", "comp", False),
+            ("PROJA_1001_00_VND", "comp", False),
+            ("PROJA_0000_0000_Assets_VND", "comp", False),
+            ("PROJA_1001", "comp", False),
+        ):
+            self.assertEqual(core.uses_minicut(shot, task), expected, (shot, task))
+
+    def test_minicut_is_not_an_issue(self):
+        r = row(17, shot="PROJA_1001_0000_VND", task="comp", in_timeline=False)
+        self.assertEqual(r["statuses"], [core.ST_MINICUT])
+        self.assertFalse(core.is_issue(r))
+        self.assertFalse(r["can_download"] or r["can_upload"])
+
+    def test_duplicate_minicut_is_still_an_issue(self):
+        r = row(17, shot="PROJA_1001_0000_VND", task="comp", flow_shot_ids=[1, 2])
+        self.assertEqual(r["status"], core.ST_DUPLICATE_IN_FLOW)
+
+
 if __name__ == "__main__":
     unittest.main()

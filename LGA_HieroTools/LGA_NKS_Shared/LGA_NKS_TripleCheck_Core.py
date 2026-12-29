@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TripleCheck_Core v1.04 | Lega
+  LGA_NKS_TripleCheck_Core v1.05 | Lega
 
   Logica del Triple Check del panel Shots | S3: compara la ultima version
   publicada (EXR) de cada shot y task en Flow, en Wasabi y en el disco
@@ -15,6 +15,8 @@ ____________________________________________________________________
 
   Detalle de reglas y estados: docs/Docu_TripleCheck.md.
 
+  v1.05: Estado ST_MINICUT: un shot de secuencia (plano en ceros) entrega un
+         video y no EXR; no se compara ni cuenta como problema.
   v1.04: fetch_shotsync_project() propaga ShotSyncCliError al fallar
          inspect_project() para resolver sequences en vez de ocultarlo.
   v1.03: Shots de Flow con el mismo nombre y distinto id: antes el segundo
@@ -52,6 +54,7 @@ ST_UPLOAD = "upload"
 ST_DOWNLOAD = "download"
 ST_NOT_IN_FLOW_VERSION = "not_in_flow_version"
 ST_STRAY = "stray"
+ST_MINICUT = "minicut"
 ST_OK = "ok"
 ST_NO_VERSIONS = "no_versions"
 
@@ -68,12 +71,13 @@ STATUS_PRIORITY = (
     ST_DOWNLOAD,
     ST_NOT_IN_FLOW_VERSION,
     ST_STRAY,
+    ST_MINICUT,
     ST_OK,
     ST_NO_VERSIONS,
 )
 
 # Estados que no son un problema: con "Only issues" se ocultan.
-QUIET_STATUSES = (ST_OK, ST_NO_VERSIONS)
+QUIET_STATUSES = (ST_MINICUT, ST_OK, ST_NO_VERSIONS)
 
 # Reintentos de red (regla de GateBouncer): 3 reintentos, 5 s entre intentos.
 NET_ATTEMPTS = 4
@@ -82,6 +86,26 @@ NET_RETRY_DELAY = 5.0
 # Estados de shot de Flow que se ignoran al buscar shots que faltan en el
 # timeline: un shot omitido no es un faltante.
 OMITTED_SHOT_STATUSES = ("omt", "omit", "na")
+
+
+# ── Minicuts ─────────────────────────────────────────────────────────────────
+def is_sequence_shot(shot):
+    """True si el shot es una SECUENCIA: el plano en ceros (`PROJA_1001_0000_VND`).
+
+    La misma regla de ShotSync y PipeSync (SequenceShot.h). Con la escena
+    tambien en ceros (`PROJA_0000_0000_Assets`) es un contenedor de assets.
+    """
+    blocks = [b.strip() for b in str(shot or "").split("_")]
+    if len(blocks) < 3:
+        return False
+    scene, plane = blocks[1], blocks[2]
+    return len(plane) >= 3 and not plane.strip("0") and bool(scene.strip("0"))
+
+
+def uses_minicut(shot, task):
+    """True si el publish de esa task es un minicut: Comp (y sus numeradas) de
+    un shot de secuencia. Entrega un video suelto, no una secuencia EXR."""
+    return bool(re.match(r"comp\d*$", str(task or "").strip().lower())) and is_sequence_shot(shot)
 
 
 # ── Numero de version ────────────────────────────────────────────────────────
@@ -899,7 +923,9 @@ def classify(row):
         statuses.append(ST_NOT_IN_FLOW)
     elif not row.get("task_in_flow"):
         statuses.append(ST_TASK_NOT_IN_FLOW)
-    if not row.get("in_timeline"):
+    # Un minicut no tiene EXR que comparar ni va como plano en el track.
+    minicut = uses_minicut(row.get("shot"), row.get("task"))
+    if not row.get("in_timeline") and not minicut:
         statuses.append(ST_NOT_IN_TIMELINE)
 
     can_download = False
@@ -907,7 +933,9 @@ def classify(row):
     needs_confirm = False
     both_known = w_known and l_known
 
-    if row.get("is_cg"):
+    if minicut:
+        version_statuses.append(ST_MINICUT)
+    elif row.get("is_cg"):
         # CG se compara por PRESENCIA de la entrega de Flow, no por numero:
         # cada disciplina tiene su contador.
         has_flow = bool(row.get("flow_code"))

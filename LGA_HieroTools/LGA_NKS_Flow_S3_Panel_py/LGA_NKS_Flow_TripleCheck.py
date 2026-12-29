@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_TripleCheck v1.07 | Lega
+  LGA_NKS_Flow_TripleCheck v1.08 | Lega
 
   Triple Check del panel Shots | S3: para cada shot y task del timeline
   activo compara la ultima version publicada (EXR) en Flow, en Wasabi y en
@@ -15,6 +15,8 @@ ____________________________________________________________________
   junta los clips del timeline, corre el chequeo fuera del hilo principal
   y muestra la ventana. Detalle: docs/Docu_TripleCheck.md.
 
+  v1.08: Los minicuts (plano en ceros) ya no salen como Error: no tienen EXR.
+         Van con el nombre en el azul de ShotSync y Only issues los oculta.
   v1.07: Checkbox Hide Size differs in Delivery Apr (prendido al abrir): esa
          combinacion es normal. Una fila con otro problema se sigue viendo.
   v1.06: La columna Flow pasa a Published. Detail nombra el servidor de cada
@@ -156,9 +158,14 @@ STATUS_LABELS = {
     core.ST_DOWNLOAD: "Download",
     core.ST_NOT_IN_FLOW_VERSION: "No published version",
     core.ST_STRAY: "Extra folder",
+    core.ST_MINICUT: "Minicut",
     core.ST_OK: "OK",
     core.ST_NO_VERSIONS: "No versions",
 }
+
+# Es dato: el azul del nombre de un shot de secuencia en ShotSync y PipeSync
+# (SequenceShot::kNameColor).
+MINICUT_COLOR = "#74A9D8"
 
 STATUS_COLORS = {
     core.ST_ERROR: Color.ERROR_TEXT,
@@ -173,6 +180,7 @@ STATUS_COLORS = {
     core.ST_DOWNLOAD: Color.WARNING_TEXT,
     core.ST_NOT_IN_FLOW_VERSION: Color.WARNING_TEXT,
     core.ST_STRAY: Color.WARNING_TEXT,
+    core.ST_MINICUT: MINICUT_COLOR,
     core.ST_OK: Color.OK_TEXT,
     core.ST_NO_VERSIONS: Color.TEXT_DIM,
 }
@@ -181,8 +189,8 @@ TOOLTIPS = {
     "download": "Baja de Wasabi la {version} a la carpeta del shot.",
     "upload": "Sube a Wasabi la {version} local.",
     "only_issues": (
-        "Oculta los shots donde Published, Wasabi y Local coinciden<br>"
-        "y los que todavia no tienen versiones."
+        "Oculta los shots donde Published, Wasabi y Local coinciden,<br>"
+        "los que todavia no tienen versiones y los minicuts."
     ),
     "hide_approved_differs": (
         "En un shot aprobado es normal que el peso difiera.<br>"
@@ -661,9 +669,14 @@ class TripleCheckWorker(QtCore.QRunnable):
         total = len(rows)
 
         def _scan(row):
+            minicut = core.uses_minicut(row["shot"], row["task"])
             folder = task_folder_name(row["task"])
             cg_code = row["flow_code"] if row["is_cg"] else None
             for name, lister in (("local", local_lister), ("wasabi", wasabi_lister)):
+                if minicut:
+                    # Entrega un video, no EXR: no hay carpeta que leer.
+                    row[name] = core.empty_scan()
+                    continue
                 if lister is None:
                     scan = core.empty_scan()
                     scan["error"] = "El proyecto no tiene bucket de Wasabi."
@@ -729,6 +742,8 @@ def version_text(row, source):
 
 def version_color(row, source):
     """Color de la celda: lo que esta atrasado respecto de la mas alta."""
+    if core.ST_MINICUT in row["statuses"]:
+        return None
     scan = row.get(source) or {}
     if source != "flow" and scan.get("error"):
         return Color.ERROR_TEXT
@@ -823,6 +838,8 @@ def detail_text(row):
                         "En %s, la versión más alta del publish es %s, que lleva el "
                         "nombre de otro shot." % (label, scan.get("name"))
                     )
+        elif status == core.ST_MINICUT:
+            parts.append("Es el minicut de la secuencia: entrega un video, no EXR. No se compara.")
         elif status == core.ST_STRAY:
             if core.ST_OK in row.get("statuses", []):
                 parts.append("Las versiones coinciden.")
@@ -1308,7 +1325,8 @@ class TripleCheckDialog(QtWidgets.QDialog):
 
     def _fill_row(self, index, row):
         center = int(Qt.AlignCenter)
-        self.table.setItem(index, COL_SHOT, self._item(row["shot"]))
+        self.table.setItem(index, COL_SHOT, self._item(
+            row["shot"], MINICUT_COLOR if core.is_sequence_shot(row["shot"]) else None))
         self.table.setItem(index, COL_TASK, self._item(task_display_name(row["task"])))
         self.table.setItem(index, COL_TASK_STATUS, self._task_status_item(row))
         for col, source in ((COL_FLOW, "flow"), (COL_WASABI, "wasabi"), (COL_LOCAL, "local")):

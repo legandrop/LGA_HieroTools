@@ -101,13 +101,21 @@ Una fila es un (shot, task). `F`, `W`, `L` son los números de Flow, Wasabi y Lo
 | `Download` | `W > L` | Download |
 | `No published version` | `max(W, L) > F`: hay un publish sin Version en Flow | — |
 | `Extra folder` | Además de la versión tope, en el publish hay una carpeta de **otro shot** que sobra (una copia o material bajado al shot equivocado). Convive con `OK` | — |
+| `Minicut` | Task Comp de un shot de secuencia (plano en ceros): entrega un video, no EXR. No se compara | — |
 | `OK` | `F = W = L > 0` | — |
 | `No versions` | `F = W = L = 0` | — |
 
 Los estados no se excluyen: `F=10, W=8, L=5` es `Missing in Wasabi` (falta la v010) y además `Download`
 (la v008 está en Wasabi y no en local). La columna **Sync** muestra el más importante en el orden de la
-tabla y **Detail** explica todos en una oración cada uno. `Only issues` (prendido al abrir) oculta `OK` y
-`No versions`.
+tabla y **Detail** explica todos en una oración cada uno. `Only issues` (prendido al abrir) oculta `OK`,
+`No versions` y `Minicut`.
+
+**Minicuts** (Lega, 2026-12-29). Un shot con el plano en ceros (`PROJA_1001_0000_VND`) es la secuencia entera
+y su Comp entrega un video suelto en `4_publish`; antes salía `Error` por «publish plano». La regla es la de
+ShotSync y PipeSync (`SequenceShot.h`): `is_sequence_shot()` y `uses_minicut()` en el core; con la escena
+también en ceros es un contenedor de assets y no cuenta. No se leen Wasabi ni el disco, no se marca
+`Not in timeline`, y el nombre va en el mismo azul que en las apps (`MINICUT_COLOR`). Shot repetido o no
+publicado se sigue avisando. Un plano común con archivos sueltos sigue siendo `Error`.
 
 **Detail va en castellano** (pedido de Lega, 2026-11-20), aunque los textos de la UI van en inglés: es la
 explicación de la fila, no un rótulo. Por eso también van en castellano los mensajes de error y de
