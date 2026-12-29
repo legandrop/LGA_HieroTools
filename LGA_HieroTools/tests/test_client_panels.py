@@ -161,7 +161,6 @@ class Push(TwoAppsTest):
                 self.push, "show_warning", lambda _p, title, text: self.warnings.append(text)
             ),
             mock.patch.object(self.push, "enqueue_dual_write"),
-            mock.patch.object(self.push, "enqueue_reverse_flow_backup"),
         ):
             patch.start()
             self.addCleanup(patch.stop)

@@ -13,7 +13,8 @@ claves, el servidor y el aviso a la app salen siempre de una única elección, h
 por proyecto. Hasta la v4.031 client usaba siempre PipeSync, y un proyecto de ShotSync
 no se veía.
 
-En studio la app es siempre ShotSync. Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
+En studio la app es siempre ShotSync, y no se escribe en Flow ni en PipeSync: ver «Studio no escribe en Flow»
+y [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
 
 ## La regla
 
@@ -126,7 +127,27 @@ también va dos veces. Hasta la 1.11 la ventana sólo mira la variable y saltea 
 desde la 1.12 mira el argumento y no la variable, que se hereda de quien abrió Nuke Studio. A
 PipeSync no se le pasa: no conoce ese argumento.
 
-El espejo hacia ShotSync y el backup hacia Flow no corren en client.
+El espejo hacia ShotSync ([Docu_ShotSync_DualWrite.md](Docu_ShotSync_DualWrite.md)) no corre en client.
+
+**Asignados no usa el alcance por proyecto**, porque en client el panel está apagado. Su freno es el
+contexto: la ventana guarda el lado con el que buscó las tasks, y si al confirmar es otro, no escribe.
+`Clear Assignees` no lo miraba hasta la v4.036: con la ventana abierta en studio y el cambio a client,
+mandaba a Flow ids de ShotSync.
+
+## Studio no escribe en Flow
+
+Hasta la v4.036, cada cambio hecho en ShotSync se copiaba además a Flow, en segundo plano, para quien
+seguía en PipeSync. Con el equipo entero en ShotSync se sacó la copia, y con ella el aviso del Projects
+Panel «N changes were not copied to PipeSync».
+
+- **Quien abra PipeSync del estudio ve datos viejos:** nada de lo que se hace en Hiero le llega.
+- **En las PCs que actualizan puede quedar** la carpeta `reverse_flow_backup` del perfil `PipeSync`
+  (`%APPDATA%/LGA/PipeSync` en Windows, `~/Library/Application Support/LGA/PipeSync` en macOS), con
+  trabajos en `jobs`, imágenes en `staging` y el contador `copy_failures.json`. Nadie la lee: cada trabajo
+  lo corría un proceso propio, lanzado al encolarlo, y no había cola que se retomara. Se puede borrar.
+  El registro es `shotsync_reverse_flow_backup.jsonl`, en `%LOCALAPPDATA%/LGA/PipeSync/logs` o
+  `~/Library/Logs/LGA/PipeSync`.
+- **Un Hiero abierto durante la actualización** sigue con el código anterior en memoria hasta reiniciarlo.
 
 ## Qué hace cada tool con un proyecto de ShotSync en client
 
@@ -188,6 +209,9 @@ de `project.inspect`.
   ShotSync se usa (`UnaSolaShotSync`).
 - `LGA_HieroTools/tests/test_client_panels.py`: de punta a punta. Se reemplaza el proceso
   que se lanza y se mira a qué servidor salió cada cosa, con los ids repetidos a propósito.
+- `LGA_HieroTools/tests/test_write_destination.py`: las herramientas que escriben, corridas enteras.
+  En studio y en un proyecto client de ShotSync, nada llega a Flow; en el que sigue en Flow, la lista
+  exacta de lo que se escribe. También con restos de la copia en la PC.
 
 ## Referencias técnicas
 
@@ -211,6 +235,9 @@ de `project.inspect`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncEvents.py`: `notify_task_status_changed()`,
   `server_name()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_BucketResolver.py`: `load_snapshot()`.
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_AssignmentSaga.py`: `load_in_stable_context()`, `ContextChangedError`.
+- `LGA_HieroTools/LGA_NKS_Assignee_Panel_py/LGA_NKS_Flow_Assign_Assignee.py` (`AssignSelectedTasksWorker`) y
+  `LGA_NKS_Flow_Clear_Assignees.py` (`ClearSelectedTasksWorker`).
 - `LGA_HieroTools/LGA_NKS_Shared/` `LGA_NKS_Vendors_Config.py`,
   `LGA_NKS_Vendor_Colors_Config.py`, `LGA_NKS_Project_Colors_Config.py` y
   `LGA_NKS_ColorManagement_Config.py`: leen con `by_project()`.

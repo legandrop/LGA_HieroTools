@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShotPriority v1.06 | Lega
+  LGA_NKS_Flow_ShotPriority v1.07 | Lega
 
   Script para cambiar la prioridad de shots en ShotGrid basado en el clip seleccionado.
   - Si la prioridad es normal (o no existe) → cambia a alta
@@ -11,6 +11,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.07: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.06: Trabaja con la app que tiene el proyecto de los clips.
   v1.05: ShotSyncPriorityManager cachea resolve/inspect por proyecto en tandas
          multi-clip y captura ShotSyncCliError por clip para seguir con los
@@ -33,7 +34,6 @@ import sys
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
-from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 QMessageBox = QtWidgets.QMessageBox
 QApplication = QtWidgets.QApplication
@@ -368,7 +368,6 @@ def _toggle_priority(clips_info):
     # Procesar cada clip
     results = []
     dual_items = []
-    reverse_items = []
     for clip_info in clips_info:
         project_name = clip_info["project_name"]
         shot_code = clip_info["shot_code"]
@@ -405,14 +404,6 @@ def _toggle_priority(clips_info):
                             "shot_code": shot_code,
                         }
                     )
-                else:
-                    reverse_items.append(
-                        {
-                            "project_name": project_name,
-                            "shot_code": shot_code,
-                            "priority": 1 if new_priority == "high" else 0,
-                        }
-                    )
                 results.append(
                     {
                         "shot_code": shot_code,
@@ -443,8 +434,6 @@ def _toggle_priority(clips_info):
 
     if dual_items and not is_shotsync_backend():
         enqueue_dual_write("shot_priority", {"items": dual_items})
-    elif reverse_items and is_shotsync_backend():
-        enqueue_reverse_flow_backup("shot_priority", {"items": reverse_items})
 
     # Mostrar resultados
     if len(results) == 1:

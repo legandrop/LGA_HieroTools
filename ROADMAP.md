@@ -69,13 +69,13 @@ El Projects Panel y Pull Status ponen al dia la base de ShotSync antes de leerla
 5 min y la app cerrada, como mucho unos 10 minutos atras. Si molesta, llamar a
 `local_sync.request_update()` al abrir la ventana y refrescarla en `on_done`.
 
-### Sacar la copia a Flow cuando el estudio termine de migrar
+### Sacar el espejo de Flow a ShotSync
 
-Mientras haya artistas en PipeSync, cada accion confirmada en ShotSync se copia a Flow
-(`LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_ReverseBackup.py`, ver `Docu_ShotSync_ReverseBackup.md`).
-Cuando pase el ultimo, se van ese modulo, `LGA_NKS_ShotSync_DualWrite.py` (el espejo contrario, que ya
-no corre en ningun caso) y sus llamadas en Push, asignados, prioridad, Create, Modify y Thumbnail. Los
-pasos estan en "Cómo sacar la copia" de ese documento.
+`LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ShotSync_DualWrite.py` ya no corre en ningun caso: studio escribe
+siempre en ShotSync y en client esta apagado. Se va con sus llamadas a `enqueue_dual_write()` en Push,
+asignados, prioridad, Create, Modify y Thumbnail, sus pruebas (`test_dual_write.py`,
+`test_dual_write_shared_session.py`) y `Docu_ShotSync_DualWrite.md`. Esas llamadas estan en las ramas que
+usa el proyecto client que sigue en Flow: probar que escriba lo mismo (`test_write_destination.py`).
 
 ### Sacar PipeSync Client cuando termine el ultimo proyecto en Flow
 

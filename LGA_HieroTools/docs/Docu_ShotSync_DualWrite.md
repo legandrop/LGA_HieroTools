@@ -1,5 +1,7 @@
 # Dual-Write silencioso a ShotSync Gateway
 
+> **Hoy no corre en ningún caso.** Copiaba a ShotSync lo que se escribía en Flow desde studio. Studio escribe siempre en ShotSync, y en client `is_dual_write_enabled()` da `False`. El código sigue en el pack; sacarlo está en `ROADMAP.md`. Lo que sigue describe cómo era.
+
 ## Por qué existe
 
 Durante la etapa de convivencia en `main`, **Flow Production Tracking sigue siendo el backend primario** de `LGA_HieroTools` (las bases SQLite locales `pipesync.db` y `pipesync_stats.db`, los eventos `LGA_NKS_PipeSyncEvents` y `wasabi_policy_sync.py` siguen intactos). Al mismo tiempo, cada mutación confirmada en Flow en modo `studio` debe replicarse en segundo plano hacia `shotsync-gateway` sin pedirle al usuario que tenga instalado `ShotSync.exe`, sin agregar latencia perceptible en Nuke Studio/Hiero y sin mostrar ningún cartel si el gateway está caído o desactivado.
@@ -71,4 +73,3 @@ El cliente `LGA_NKS_ShotSync_DualWrite.py` resuelve esto de forma autónoma usan
 - `LGA_HieroTools/tests/test_dual_write.py` — suite automatizada de pruebas unitarias y servidor HTTP mock del gateway
 - `LGA_HieroTools/tests/test_dual_write_shared_session.py` — la sesión compartida, con turnos reales de HieroTools y de PipeSync en procesos aparte (se saltean si no hay una PipeSync en la PC)
 - `LGA_PipeSync/py_scr/shotsync_dual_write.py` (otro repo) — `DualWriteClient._apply_session_dict`, `_save_encrypted_session_unlocked`, `ensure_authenticated`, `make_proof`: el otro lector y escritor del archivo de sesión
-- Para el flujo inverso (cuando el backend activo es ShotSync y replica hacia Flow para quienes siguen en PipeSync), ver `docs/Docu_ShotSync_ReverseBackup.md`.

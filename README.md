@@ -46,7 +46,8 @@ Current persisted settings:
 ## Panels Overview
 
 "Flow" below stands for the server of each project: Flow Production Tracking for
-PipeSync projects, ShotSync for the projects that live there. In Client every
+PipeSync projects, ShotSync for the projects that live there. In Studio it is
+always ShotSync, and nothing is written to Flow. In Client every
 project uses the app that has it, PipeSync Client or ShotSync, and nothing
 is written when that is not clear. In a Client project in ShotSync, shots can't be
 created from Hiero, and Modify Shot leaves the shot status, the description and the
@@ -497,8 +498,6 @@ Project browser and sequence switcher built around the studio's project structur
   Appears when hovering an open project. Uploads that project file to its mirror on Wasabi through FileManager S3, which shows the progress in its Activity tab. The icon spins while uploading, shows a check when done, and a warning with the reason if it failed (click it to retry). Asks first if the project has unsaved changes. Requires a FileManager S3 version that supports single-file uploads.
 - **Close project (×)**  
   Appears when hovering an open project. Asks before discarding unsaved changes, and jumps to another open project if the closed one was active.
-- **PipeSync | ShotSync**  
-  Shown when this computer has the data of both apps. ShotSync is used by default; click one to stay with it. If ShotSync can't be brought up to date, the panel uses the newer data of the two until it can.
 - **Data notice**  
   Shown above the list when the data being used is not up to date: which app it comes from, how old it is, and a button to fix it.
 - **Refresh** — Bold circular-arrow icon. Re-scans projects and brings the ShotSync data up to date.

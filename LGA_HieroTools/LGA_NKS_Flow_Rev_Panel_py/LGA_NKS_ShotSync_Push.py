@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSync_Push v1.03 | Lega
+  LGA_NKS_ShotSync_Push v1.04 | Lega
 
   Ejecutor de operaciones de Flow Push para el backend `ShotSync`
   (`ShotSync.exe --cmd` y `--upload-file`), sin `shotgun_api3`.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   Devuelve exactamente el mismo contrato de diccionarios que
   `LGA_NKS_Flow_Push_connector.py` espera en `LGA_NKS_Flow_Push.py`.
 
+  v1.04: El resultado ya no lleva reverse_meta, que era para la copia a Flow.
   v1.03: El resultado sin Version lleva error_code = version_not_found.
   v1.02: Informa el numero de la nota creada (applied["note_id"]).
   v1.01: _extract_version_number toma el ultimo _vN; _filter_versions soporta
@@ -280,82 +281,6 @@ def _build_note_recipients(version_obj: Dict[str, Any], task_obj: Dict[str, Any]
     return ids
 
 
-def _build_reverse_recipients(
-    version_obj: Optional[Dict[str, Any]],
-    task_obj: Optional[Dict[str, Any]],
-    inspect_data: Optional[Dict[str, Any]],
-) -> List[Dict[str, str]]:
-    people_by_id = {
-        int(p["id"]): p
-        for p in ((inspect_data or {}).get("people") or [])
-        if isinstance(p, dict) and p.get("id") is not None
-    }
-    recipients: List[Dict[str, str]] = []
-    seen = set()
-
-    def _add(entry: Optional[Dict[str, Any]]) -> None:
-        if not isinstance(entry, dict):
-            return
-        email = str(entry.get("email") or "").strip()
-        login = str(entry.get("login") or "").strip()
-        name = str(entry.get("name") or "").strip()
-        key = (email.lower(), login.lower(), name.lower())
-        if not any(key) or key in seen:
-            return
-        seen.add(key)
-        recipients.append({"email": email, "login": login, "name": name})
-
-    if isinstance(version_obj, dict):
-        for candidate in (
-            version_obj.get("created_by_person_id"),
-            version_obj.get("person_id"),
-            version_obj.get("user_id"),
-        ):
-            if candidate is not None:
-                try:
-                    pid = int(candidate)
-                except (TypeError, ValueError):
-                    continue
-                if pid in people_by_id:
-                    _add(people_by_id[pid])
-
-    if isinstance(task_obj, dict):
-        for person in task_obj.get("task_assignees") or []:
-            _add(person)
-
-    return recipients
-
-
-def _build_reverse_meta(
-    *,
-    project_name: str,
-    shot_code: str,
-    task_obj: Dict[str, Any],
-    fallback_task_name: str,
-    specific_version: Optional[Dict[str, Any]],
-    inspect_data: Optional[Dict[str, Any]],
-    sg_status: Optional[str],
-    version_status: Optional[str],
-    submission: Optional[Dict[str, Any]],
-    submission_only: bool,
-    message: Any,
-    note_applied: bool = False,
-) -> Dict[str, Any]:
-    return {
-        "project_name": str(project_name or ""),
-        "shot_code": str(shot_code or ""),
-        "task_name": str(task_obj.get("content") or fallback_task_name or ""),
-        "version_code": str(specific_version.get("code") or "") if isinstance(specific_version, dict) else "",
-        "sg_status": None if submission_only else sg_status,
-        "version_status": version_status,
-        "submission": dict(submission) if isinstance(submission, dict) else None,
-        "submission_only": bool(submission_only),
-        "message": message,
-        "note_applied": bool(note_applied),
-        "recipients": _build_reverse_recipients(specific_version, task_obj, inspect_data),
-    }
-
-
 def _upload_note_attachments(
     project_id: int,
     version_id: int,
@@ -562,7 +487,7 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
             "error": f"No se encontró estado válido para {button_name}",
         }
 
-    project, shot, tasks, inspect_data = sp_find_shot_and_tasks(
+    project, shot, tasks, _inspect = sp_find_shot_and_tasks(
         parsed["project_name"], parsed["shot_code"], context=context
     )
     if not shot or not project:
@@ -623,20 +548,6 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                     "version_status": False,
                     "note": False,
                 },
-                "reverse_meta": _build_reverse_meta(
-                    project_name=parsed["project_name"],
-                    shot_code=parsed["shot_code"],
-                    task_obj=task_obj,
-                    fallback_task_name=parsed["task_name"],
-                    specific_version=None,
-                    inspect_data=inspect_data,
-                    sg_status=sg_status,
-                    version_status=None,
-                    submission=submission,
-                    submission_only=False,
-                    message=None,
-                    note_applied=False,
-                ),
             }
         return {
             "success": False,
@@ -678,20 +589,6 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                     "submission": True,
                 },
                 "warnings": [],
-                "reverse_meta": _build_reverse_meta(
-                    project_name=parsed["project_name"],
-                    shot_code=parsed["shot_code"],
-                    task_obj=task_obj,
-                    fallback_task_name=parsed["task_name"],
-                    specific_version=specific_version,
-                    inspect_data=inspect_data,
-                    sg_status=sg_status,
-                    version_status=None,
-                    submission=submission,
-                    submission_only=True,
-                    message=None,
-                    note_applied=False,
-                ),
             }
 
     try:
@@ -793,20 +690,6 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
                 "images_attached": images_attached,
                 "applied": applied,
                 "warnings": warnings,
-                "reverse_meta": _build_reverse_meta(
-                    project_name=parsed["project_name"],
-                    shot_code=parsed["shot_code"],
-                    task_obj=task_obj,
-                    fallback_task_name=parsed["task_name"],
-                    specific_version=specific_version,
-                    inspect_data=inspect_data,
-                    sg_status=sg_status,
-                    version_status=applied.get("version_status_value"),
-                    submission=submission,
-                    submission_only=False,
-                    message=message,
-                    note_applied=bool(applied.get("note")),
-                ),
             }
 
     elif sg_status == "rev_su":
@@ -827,20 +710,6 @@ def _execute_full_push_operation(kwargs: Dict[str, Any], context: str) -> Dict[s
         "images_attached": 0,
         "applied": applied,
         "warnings": warnings,
-        "reverse_meta": _build_reverse_meta(
-            project_name=parsed["project_name"],
-            shot_code=parsed["shot_code"],
-            task_obj=task_obj,
-            fallback_task_name=parsed["task_name"],
-            specific_version=specific_version,
-            inspect_data=inspect_data,
-            sg_status=sg_status,
-            version_status=applied.get("version_status_value"),
-            submission=submission,
-            submission_only=False,
-            message=message,
-            note_applied=bool(applied.get("note")),
-        ),
     }
 
 

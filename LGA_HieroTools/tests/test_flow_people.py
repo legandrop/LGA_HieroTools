@@ -8,10 +8,8 @@ de plantilla) y no trae el dato. Cero llamadas de red.
 """
 
 import ast
-import json
 from pathlib import Path
 import sys
-import tempfile
 from types import SimpleNamespace
 import unittest
 
@@ -21,8 +19,7 @@ for _p in (str(_ROOT), str(_ROOT / "LGA_NKS_Shared"), str(_ROOT / "tests")):
         sys.path.insert(0, _p)
 
 import LGA_NKS_Shared.LGA_NKS_Flow_People as people
-import LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup as rb
-from test_reverse_flow_backup import _FakeShotgun, _seed_base_sg
+from fake_flow import FakeShotgun, seeded_flow
 
 
 def _person(uid, name, email="", login="", status="act", **extra):
@@ -40,7 +37,7 @@ ANA = _person(60, "Ana Artista", "ana@example.com", "ana")
 BETO = _person(61, "Beto Artista", "beto@example.com", "beto")
 
 
-class _RestrictedShotgun(_FakeShotgun):
+class _RestrictedShotgun(FakeShotgun):
     """Flow para una cuenta que no ve `hidden`: el filtro se ignora y el dato no vuelve."""
 
     hidden = ("email", "login")
@@ -58,8 +55,8 @@ class _RestrictedShotgun(_FakeShotgun):
         return rows
 
 
-def _flow(cls=_FakeShotgun, users=(TEMPLATE, ANA, BETO)):
-    base = _seed_base_sg()
+def _flow(cls=FakeShotgun, users=(TEMPLATE, ANA, BETO)):
+    base = seeded_flow()
     return cls(
         projects=base.projects, shots=base.shots, tasks=base.tasks, versions=base.versions,
         steps=base.steps, sequences=base.sequences, users=[dict(u) for u in users],
@@ -67,27 +64,9 @@ def _flow(cls=_FakeShotgun, users=(TEMPLATE, ANA, BETO)):
 
 
 class FlowPeopleTests(unittest.TestCase):
-    def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.tmp.cleanup)
-        self.log_dir = Path(self.tmp.name) / "logs"
-
-    def _worker(self, sg):
-        return rb.ReverseFlowBackupWorker(
-            sg=sg, state_dir=Path(self.tmp.name) / "state", log_dir=self.log_dir, notifier=lambda *_: None
-        )
-
     def _find(self, sg, **who):
-        found = self._worker(sg)._find_human_user(sg, **who)
+        found = people.find_person(sg, **who)
         return found and found["id"]
-
-    def _push(self, sg, recipients, **extra):
-        payload = {
-            "project_name": "PROJA", "shot_code": "PROJA_101_010", "task_name": "Comp",
-            "version_code": "PROJA_101_010_comp_v003", "message": "Ajustar borde", "recipients": recipients,
-        }
-        payload.update(extra)
-        return self._worker(sg).execute_job({"op": "push", "payload": payload})
 
     WHO = {"email": "ana@example.com", "login": "ana", "name": "Ana Artista"}
 
@@ -131,82 +110,19 @@ class FlowPeopleTests(unittest.TestCase):
 
     def test_deshabilitado(self):
         users = (TEMPLATE, dict(ANA, sg_status_list="dis"))
-        for cls in (_FakeShotgun, _RestrictedShotgun):
+        for cls in (FakeShotgun, _RestrictedShotgun):
             self.assertIsNone(self._find(_flow(cls, users), **self.WHO))
 
     def test_nadie(self):
-        for cls in (_FakeShotgun, _RestrictedShotgun):
+        for cls in (FakeShotgun, _RestrictedShotgun):
             self.assertIsNone(self._find(_flow(cls), email="nadie@example.com", login="nadie", name="Nadie Nunca"))
             self.assertIsNone(self._find(_flow(cls)))
 
     def test_cuentas_que_no_son_personas(self):
-        for cls in (_FakeShotgun, _RestrictedShotgun):
+        for cls in (FakeShotgun, _RestrictedShotgun):
             self.assertIsNone(self._find(_flow(cls), email=TEMPLATE["email"], login=TEMPLATE["login"], name="template user"))
 
-    # --- la nota -------------------------------------------------------
-    def test_nota_va_al_artista_aunque_el_mail_no_se_vea(self):
-        sg = _flow(_RestrictedShotgun)
-        self.assertEqual(self._push(sg, [self.WHO])["status"], "ok")
-        self.assertEqual(sg.notes[0]["addressings_to"], [{"type": "HumanUser", "id": 60}])
-
-    def test_nota_sin_destinatario_se_manda_igual_y_queda_en_el_log(self):
-        sg = _flow(_RestrictedShotgun)
-        res = self._push(sg, [{"email": "x@example.com", "login": "x", "name": "Persona Ausente"}])
-        self.assertEqual(len(sg.notes), 1)
-        self.assertEqual(sg.notes[0]["content"], "Ajustar borde")
-        self.assertNotIn("addressings_to", sg.notes[0])
-        self.assertEqual((res["status"], res["detail"]["skipped"]), ("partial", ["recipient_not_in_flow:Persona Ausente"]))
-        log = (self.log_dir / "shotsync_reverse_flow_backup.jsonl").read_text(encoding="utf-8")
-        self.assertIn("Persona Ausente", json.dumps(json.loads(log.splitlines()[-1]), ensure_ascii=False))
-
-    def test_dos_destinatarios_uno_no_esta(self):
-        sg = _flow(_RestrictedShotgun)
-        res = self._push(sg, [self.WHO, {"name": "Persona Ausente"}])
-        self.assertEqual(sg.notes[0]["addressings_to"], [{"type": "HumanUser", "id": 60}])
-        self.assertEqual(res["detail"]["skipped"], ["recipient_not_in_flow:Persona Ausente"])
-
-    def test_listas_sueltas_de_mails_y_nombres(self):
-        sg = _flow(_RestrictedShotgun)
-        self._push(sg, [], recipient_emails=["ana@example.com"], recipient_names=["Ana Artista"])
-        self.assertEqual(sg.notes[0]["addressings_to"], [{"type": "HumanUser", "id": 60}])
-
-    def test_asunto_con_el_nombre_del_autor_y_nunca_el_de_la_plantilla(self):
-        for hidden in (("email",), ("email", "login")):
-            sg = _flow(_RestrictedShotgun)
-            sg.hidden = hidden
-            worker = self._worker(sg)
-            worker._login = "beto"
-            self.assertEqual(worker._get_author_firstname(sg, {"author_name": "Beto Artista"}), "Beto")
-
-    # --- asignados y reviewers -----------------------------------------
-    def test_asignar(self):
-        def assign(sg, name):
-            return self._worker(sg).execute_job({"op": "assign_assignee", "payload": {
-                "project_name": "PROJA", "shot_code": "PROJA_101_010", "task_names": ["Comp"],
-                "user_email": "ana@example.com", "user_login": "ana", "user_name": name}})
-        sg = _flow(_RestrictedShotgun)
-        self.assertEqual(assign(sg, "Ana Artista")["status"], "ok")
-        self.assertEqual(sg.tasks[0]["task_assignees"], [{"type": "HumanUser", "id": 60}])
-        sg = _flow(_RestrictedShotgun)
-        self.assertEqual(assign(sg, "Persona Ausente")["reason"], "user_not_in_flow")
-        self.assertEqual(sg.updates, [])
-
-    def test_reviewers(self):
-        def modify(sg, reviewers):
-            return self._worker(sg).execute_job({"op": "modify_shot", "payload": {
-                "project_name": "PROJA", "shot_code": "PROJA_101_010",
-                "updated_tasks": [{"name": "Comp", "status": "rev", "reviewers": reviewers}]}})
-        sg = _flow(_RestrictedShotgun)
-        self.assertEqual(modify(sg, [self.WHO])["status"], "ok")
-        self.assertEqual(sg.tasks[0]["task_reviewers"], [{"type": "HumanUser", "id": 60}])
-        # Ninguno de los pedidos esta en Flow: no se vacia la lista que habia.
-        res = modify(sg, ["ana@example.com"])
-        self.assertEqual(sg.tasks[0]["task_reviewers"], [{"type": "HumanUser", "id": 60}])
-        self.assertEqual(res["detail"]["skipped"], ["reviewer_not_in_flow:ana@example.com"])
-        self.assertEqual(modify(sg, [])["status"], "ok")
-        self.assertEqual(sg.tasks[0]["task_reviewers"], [])
-
-    # --- los paneles, que entran a Flow sin pasar por el espejo ---------
+    # --- los paneles ---------------------------------------------------
     def _from_source(self, path, name, **scope):
         """Una funcion suelta del archivo: el modulo entero necesita Hiero y Qt."""
         tree = ast.parse((_ROOT / path).read_text(encoding="utf-8"))

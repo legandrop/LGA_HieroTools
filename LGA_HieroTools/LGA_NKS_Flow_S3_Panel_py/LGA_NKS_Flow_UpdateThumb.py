@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_UpdateThumb v1.09 | Lega
+  LGA_NKS_Flow_UpdateThumb v1.10 | Lega
 
   Reemplaza una imagen de un shot existente en Flow (ShotGrid) con un snapshot
   del viewer actual de Hiero. Dos destinos (TARGETS):
@@ -12,6 +12,7 @@ ____________________________________________________________________
     Es otra imagen a proposito: el thumbnail se pisa seguido y el slate frame
     lo elige el coordinador una vez.
 
+  v1.10: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.09: Los textos de la ventana ya no nombran a Flow.
   v1.08: Trabaja con la app que tiene el proyecto del clip.
   v1.07: Dispara Dual-Write silencioso hacia shotsync-gateway en contexto
@@ -65,7 +66,6 @@ import hiero.ui
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
-from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
 
@@ -604,16 +604,6 @@ class UploadThumbWorker(QRunnable):
                 )
                 debug_print(
                     f"[ShotSync] Upload {self.target} shot_id={self.shot_id}: ok=True"
-                )
-                enqueue_reverse_flow_backup(
-                    "shot_media",
-                    {
-                        "project_name": self.project_name,
-                        "shot_code": self.shot_code,
-                        "kind": upload_kind,
-                        "image_path": self.thumbnail_path,
-                    },
-                    temp_files=[self.thumbnail_path] if self.thumbnail_path else None,
                 )
                 self.signals.finished.emit(True, config["done"])
             except Exception as exc:

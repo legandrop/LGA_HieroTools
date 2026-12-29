@@ -518,9 +518,9 @@ class ShotSyncPushFlowTests(unittest.TestCase):
         self.assertEqual(sub["fields"]["sg_media_color"], "ACEScg")
         self.assertEqual(sub["fields"]["sg_submission_note"], "Listo para rev")
 
-    def test_push_reverse_meta_note_applied_flags_and_task_only_candidate(self):
-        # 1) task_only y submission_only y estado no note_capable -> note_applied=False;
-        #    note.create exitoso -> note_applied=True; fallo en note.create -> note_applied=False
+    def test_push_note_applied_flags_and_task_only_candidate(self):
+        # 1) task_only y submission_only y estado no note_capable -> applied["note"] False;
+        #    note.create exitoso -> applied["note"] True; fallo en note.create -> applied["note"] False
         inspect_data = self._sample_project_inspect()
 
         def make_runner(*, versions, fail_note=False):
@@ -561,7 +561,7 @@ class ShotSyncPushFlowTests(unittest.TestCase):
                 **base_kwargs,
             )
             self.assertTrue(res_task_only["success"])
-            self.assertFalse(res_task_only["reverse_meta"]["note_applied"])
+            self.assertFalse(res_task_only["applied"]["note"])
 
         # Verificar _is_task_only_candidate en LGA_NKS_Flow_Push.py (sin depender de Hiero)
         import ast
@@ -584,7 +584,7 @@ class ShotSyncPushFlowTests(unittest.TestCase):
         connector_src = (REPO_ROOT / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Push_connector.py").read_text(encoding="utf-8-sig")
         self.assertEqual(connector_src.count('"error_code": "version_not_found"'), 1)
 
-        # note.create falla -> note_applied=False
+        # note.create falla -> applied["note"] False
         run_fail_note = make_runner(versions=v5, fail_note=True)
         with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=run_fail_note), \
              mock.patch.object(sp_push, "sp_run_command", side_effect=run_fail_note):
@@ -593,9 +593,8 @@ class ShotSyncPushFlowTests(unittest.TestCase):
             )
             self.assertTrue(res_fail["success"])
             self.assertFalse(res_fail["applied"]["note"])
-            self.assertFalse(res_fail["reverse_meta"]["note_applied"])
 
-        # submission_only -> note_applied=False; estado no note_capable (Review Sup -> rev_su) -> note_applied=False
+        # submission_only -> applied["note"] False; estado no note_capable (Review Sup -> rev_su) -> applied["note"] False
         run_ok = make_runner(versions=v5)
         with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.run_command", side_effect=run_ok), \
              mock.patch.object(sp_push, "sp_run_command", side_effect=run_ok):
@@ -607,7 +606,7 @@ class ShotSyncPushFlowTests(unittest.TestCase):
                 **base_kwargs,
             )
             self.assertTrue(res_sub["success"])
-            self.assertFalse(res_sub["reverse_meta"]["note_applied"])
+            self.assertFalse(res_sub["applied"]["note"])
 
             res_non_note = sp_push.execute_shotsync_push_operation(
                 "execute_full_push",
@@ -616,7 +615,7 @@ class ShotSyncPushFlowTests(unittest.TestCase):
                 **base_kwargs,
             )
             self.assertTrue(res_non_note["success"])
-            self.assertFalse(res_non_note["reverse_meta"]["note_applied"])
+            self.assertFalse(res_non_note["applied"]["note"])
 
             res_with_note = sp_push.execute_shotsync_push_operation(
                 "execute_full_push",
@@ -625,7 +624,7 @@ class ShotSyncPushFlowTests(unittest.TestCase):
                 **base_kwargs,
             )
             self.assertTrue(res_with_note["success"])
-            self.assertTrue(res_with_note["reverse_meta"]["note_applied"])
+            self.assertTrue(res_with_note["applied"]["note"])
 
     def test_version_matching_last_vN_aliases_no_cross_stream_and_code_check(self):
         self.assertEqual(sp_push._extract_version_number("PROJA_v01_101_010_comp_v007"), 7)

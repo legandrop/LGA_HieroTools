@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.68 | Lega
+  LGA_NKS_Flow_CreateShot v1.69 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.69: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.68: Los textos de la ventana ya no nombran a Flow.
   v1.67: resolve_reviewer_ids() busca con LGA_NKS_Flow_People: solo vale si el
          nombre coincide y es uno solo, nunca una cuenta deshabilitada.
@@ -246,7 +247,6 @@ from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
     not_written_message,
     resolve_clips_backend,
 )
-from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_ClientVendorAccess import (
     VendorAccessError,
@@ -2858,7 +2858,7 @@ class CreateShotWorker(QRunnable):
         self.signals = WorkerSignals()
 
     def _process_single_clip(
-        self, sg_manager, clip_info, index, total_clips, approved_keys, use_shotsync
+        self, sg_manager, clip_info, index, total_clips, approved_keys
     ):
         """Procesa un clip de la tanda aislando excepciones para no cortar los siguientes."""
         try:
@@ -2882,62 +2882,6 @@ class CreateShotWorker(QRunnable):
             )
 
             create_result = sg_manager.last_create_result or {}
-            if use_shotsync and shot and was_created:
-                seq_name = (
-                    extract_sequence_name_from_path(clip_info.get("file_path"))
-                    if clip_info.get("file_path")
-                    else None
-                ) or clip_config.get("sequence_name") or ""
-                created_names = {
-                    str(t.get("content") or "").strip().lower()
-                    for t in (tasks or [])
-                    if isinstance(t, dict) and t.get("content")
-                }
-                step_by_name = {
-                    cfg["name"]: cfg["pipeline_step"] for cfg in AVAILABLE_TASKS
-                }
-                rev_tasks = []
-                for t_name, t_cfg in (clip_config.get("tasks") or {}).items():
-                    if not isinstance(t_cfg, dict) or not t_cfg.get("enabled", False):
-                        continue
-                    if str(t_name).strip().lower() not in created_names:
-                        continue
-                    t_entry = {
-                        "name": t_name,
-                        "step_code": step_by_name.get(t_name, t_name),
-                        "status": t_cfg.get("task_status", "noread"),
-                        "estimated_days": t_cfg.get("estimated_days"),
-                        "reviewers": dict(t_cfg.get("reviewers") or {}),
-                    }
-                    if t_cfg.get("copy_description", False) and clip_config.get("description"):
-                        t_entry["description"] = str(clip_config.get("description"))
-                    rev_tasks.append(t_entry)
-                thumb_failed = bool(
-                    (create_result.get("flags") or {}).get("thumbnail_failed", False)
-                ) or any(
-                    "thumbnail" in str(err).lower()
-                    for err in (create_result.get("errors") or [])
-                )
-                has_thumb = bool(
-                    self.thumbnail_path
-                    and os.path.exists(self.thumbnail_path)
-                    and not thumb_failed
-                )
-                enqueue_reverse_flow_backup(
-                    "create_shot",
-                    {
-                        "project_name": clip_info["project_name"],
-                        "sequence_name": str(seq_name),
-                        "shot_code": clip_info["shot_code"],
-                        "description": str(clip_config.get("description") or ""),
-                        "shot_status": clip_config.get("shot_status"),
-                        "priority": 1 if clip_config.get("high_priority") else 0,
-                        "tasks": rev_tasks,
-                        "thumbnail_path": self.thumbnail_path if has_thumb else None,
-                    },
-                    temp_files=[self.thumbnail_path] if has_thumb else None,
-                )
-
             if shot and was_created and create_result.get("status") == "complete":
                 debug_print(f"Shot creado exitosamente: {shot['code']}")
                 return "complete", []
@@ -3096,7 +3040,6 @@ class CreateShotWorker(QRunnable):
                     i,
                     total_clips,
                     approved_keys,
-                    use_shotsync,
                 )
                 if outcome == "complete":
                     success_count += 1

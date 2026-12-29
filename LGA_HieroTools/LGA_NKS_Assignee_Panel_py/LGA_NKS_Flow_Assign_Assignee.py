@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.34 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.35 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.35: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.34: Los textos de la ventana ya no nombran a Flow.
   v1.33: El usuario de Flow se busca con LGA_NKS_Flow_People: solo vale si el
          nombre coincide y es uno solo, nunca una cuenta deshabilitada.
@@ -84,7 +85,6 @@ except ImportError:
 
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_shotsync_backend
-from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
@@ -1023,18 +1023,6 @@ class AssignSelectedTasksWorker(QRunnable):
                         task["id"], current_assignees, user
                     )
                     if not success:
-                        if assigned_task_names or project_assigned:
-                            enqueue_reverse_flow_backup(
-                                "assign_assignee",
-                                {
-                                    "project_name": self.project_name,
-                                    "shot_code": self.shot_name,
-                                    "user_email": user.get("email") or "",
-                                    "user_login": user.get("login") or "",
-                                    "user_name": user.get("name") or self.user_name,
-                                    "task_names": list(assigned_task_names),
-                                },
-                            )
                         remaining_names = [
                             t["name"] for t in self.tasks[idx + 1:]
                         ]
@@ -1069,17 +1057,6 @@ class AssignSelectedTasksWorker(QRunnable):
                         ),
                     )
                     if saga["status"] != "complete":
-                        enqueue_reverse_flow_backup(
-                            "assign_assignee",
-                            {
-                                "project_name": self.project_name,
-                                "shot_code": self.shot_name,
-                                "user_email": user.get("email") or "",
-                                "user_login": user.get("login") or "",
-                                "user_name": user.get("name") or self.user_name,
-                                "task_names": list(assigned_task_names),
-                            },
-                        )
                         remaining_names = [
                             t["name"] for t in self.tasks[idx + 1:]
                         ]
@@ -1097,19 +1074,6 @@ class AssignSelectedTasksWorker(QRunnable):
                             partial_msg += f" | Sin procesar: {', '.join(remaining_names)}"
                         self.signals.finished.emit(False, partial_msg)
                         return
-
-                if assigned_task_names or project_assigned:
-                    enqueue_reverse_flow_backup(
-                        "assign_assignee",
-                        {
-                            "project_name": self.project_name,
-                            "shot_code": self.shot_name,
-                            "user_email": user.get("email") or "",
-                            "user_login": user.get("login") or "",
-                            "user_name": user.get("name") or self.user_name,
-                            "task_names": list(assigned_task_names),
-                        },
-                    )
 
                 tasks_list = ", ".join(task["name"] for task in self.tasks)
                 success_message = (

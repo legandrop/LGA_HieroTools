@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.30 | Lega
+  LGA_NKS_Flow_Push v4.31 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.31: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v4.30: Ofrecer solo la task se decide por error_code y no por el texto del
          error. Los avisos pasan a Push Status.
   v4.29: En client cada clip se pushea con la app que tiene su proyecto: la
@@ -249,7 +250,6 @@ from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
     resolve_clip_backend,
     write_blocker,
 )
-from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     get_status_translation,
@@ -2578,20 +2578,6 @@ class Worker(QRunnable):
                         },
                         temp_files=all_push_imgs if all_push_imgs else None,
                     )
-                elif is_shotsync_backend():
-                    reverse_meta = result.get("reverse_meta")
-                    if isinstance(reverse_meta, dict):
-                        all_push_imgs = list(self.review_images or []) + list(
-                            self.extra_images or []
-                        )
-                        rev_payload = dict(reverse_meta)
-                        rev_payload["review_images"] = list(self.review_images or [])
-                        rev_payload["extra_images"] = list(self.extra_images or [])
-                        enqueue_reverse_flow_backup(
-                            "push",
-                            rev_payload,
-                            temp_files=all_push_imgs if all_push_imgs else None,
-                        )
                 # Verificar si hay información sobre imágenes adjuntadas en el resultado
                 if "images_attached" in result:
                     images_attached = result["images_attached"]

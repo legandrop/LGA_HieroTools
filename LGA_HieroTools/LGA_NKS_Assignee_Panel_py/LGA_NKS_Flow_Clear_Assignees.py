@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Clear_Assignees v1.32 | Lega
+  LGA_NKS_Flow_Clear_Assignees v1.33 | Lega
 
   Elimina los asignados de una tarea en ShotGrid (Flow) a partir del base_name
 
+  v1.33: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync. Si entre
+         elegir las tasks y borrar cambia el contexto studio | client, no escribe:
+         los ids son de otro servidor.
   v1.32: Los textos de la ventana ya no nombran a Flow.
   v1.31: En modo ShotSync, ante un error a mitad de varias tasks detalla
          que tasks ya quedaron limpiadas y cuales quedaron sin procesar.
@@ -75,8 +78,8 @@ except ImportError:
     shotgun_api3 = None
 
 from SecureConfig_Reader import get_flow_credentials
+from LGA_NKS_Shared.LGA_NKS_AssignmentSaga import ContextChangedError, load_in_stable_context
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
-from LGA_NKS_Shared.LGA_NKS_Flow_ReverseBackup import enqueue_reverse_flow_backup
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
     ShotSyncCliError,
     find_shot_and_tasks as sp_find_shot_and_tasks,
@@ -678,9 +681,10 @@ class ShotTaskDiscoveryWorker(QRunnable):
             shot_code = extract_shot_code(self.base_name)
             default_task = normalize_task_name(extract_task_name(self.base_name)) or DEFAULT_TASK_NAME
 
+            operation_mode = get_context_mode()
             if is_shotsync_backend():
                 project, shot, tasks, _inspect = sp_find_shot_and_tasks(
-                    project_name, shot_code, context=get_context_mode()
+                    project_name, shot_code, context=operation_mode
                 )
                 if not project:
                     self.signals.error.emit(
@@ -696,6 +700,7 @@ class ShotTaskDiscoveryWorker(QRunnable):
                             "shot_exists": False,
                             "tasks": [],
                             "default_task": default_task,
+                            "context_mode": operation_mode,
                         }
                     )
                     return
@@ -707,6 +712,7 @@ class ShotTaskDiscoveryWorker(QRunnable):
                         "shot_exists": True,
                         "tasks": prepare_tasks_for_selection(tasks),
                         "default_task": default_task,
+                        "context_mode": operation_mode,
                     }
                 )
                 return
@@ -739,6 +745,7 @@ class ShotTaskDiscoveryWorker(QRunnable):
                     "shot_exists": False,
                     "tasks": [],
                     "default_task": default_task,
+                    "context_mode": operation_mode,
                 }
                 self.signals.ready.emit(payload)
                 return
@@ -751,6 +758,7 @@ class ShotTaskDiscoveryWorker(QRunnable):
                 "shot_exists": True,
                 "tasks": prepare_tasks_for_selection(tasks),
                 "default_task": default_task,
+                "context_mode": operation_mode,
             }
             self.signals.ready.emit(payload)
         except Exception as exc:
@@ -765,11 +773,12 @@ class ClearSignals(QObject):
 
 
 class ClearSelectedTasksWorker(QRunnable):
-    def __init__(self, project_name, shot_name, tasks):
+    def __init__(self, project_name, shot_name, tasks, context_mode):
         super(ClearSelectedTasksWorker, self).__init__()
         self.project_name = project_name
         self.shot_name = shot_name
         self.tasks = tasks
+        self.context_mode = context_mode
         self.signals = ClearSignals()
 
     @Slot()
@@ -777,6 +786,10 @@ class ClearSelectedTasksWorker(QRunnable):
         try:
             if is_shotsync_backend():
                 ctx = get_context_mode()
+                if ctx != self.context_mode:
+                    raise ContextChangedError(
+                        "The Studio/Client context changed before the operation. Nothing was written."
+                    )
                 cleared_task_names = []
                 for idx, task in enumerate(self.tasks):
                     task_name = task["name"]
@@ -788,15 +801,6 @@ class ClearSelectedTasksWorker(QRunnable):
                             context=ctx,
                         )
                     except ShotSyncCliError as exc:
-                        if cleared_task_names:
-                            enqueue_reverse_flow_backup(
-                                "clear_assignees",
-                                {
-                                    "project_name": self.project_name,
-                                    "shot_code": self.shot_name,
-                                    "task_names": list(cleared_task_names),
-                                },
-                            )
                         remaining_names = [
                             t["name"] for t in self.tasks[idx + 1:]
                         ]
@@ -814,23 +818,17 @@ class ClearSelectedTasksWorker(QRunnable):
                     cleared_task_names.append(task_name)
                     self.update_local_database(self.project_name, self.shot_name, task_name)
 
-                if cleared_task_names:
-                    enqueue_reverse_flow_backup(
-                        "clear_assignees",
-                        {
-                            "project_name": self.project_name,
-                            "shot_code": self.shot_name,
-                            "task_names": list(cleared_task_names),
-                        },
-                    )
-
                 tasks_list = ", ".join(task["name"] for task in self.tasks)
                 self.signals.finished.emit(
                     True, f"Asignados eliminados de {self.shot_name}/{tasks_list}"
                 )
                 return
 
-            sg_url, sg_login, sg_password = get_flow_credentials_secure()
+            _, credentials = load_in_stable_context(
+                get_context_mode, get_flow_credentials_secure,
+                expected_mode=self.context_mode,
+            )
+            sg_url, sg_login, sg_password = credentials
             if not all([sg_url, sg_login, sg_password]):
                 self.signals.error.emit(
                     "No se pudieron obtener las credenciales de Flow desde SecureConfig."
@@ -865,6 +863,8 @@ class ClearSelectedTasksWorker(QRunnable):
                 True, f"Asignados eliminados de {self.shot_name}/{tasks_list}"
             )
 
+        except ContextChangedError as exc:
+            self.signals.error.emit(str(exc))
         except Exception as exc:
             debug_print(f"Error en ClearSelectedTasksWorker: {exc}")
             self.signals.error.emit(f"Error al limpiar asignados: {exc}")
@@ -971,7 +971,7 @@ def clear_task_assignees_from_base_name(base_name, file_path=None):
             )
             _status_window.set_close_enabled(False)
             worker = ClearSelectedTasksWorker(
-                payload["project_name"], shot_name, selected_tasks
+                payload["project_name"], shot_name, selected_tasks, payload["context_mode"]
             )
             worker.signals.task_started.connect(
                 lambda task_name, window=_status_window, shot=shot_name: window.update_shot_info(
