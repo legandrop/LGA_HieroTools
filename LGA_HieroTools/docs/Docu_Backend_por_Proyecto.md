@@ -13,19 +13,35 @@ claves, el servidor y el aviso a la app salen siempre de una única elección, h
 por proyecto. Hasta la v4.031 client usaba siempre PipeSync, y un proyecto de ShotSync
 no se veía.
 
-En studio la app es una sola para todos los proyectos: ShotSync, salvo que la persona elija
-la otra en el Projects Panel o que ShotSync no se pueda poner al día. Ver
-[Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
+En studio la app es siempre ShotSync. Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
 
 ## La regla
 
-La aplica `resolve_project_backend()`, y es la misma que usa FileManagerS3:
+En client todo proyecto es de **ShotSync**, salvo los que siguen en Flow. Esa excepción se
+decide en una sola función, `stays_in_flow()`, y la aplica `resolve_project_backend()`:
 
-1. Si en la PC hay una sola de las dos apps client, es ésa.
-2. Si están las dos, la que tiene el proyecto en su base local.
-3. Si está en las dos o en ninguna, la única que le tiene un bucket cargado
-   (`Wasabi.ProjectBucketOverrides` del perfil).
-4. Si no se puede saber, **no se escribe nada y se avisa** con el motivo.
+| Qué se sabe del proyecto | Qué se hace |
+|---|---|
+| Está en la base de PipeSync Client de esta PC | Flow |
+| La base de PipeSync Client no está o no se puede leer, y su perfil le tiene un bucket cargado (`Wasabi.ProjectBucketOverrides`) | Flow. Si la app se desinstaló, se avisa que hace falta |
+| Está en ShotSync, o ShotSync le tiene un bucket cargado | ShotSync |
+| Está en las dos bases | No se escribe. Sólo si ShotSync es la única con su bucket, es de ShotSync |
+| No está en ninguna | No se escribe. Un Pull primero pone al día ShotSync y vuelve a mirar |
+| Es de ShotSync y falta ShotSync, o necesita la 1.12 | No se escribe y se avisa |
+
+**Nunca se pasa a la otra app.** Hasta la v4.035, en una PC con una sola de las dos, todo iba a
+esa: un proyecto de ShotSync podía terminar en Flow, y uno de Flow en ShotSync.
+
+**Por qué la base de PipeSync Client y no una lista de nombres.** El repo es público y no puede
+nombrar proyectos. Esa app entra al sitio de Flow del cliente, que es otro que el del estudio, y
+su base trae sólo lo que hay ahí. Hay un límite: en una PC que nunca tuvo PipeSync Client no hay
+cómo saber que un proyecto sigue en Flow. Mientras no esté en ShotSync no se escribe, y el aviso
+dice que puede faltar PipeSync Client.
+
+Cuando termine el último proyecto que sigue en Flow, `stays_in_flow()` devuelve `False` y se va
+con el código que cuelga de ella.
+
+FileManagerS3 tiene su propia copia de la regla (`ClientProjectRouter`): se cambian juntas.
 
 PipeSync Client se busca en el registro compartido (`%APPDATA%/LGA/PipeSyncClient.json`,
 campos `executable` e `installPath`) y después en su carpeta de instalación.
@@ -79,8 +95,6 @@ Lo que hay que saber para tocarlo:
   `self.project_backend` y su `run()` lleva `@in_project_scope`.
 - **La elección se hace una vez y viaja** (en el worker, en `clip_info`). Si se
   volviera a elegir a mitad de camino, un sync en el medio podría cambiarla.
-- **También vale en studio.** Ahí la app puede cambiar con una operación en curso: por el
-  botón del Projects Panel, o sola si ShotSync no se pudo poner al día.
 - **El módulo está cargado dos veces** (`LGA_NKS_ProjectBackend` y
   `LGA_NKS_Shared.LGA_NKS_ProjectBackend`). El alcance y la memoria viven en un lugar
   único del proceso (`_STATE_NAME`, en `sys.modules`); con uno por copia, la mitad del
@@ -98,7 +112,7 @@ Son tres frenos, y cada uno alcanza por sí solo:
 
 1. La tool elige la app al empezar. Si no se sabe, avisa y no arranca.
 2. `write_blocker()`, en los puntos por donde sale todo (`call_flow_connector()` y
-   `_check_can_write()`): sin alcance y con las dos apps en la PC no sale nada. Tampoco
+   `_check_can_write()`): en client, sin alcance no sale nada. Tampoco
    si se cambió entre Studio y Client con la operación en curso.
 3. La ShotSync que contesta tiene que ser del lado pedido. Desde la 1.11 toda respuesta
    trae `context` y, si es del otro, cuenta como fallo (`wrong_side`). Hasta la 1.10 sólo
@@ -118,9 +132,9 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 
 | Tool | Qué hace |
 |---|---|
-| Flow Pull | Pone al día la base client de ShotSync y la lee. La app sale del proyecto de la mayoría de los clips del timeline |
+| Flow Pull | Pone al día la base client de ShotSync y la lee. Cada shot se compara con la base de la app de su proyecto |
 | Botones de estado (Push) | Estado de la task, estado de la versión, nota e imágenes a ShotSync. Con clips de dos apps, cada clip va a la suya |
-| Shot Info | Lee la base client de ShotSync y pide ahí los adjuntos de las notas |
+| Shot Info | Lee la base client de ShotSync y pide ahí los adjuntos de las notas. La app sale del clip del playhead |
 | Create Shot | No se puede: los planos entran por la importación del BID en ShotSync. Si el plano ya existe, abre Modify Shot |
 | Modify Shot | Estado y reviewers de las tasks (los que el usuario ve en el proyecto), prioridad y miniatura. Apagados, con el motivo a la vista: estado del plano, descripción y lista de tasks |
 | Shot Priority, Thumbnail, Reveal in Flow | Igual que siempre, contra ShotSync |
@@ -131,7 +145,6 @@ El espejo hacia ShotSync y el backup hacia Flow no corren en client.
 | Assignee Panel | Deshabilitado, igual que con PipeSync Client |
 | Import Shot | La última versión de CG sale de la base del proyecto |
 | Create v000 | No usa ninguna base |
-| Projects Panel | No muestra el botón PipeSync \| ShotSync: no hay nada que elegir |
 
 **Quién puede qué lo decide el servidor.** En client, ShotSync rechaza con 403 el estado
 del plano y crear planos o tasks, sea quien sea la persona. `not_allowed_reason()` lo dice
@@ -139,6 +152,16 @@ antes de intentarlo. Si el servidor cambia esa regla, se cambia ahí y en ningú
 
 `people.list` también está prohibido en client para quien no administra: los nombres salen
 de `project.inspect`.
+
+## Un timeline con proyectos de las dos apps
+
+- **Pull:** `TimelineData` abre la base de cada app y busca cada shot en la suya. Si la de un
+  proyecto no se puede leer, el Pull corre con los demás y la ventana dice cuántos shots quedaron
+  afuera y por qué. También nombra los shots que no están en la base. Con shots sin leer no se
+  tocan los markers de keyshot: rehacerlos les sacaría los que ya tienen.
+- **Shot Info:** `HieroOperations.load()` elige la app por el clip que muestra. La ventana que se
+  recarga sola (`LGA_NKS_ShotInfoOnReview`) cambia de base si el shot nuevo es de la otra.
+- **Antes del Pull** se pone al día ShotSync si algún proyecto del timeline la usa.
 
 ## Trampas
 
@@ -170,14 +193,14 @@ de `project.inspect`.
 
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py`:
   `resolve_project_backend()`, `resolve_clip_backend()`, `resolve_clips_backend()`,
-  `resolve_timeline_backend()`, `project_scope()`, `in_project_scope()`,
+  `resolve_timeline_targets()`, `stays_in_flow()`, `project_scope()`, `in_project_scope()`,
   `current_target()`, `scoped_backend()`, `client_backend()`, `client_apps()`, `client_db_path()`,
   `both_client_apps_present()`, `write_blocker()`, `by_project()`,
   `not_allowed_reason()`, `not_written_message()`, `shotsync_projects()`,
   `_build_shotsync()`, `_pick_shotsync()`, `_replaces_client_edition()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_project_backend`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`: `get_backend_mode()`,
-  `get_configured_backend_mode()`, `get_pipesync_profile_folder()`.
+  `get_backend_label()` (la app), `get_server_label()` (el servidor), `get_pipesync_profile_folder()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`: `get_pipesync_db_path()`,
   `get_alt_work_root()`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ShotSyncCli.py`: `find_shotsync_binary()`,
@@ -196,8 +219,9 @@ de `project.inspect`.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_ShotSync_Push.py`:
   `execute_shotsync_push_operation()`.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py`: `FPT_Hiero()`,
-  `_run_pull()`.
+  `TimelineData`, `_open_local_data()`, `_run_pull()`.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py`: `main()`,
+  `HieroOperations.load()`, `HieroOperations.open_data()`,
   `_format_friendly_date()`.
 - `LGA_HieroTools/LGA_NKS_Flow_S3_Panel_py/`: `LGA_NKS_Flow_CreateShot.py`
   (`ShotConfigDialog.disable_not_allowed()`), `LGA_NKS_Flow_ModifyShot.py`

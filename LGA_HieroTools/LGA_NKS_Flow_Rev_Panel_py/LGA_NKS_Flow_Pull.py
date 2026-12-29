@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.95 | Lega
+  LGA_NKS_Flow_Pull v3.96 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.96: Cada shot se compara con la base de la app de su proyecto (TimelineData).
+         Los que no se pudieron leer o no estan en la base se dicen en la ventana.
   v3.95: La ventana de resultados y los carteles dicen de cuando son los datos si
          la base local no se pudo poner al dia (set_data_note).
   v3.94: En client el Pull corre con la app que tiene el proyecto del
@@ -747,7 +749,12 @@ from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode
 from LGA_NKS_Shared.LGA_NKS_LocalSync import data_note
-from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope, resolve_timeline_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    project_key,
+    project_scope,
+    resolve_project_backend,
+    resolve_timeline_targets,
+)
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     PERSONAL_REVIEW_CODES,
     get_personal_review_colors,
@@ -1389,6 +1396,151 @@ class ShotGridManager:
             self.conn.close()
 
 
+class TimelineData:
+    """La base de cada proyecto del timeline, con la forma de un ShotGridManager.
+
+    En client conviven proyectos de ShotSync y de PipeSync Client. Cada shot se busca
+    en la base de la app de SU proyecto, y lo que no se pudo leer queda anotado en
+    `unread` para decirlo en los resultados.
+    """
+
+    def __init__(self, targets):
+        self._managers = {}  # backend -> ShotGridManager, o el motivo si no se pudo abrir
+        self._targets = {}  # proyecto -> eleccion: es la misma durante todo el Pull
+        self.unread = {}  # motivo -> shots que quedaron afuera
+        self.main = None  # la eleccion del proyecto con mas clips que se pudo leer
+        self.reasons = []  # por que no se pudo leer cada uno de los otros
+        for target in targets:
+            self._targets[target.project] = target
+            reason = self._open(target)
+            if not reason and self.main is None:
+                self.main = target
+            elif reason and reason not in self.reasons:
+                self.reasons.append(reason)
+        first = self._first()
+        self.task_status_dict = first.task_status_dict if first else {}
+        self.app_label = " / ".join(m.app_label for m in self._open_managers())
+
+    def _open_managers(self):
+        return [m for m in self._managers.values() if not isinstance(m, str)]
+
+    def _first(self):
+        managers = self._open_managers()
+        return managers[0] if managers else None
+
+    def _open(self, target):
+        """Abre la base de esa app si hace falta. Devuelve el motivo si no se puede."""
+        if not target.certain:
+            return target.reason
+        if target.backend not in self._managers:
+            with project_scope(target):
+                self._managers[target.backend] = _open_local_data()
+        found = self._managers[target.backend]
+        return found if isinstance(found, str) else ""
+
+    def _target_of(self, project_name):
+        if self.main is not None and self.main.mode != "client":
+            return self.main
+        key = project_key(project_name)
+        if key not in self._targets:
+            self._targets[key] = resolve_project_backend(key)
+        return self._targets[key]
+
+    def find_shot(self, project_name, shot_code):
+        target = self._target_of(project_name)
+        reason = self._open(target)
+        if reason:
+            shots = self.unread.setdefault(reason, [])
+            if shot_code not in shots:
+                shots.append(shot_code)
+            return None
+        return self._managers[target.backend].find_shot(project_name, shot_code)
+
+    def is_unread(self, project_name):
+        """True si la base de ese proyecto no se pudo leer."""
+        return bool(self._open(self._target_of(project_name)))
+
+    def find_task(self, shot, task_name):
+        return self._first().find_task(shot, task_name)
+
+    def find_highest_version_for_task(self, *args, **kwargs):
+        return self._first().find_highest_version_for_task(*args, **kwargs)
+
+    def project_exists(self, project_name):
+        target = self._target_of(project_name)
+        if self._open(target):
+            return None
+        return self._managers[target.backend].project_exists(project_name)
+
+    def app_label_of(self, project_name):
+        """La app que hay que abrir para ese proyecto."""
+        return get_backend_label(self._target_of(project_name).backend)
+
+    def stats_db_paths(self):
+        """Las pipesync_stats.db de las apps que se estan leyendo."""
+        return [
+            os.path.join(os.path.dirname(m.db_path), "pipesync_stats.db")
+            for m in self._open_managers()
+        ]
+
+    def data_note(self):
+        """Si alguna de las bases que se leen no esta al dia, de cuando es y por que."""
+        notes = []
+        for backend, manager in self._managers.items():
+            if isinstance(manager, str):
+                continue
+            target = next(t for t in self._targets.values() if t.backend == backend and t.certain)
+            note = data_note(target)
+            if note:
+                notes.append(note)
+        return " ".join(notes)
+
+    def unread_note(self):
+        """Los shots que quedaron afuera porque no se pudo leer su proyecto, o ""."""
+        return "\n".join(
+            "%d shot%s not read: %s" % (len(shots), "" if len(shots) == 1 else "s", reason)
+            for reason, shots in self.unread.items()
+        )
+
+    def missing_note(self, not_found, max_names=8):
+        """Los shots que no estan en la base de su app, o "". Solo en client.
+
+        Con un timeline de varios proyectos, los que si estan tapaban a los que no.
+        """
+        if self.main is None or self.main.mode != "client" or not not_found:
+            return ""
+        names = list(dict.fromkeys(shot for _project, shot in not_found))
+        listed = ", ".join(names[:max_names])
+        if len(names) > max_names:
+            listed += " and %d more" % (len(names) - max_names)
+        return "Not found in %s: %s." % (self.app_label, listed)
+
+    def close(self):
+        for manager in self._open_managers():
+            manager.close()
+
+
+def _open_local_data():
+    """El ShotGridManager de la app del alcance, o el texto de por que no se puede leer."""
+    is_valid, error_text, _state = validate_pull_preflight()
+    if not is_valid:
+        debug_print(f"Preflight Pull falló:\n{error_text}")
+        return error_text
+    app_label = get_backend_label()
+    db_path = get_pipesync_db_path("pipesync.db")
+    if not os.path.exists(db_path):
+        debug_print(f"DB file not found at path: {db_path}")
+        return f"{app_label} has no data on this computer yet. Open {app_label} and sync."
+    manager = ShotGridManager(db_path)
+    # La DB puede existir pero estar vacia (sin sincronizar). Avisar claramente en
+    # vez de mostrar "No changes detected" mas adelante.
+    if manager.count_projects() == 0:
+        debug_print(f"DB de {app_label} vacia (0 proyectos) en: {db_path}")
+        manager.close()
+        return f"{app_label} has no projects on this computer yet. Open {app_label} and sync."
+    return manager
+
+
 # ── Persistencia de los checkboxes de la ventana ──────────────────────────────
 # Mismo enfoque que la Transcode Queue del Import Shot: se guarda el estado de
 # cada checkbox en un INI bajo %APPDATA%/LGA/HieroTools, para que persista entre
@@ -1779,7 +1931,7 @@ def _resolve_shot_for_keyshot(file_path):
     return project_name, shot_code
 
 
-def pintar_markers_keyshot():
+def pintar_markers_keyshot(stats_db_paths):
     """Reconstruye los markers rojos de keyshot del timeline activo.
 
     Corre en CADA Pull, haya cambios o no, sobre el timeline entero (no solo
@@ -1803,7 +1955,7 @@ def pintar_markers_keyshot():
 
         keyshot_markers.rebuild_keyshot_markers(
             hiero.ui.activeSequence(),
-            get_pipesync_db_path("pipesync_stats.db"),
+            stats_db_paths,
             _resolve_shot_for_keyshot,
             log=debug_print,
             undo=False,
@@ -1820,8 +1972,8 @@ def _shots_not_found_message(not_found, sg_manager, max_names=8):
     """Texto del cartel cuando ningun shot del timeline esta en la DB.
 
     Distingue los dos motivos, porque se arreglan distinto: si el proyecto no
-    esta en la DB falta sincronizar PipeSync; si esta, el nombre que se leyo del
-    archivo no coincide con Flow, y sincronizar no cambia nada. Por eso muestra
+    esta en la DB falta sincronizar su app; si esta, el nombre que se leyo del
+    archivo no coincide, y sincronizar no cambia nada. Por eso muestra
     los nombres que se buscaron.
     """
     projects = sorted({project for project, _shot in not_found if project})
@@ -1835,18 +1987,18 @@ def _shots_not_found_message(not_found, sg_manager, max_names=8):
             missing.append(project)
 
     text = (
-        f"None of the {len(not_found)} timeline shot(s) were found in the "
-        f"{sg_manager.app_label} database.\n\n"
+        f"None of the {len(not_found)} timeline shot(s) were found in "
+        f"{sg_manager.app_label}.\n\n"
     )
     if missing:
+        apps = " and ".join(sorted({sg_manager.app_label_of(name) for name in missing}))
         return text + (
-            f"Project {', '.join(missing)} is not in the database for this "
-            f"context. Open {sg_manager.app_label} and sync."
+            f"Project {', '.join(missing)} is not on this computer yet. "
+            f"Open {apps} and sync."
         )
     if missing is None:
         return text + (
-            "The database may not be synced for this context, or the "
-            "project/shot names may not match Flow."
+            "The local data may not be synced, or the project/shot names may not match."
         )
 
     names = [shot for _project, shot in not_found]
@@ -1854,8 +2006,8 @@ def _shots_not_found_message(not_found, sg_manager, max_names=8):
     if len(names) > max_names:
         listed += f"\n  …and {len(names) - max_names} more"
     return text + (
-        "The project is in the database, so this is not a sync problem: the "
-        "shot names read from the files don't match Flow.\n\n"
+        "The project is there, so this is not a sync problem: the shot names "
+        "read from the files don't match.\n\n"
         f"Searched for:\n{listed}"
     )
 
@@ -2150,7 +2302,7 @@ class GUI_Table(QtWidgets.QDialog):
         # Keyshots, leidos al agregar la primera fila. La base se elige aca: la
         # ventana sigue abierta despues del Pull.
         self._keyshot_set = None
-        self._stats_db_path = get_pipesync_db_path("pipesync_stats.db")
+        self._stats_db_paths = sg_manager.stats_db_paths()
         self.initUI()
         register_flow_pull_window(self)
         self.last_selected_index = (
@@ -2185,6 +2337,16 @@ class GUI_Table(QtWidgets.QDialog):
             changes_exist = self.hiero_ops.process_selected_clips(
                 self.table, self.sg_manager
             )
+            # Los shots de un proyecto que no se pudo leer nunca faltan en silencio.
+            unread = self.sg_manager.unread_note()
+            missing = ""
+            if self.hiero_ops.shots_found_in_db:
+                missing = self.sg_manager.missing_note(self.hiero_ops.shots_not_found_names)
+            if unread or missing:
+                debug_print(f"Shots sin leer:\n{unread}\n{missing}")
+                self.set_data_note(
+                    "\n".join(filter(None, (unread, missing, self._data_note)))
+                )
 
             # El Pull acaba de cambiar clips de version, y cada version nueva es otro
             # Clip con su propio color transform. Ver fix_colorspaces_si_proyecto_managed.
@@ -2200,7 +2362,11 @@ class GUI_Table(QtWidgets.QDialog):
             # se movio en el timeline o cambio su flag en PipeSync no es un
             # "cambio" para el Pull, y el marker igual tiene que quedar bien.
             _t_keyshot = time.perf_counter()
-            pintar_markers_keyshot()
+            if unread:
+                # Rehacerlos sin saber de esos shots les sacaria los que ya tienen.
+                debug_print("[Keyshot] Hay shots sin leer: no se tocan los markers")
+            else:
+                pintar_markers_keyshot(self.sg_manager.stats_db_paths())
             _pull_stats["keyshot_s"] = time.perf_counter() - _t_keyshot
             debug_print(f"[Handles] fin Pull: {_handles_log_text()}")
             _write_pull_history()
@@ -2262,19 +2428,18 @@ class GUI_Table(QtWidgets.QDialog):
             missing_cg = getattr(self.hiero_ops, "missing_cg_streams", [])
             if missing_cg:
                 lines = "\n".join(
-                    f"  •  {shot_code}   (ultima: {code})"
+                    f"  •  {shot_code}   (latest: {code})"
                     for shot_code, code in missing_cg
                 )
                 show_warning(
                     self,
-                    "Shots con CG sin clip en el timeline",
+                    "CG Shots Without a Clip",
                     (
-                        "Estos shots tienen la task CG con versiones en la DB de "
-                        "PipeSync, pero no tienen ningun clip en un track "
-                        f"{TRACK_cg_EXR} del timeline:\n\n"
+                        "These shots have published CG versions but no clip in a "
+                        f"{TRACK_cg_EXR} track of the timeline:\n\n"
                         f"{lines}\n\n"
-                        f"Importa la ultima version a un track {TRACK_cg_EXR} para "
-                        "poder verla y pullearla."
+                        f"Import the latest version to a {TRACK_cg_EXR} track to see it "
+                        "and pull it."
                     ),
                 )
 
@@ -2765,7 +2930,7 @@ class GUI_Table(QtWidgets.QDialog):
             try:
                 import LGA_NKS_Shared.LGA_NKS_KeyshotMarkers as keyshot_markers
 
-                found = keyshot_markers.load_keyshot_shots(self._stats_db_path)
+                found = keyshot_markers.load_keyshot_shots(self._stats_db_paths)
                 self._keyshot_set = found or set()
                 debug_print(f"[Keyshot] {len(self._keyshot_set)} shots keyshot en la DB")
             except Exception as e:
@@ -4155,6 +4320,8 @@ class HieroOperations:
                                 f"Tasks disponibles en el shot: {[t['task_type'] for t in shot['tasks']]}"
                             )
                             pass
+                    elif sg_manager.is_unread(project_name):
+                        debug_print(f"Shot '{shot_code}' sin leer: '{project_name}'")
                     else:
                         self.shots_not_found += 1
                         self.shots_not_found_names.append((project_name, shot_code))
@@ -4933,64 +5100,30 @@ def FPT_Hiero(force_all_clips=False):
         force_all_clips (bool): Si es True, procesa todos los clips independientemente
                                de la selección actual.
 
-    Todo el Pull corre con la app que tiene el proyecto del timeline.
+    Cada shot se compara contra la app de su proyecto (TimelineData). Lo demas, como
+    el filtro de estados, corre con la del proyecto que mas clips tiene.
     """
-    target = resolve_timeline_backend()
-    if not target.certain:
-        show_warning(None, "Pull", target.reason)
+    data = TimelineData(resolve_timeline_targets())
+    if data.main is None:
+        data.close()
+        show_warning(None, "Pull Status", "\n\n".join(data.reasons))
         return
-    with project_scope(target):
-        _run_pull(force_all_clips, data_note(target))
+    with project_scope(data.main):
+        _run_pull(force_all_clips, data)
 
 
-def _run_pull(force_all_clips, note=""):
+def _run_pull(force_all_clips, data):
     global app, window, hiero_ops, script_start_time
     # Reiniciar el tiempo de inicio para cada ejecución del pull
     script_start_time = time.time()
     debug_print("Iniciando ejecución del pull...")
     debug_print(f"[Handles] inicio Pull: {_handles_log_text()}")
     _pull_stats_reset(force_all_clips)
-    is_valid, error_text, _state = validate_pull_preflight()
-    if not is_valid:
-        debug_print(f"Preflight Pull falló:\n{error_text}")
-        show_warning(None, f"{get_backend_label()} no configurado", error_text)
-        return
-
-    db_path = get_pipesync_db_path("pipesync.db")
-    if not os.path.exists(db_path):
-        debug_print(f"DB file not found at path: {db_path}")
-        show_warning(
-            None,
-            f"{get_backend_label()} DB no encontrada",
-            f"No se encontró la base de datos de {get_backend_label()}:\n{db_path}",
-        )
-        return
-    sg_manager = ShotGridManager(db_path)
-
-    # La DB puede existir pero estar vacia (sin sincronizar). Tipico en modo client
-    # cuando Flow no fue configurado/sincronizado. Avisar claramente en vez de
-    # mostrar "No changes detected" mas adelante.
-    project_count = sg_manager.count_projects()
-    if project_count == 0:
-        context_mode = get_context_mode()
-        debug_print(f"DB de PipeSync vacia (0 proyectos) en: {db_path}")
-        sg_manager.close()
-        show_warning(
-            None,
-            f"{get_backend_label()} sin datos",
-            (
-                f"La base de datos de {get_backend_label()} (modo '{context_mode}') esta vacia:\n"
-                f"{db_path}\n\n"
-                "No hay proyectos ni shots sincronizados, por eso el Pull no encuentra nada.\n\n"
-                f"Abri {get_backend_label()} y sincroniza para generar la cache/DB local."
-            ),
-        )
-        return
 
     app = QApplication.instance() if QApplication.instance() else QApplication(sys.argv)
     close_previous_flow_pull_windows()
-    window = GUI_Table(sg_manager)
-    window.set_data_note(note)
-    hiero_ops = HieroOperations(sg_manager, window)
+    window = GUI_Table(data)
+    window.set_data_note(data.data_note())
+    hiero_ops = HieroOperations(data, window)
     window.force_all_clips = force_all_clips
     window.set_hiero_ops(hiero_ops)

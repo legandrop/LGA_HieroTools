@@ -53,18 +53,50 @@ class UnaSolaApp(ClientPcTest):
         self.pc.install(PIPESYNC, projects=["PROJA"])
         self.assertEqual(ctx.get_backend_mode(), "pipesync")
         self.assertEqual(ctx.get_pipesync_profile_folder(), "PipeSyncClient")
-        # Aunque el proyecto no este en su base: la que manda es la unica que hay.
-        target = pb.resolve_project_backend("PROJZ")
-        self.assertEqual((target.backend, target.certain), ("pipesync", True))
+        self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
+
+    def test_otro_proyecto_nunca_va_a_flow_aunque_falte_shotsync(self):
+        self.pc.install(PIPESYNC, projects=["PROJA"], buckets={"PROJA": "proja-client"})
+        target = pb.resolve_project_backend("PROJB")
+        self.assertEqual((target.backend, target.certain), ("shotsync", False))
+        self.assertIn("PROJB needs ShotSync", target.reason)
+        with pb.project_scope(target):
+            self.assertTrue(pb.write_blocker())
+            self.assertEqual(ctx.get_pipesync_profile_folder(), "ShotSyncClient")
+
+    def test_el_que_sigue_en_flow_no_va_a_shotsync_si_falta_pipesync_client(self):
+        # Se desinstalo PipeSync Client: queda su perfil, con el bucket del proyecto.
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        self.pc.write_config(PIPESYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJA": "x"}}})
+        self.pc.refresh()
+        target = pb.resolve_project_backend("PROJA")
+        self.assertEqual((target.backend, target.certain), ("pipesync", False))
+        self.assertIn("still in Flow and needs PipeSync Client", target.reason)
+        self.assertEqual(pb.resolve_project_backend("PROJB")[2:4], ("shotsync", True))
+
+    def test_uno_desconocido_en_una_pc_solo_con_shotsync_no_se_escribe(self):
+        # Puede ser de Flow y aca no hay como saberlo.
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        target = pb.resolve_project_backend("PROJA")
+        self.assertEqual((target.backend, target.certain), ("shotsync", False))
+        self.assertIn("still in Flow, it needs PipeSync Client", target.reason)
 
     def test_shotsync_recien_instalada_sin_base_ni_registro(self):
         self.pc.install(SHOTSYNC, register=False)
         self.assertEqual(ctx.get_backend_mode(), "shotsync")
-        self.assertTrue(pb.resolve_project_backend("PROJB").certain)
+        # Un Pull primero la pone al dia: la eleccion es de ShotSync, sin escribir.
+        self.assertEqual(pb.resolve_project_backend("PROJB")[2:4], ("shotsync", False))
 
-    def test_sin_ninguna_app_responde_como_siempre(self):
-        self.assertEqual(ctx.get_backend_mode(), "pipesync")
-        self.assertEqual(ctx.get_pipesync_profile_folder(), "PipeSyncClient")
+    def test_sin_ninguna_app_no_se_escribe(self):
+        self.assertEqual(ctx.get_backend_mode(), "shotsync")
+        target = pb.resolve_project_backend("PROJA")
+        self.assertEqual((target.backend, target.certain), ("shotsync", False))
+        self.assertIn("not set up on this computer", target.reason)
+
+    def test_sin_alcance_nunca_se_escribe(self):
+        for app in (PIPESYNC, SHOTSYNC):
+            self.pc.install(app, projects=["PROJA" if app == PIPESYNC else "PROJB"])
+            self.assertIn("Could not tell which project", pb.write_blocker())
 
 
 class LasDosApps(ClientPcTest):
@@ -99,39 +131,64 @@ class LasDosApps(ClientPcTest):
     def test_si_no_esta_en_ninguna_no_se_sabe_y_no_se_escribe(self):
         target = pb.resolve_project_backend("PROJZ")
         self.assertFalse(target.certain)
-        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync on this computer", target.reason)
+        self.assertIn("PROJZ is not in ShotSync or in PipeSync Client on this computer", target.reason)
         self.assertIn("Nothing was changed", pb.not_written_message(target))
         self.assertFalse(pb.resolve_project_backend("").certain)
 
-    def test_en_las_dos_manda_la_que_le_tiene_bucket(self):
+    def test_en_las_dos_nunca_se_manda_a_flow_por_las_dudas(self):
         con = sqlite3.connect(str(self.pc.db_path(SHOTSYNC)))
         con.execute("INSERT INTO projects (project_name) VALUES ('PROJA')")
         con.commit()
         con.close()
-        self.pc.refresh()
-        self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
-        self.pc.write_config(
-            SHOTSYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJA": "otro", "PROJB": "b"}}}
-        )
-        self.pc.refresh()
-        target = pb.resolve_project_backend("PROJA")
-        self.assertFalse(target.certain)
-        self.assertIn("in both", target.reason)
+        both = {"PROJA": "otro", "PROJB": "b"}
+        for in_pipesync, in_shotsync, expected in (
+            ({"PROJA": "x"}, {}, ("shotsync", False)),
+            ({"PROJA": "x"}, both, ("shotsync", False)),
+            ({}, {}, ("shotsync", False)),
+            ({}, both, ("shotsync", True)),  # el bucket solo lo tiene ShotSync
+        ):
+            self.pc.write_config(PIPESYNC, {"Wasabi": {"ProjectBucketOverrides": in_pipesync}})
+            self.pc.write_config(SHOTSYNC, {"Wasabi": {"ProjectBucketOverrides": in_shotsync}})
+            self.pc.refresh()
+            target = pb.resolve_project_backend("PROJA")
+            self.assertEqual(target[2:4], expected)
+            if not target.certain:
+                self.assertIn("in both", target.reason)
 
-    def test_en_ninguna_manda_la_que_le_tiene_bucket(self):
-        # La regla de FileManagerS3: las dos apps tienen que decidir lo mismo.
+    def test_un_bucket_viejo_no_alcanza_para_ir_a_flow(self):
+        # La base se lee y no lo tiene: no es uno de los que siguen en Flow.
+        self.pc.write_config(PIPESYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJB": "x", "PROJC": "y"}}})
+        self.pc.refresh()
+        self.assertEqual(pb.resolve_project_backend("PROJB")[2:4], ("shotsync", True))
+        self.assertEqual(pb.resolve_project_backend("PROJC")[2:4], ("shotsync", False))
+
+    def test_la_excepcion_es_una_sola_funcion(self):
+        apps = pb.client_apps()
+        self.assertIs(pb.stays_in_flow("PROJA", apps), True)
+        self.assertIs(pb.stays_in_flow("PROJB", apps), False)
+        self.assertIs(pb.stays_in_flow("PROJZ", apps), False)
+        with mock.patch.object(pb, "stays_in_flow", lambda *_a: False):
+            self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("shotsync", False))
+
+    def test_uno_nuevo_de_shotsync_con_el_bucket_ya_cargado(self):
         self.pc.write_config(
             SHOTSYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJZ": "projz-client"}}}
         )
         self.pc.refresh()
         self.assertEqual(pb.resolve_project_backend("PROJZ")[2:4], ("shotsync", True))
-        self.pc.write_config(
-            PIPESYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJZ": "otro"}}}
-        )
+
+    def test_sin_la_base_de_pipesync_client_alcanza_con_su_bucket(self):
+        for broken in (b"esto no es una base" * 100, b""):  # ilegible, y sin su primer sync
+            self.pc.db_path(PIPESYNC).write_bytes(broken)
+            self.pc.refresh()
+            self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
+            self.assertEqual(pb.resolve_project_backend("PROJB")[2:4], ("shotsync", True))
+        self.pc.db_path(PIPESYNC).write_bytes(b"esto no es una base" * 100)
+        self.pc.write_config(PIPESYNC, {})
         self.pc.refresh()
-        target = pb.resolve_project_backend("PROJZ")
+        target = pb.resolve_project_backend("PROJA")
         self.assertFalse(target.certain)
-        self.assertIn("in both", target.reason)
+        self.assertIn("Could not read the local database of PipeSync Client", target.reason)
 
     def test_un_sync_nuevo_se_ve_sin_reiniciar(self):
         con = sqlite3.connect(str(self.pc.db_path(SHOTSYNC)))
@@ -154,10 +211,6 @@ class LasDosApps(ClientPcTest):
         self.pc.write_config(PIPESYNC, {})
         self.pc.refresh()
         self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
-        # Con un bucket cargado del lado que no se puede leer, ya no se sabe.
-        self.pc.write_config(SHOTSYNC, {"Wasabi": {"ProjectBucketOverrides": {"PROJA": "x"}}})
-        self.pc.refresh()
-        self.assertFalse(pb.resolve_project_backend("PROJA").certain)
 
     def test_shotsync_sin_su_primer_sync_no_deja_en_duda_a_los_demas(self):
         path = self.pc.db_path(SHOTSYNC)
@@ -317,7 +370,7 @@ class UnaSolaShotSync(ClientPcTest):
         self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
         target = pb.resolve_project_backend("PROJZ")
         self.assertFalse(target.certain)
-        self.assertEqual(target.reason, "PROJZ is not in PipeSync Client. " + cli.CLIENT_NEEDS_UPDATE_TEXT)
+        self.assertEqual(target.reason, "PROJZ needs ShotSync. " + cli.CLIENT_NEEDS_UPDATE_TEXT)
 
     def test_quien_trabajaba_con_la_edicion_aparte_no_pierde_su_base(self):
         self.pc.install_studio_shotsync()
@@ -349,11 +402,11 @@ class UnaSolaShotSync(ClientPcTest):
         self.assertEqual(self.folder_used(), "ShotSync")
 
     def test_shotsync_solo_de_studio_no_cuenta_como_app_client(self):
-        # Si contara, un proyecto que no esta en ninguna base quedaria en duda.
         self.pc.install(PIPESYNC, projects=["PROJA"])
         self.pc.install_studio_shotsync()
         self.assertFalse(pb.both_client_apps_present())
-        self.assertEqual(pb.resolve_project_backend("PROJZ")[2:4], ("pipesync", True))
+        self.assertEqual(pb.resolve_project_backend("PROJA")[2:4], ("pipesync", True))
+        self.assertFalse(pb.resolve_project_backend("PROJZ").certain)
 
     def test_sin_pipesync_client_la_app_es_shotsync(self):
         self.pc.install_studio_shotsync()
@@ -431,16 +484,71 @@ class ProyectosDeShotSync(ClientPcTest):
         self.assertEqual(pb.shotsync_projects(["PROJZ"]), ([], []))
 
 
+def timeline(*projects):
+    """Un timeline con un clip por nombre de `projects`, en ese orden."""
+    def item(project):
+        path = "N:/VFX-%s/010/%s_010_020/x.exr" % (project, project)
+        info = mock.Mock(filename=lambda: path)
+        return mock.Mock(**{"source.return_value.mediaSource.return_value.fileinfos.return_value": [info]})
+
+    track = mock.Mock(items=lambda: [item(project) for project in projects])
+    return mock.Mock(videoTracks=lambda: [track])
+
+
+class TimelineTargets(ClientPcTest):
+    def test_una_eleccion_por_proyecto_y_primero_el_que_mas_clips_tiene(self):
+        self.pc.install(PIPESYNC, projects=["PROJA"])
+        self.pc.install(SHOTSYNC, projects=["PROJB"])
+        found = pb.resolve_timeline_targets(timeline("PROJA", "PROJB", "PROJB", "PROJZ"))
+        self.assertEqual(
+            [(t.project, t.backend, t.certain) for t in found],
+            [("PROJB", "shotsync", True), ("PROJA", "pipesync", True), ("PROJZ", "shotsync", False)],
+        )
+
+    def test_con_una_sola_app_tambien_se_mira_el_proyecto(self):
+        self.pc.install(PIPESYNC, projects=["PROJA"])
+        self.assertEqual(
+            [t.certain for t in pb.resolve_timeline_targets(timeline("PROJA", "PROJB"))], [True, False]
+        )
+
+
 class Studio(unittest.TestCase):
-    def test_en_studio_la_eleccion_es_el_backend_configurado(self):
+    def test_en_studio_es_siempre_shotsync(self):
         with ClientPC(mode="studio") as pc:
-            pc.install(SHOTSYNC, projects=["PROJB"])
+            pc.install(PIPESYNC, projects=["PROJA"])
             pc.set_mode("studio", backend="PipeSync")
-            target = pb.resolve_project_backend("PROJB")
-            self.assertEqual(target, ("PROJB", "studio", "pipesync", True, ""))
+            for project in ("PROJA", "PROJB", ""):
+                target = pb.resolve_project_backend(project)
+                self.assertEqual(target, (project, "studio", "shotsync", True, ""))
             with pb.project_scope(target):
-                self.assertEqual(ctx.get_backend_mode(), "pipesync")
+                self.assertEqual(ctx.get_backend_mode(), "shotsync")
             self.assertEqual(pb.not_allowed_reason(target, "create_shot"), "")
+            unread = mock.Mock(videoTracks=mock.Mock(side_effect=AssertionError("lo recorrio")))
+            self.assertEqual(len(pb.resolve_timeline_targets(unread)), 1)
+
+
+class Login(ClientPcTest):
+    """El login de Prev / Next Rev y del cambio Studio/Client."""
+
+    def login(self, **profiles):
+        import LGA_NKS_Shared.LGA_NKS_ContextSwitch as switch
+
+        for folder, data in profiles.items():
+            path = self.pc.appdata / "LGA" / folder
+            path.mkdir(parents=True, exist_ok=True)
+            with mock.patch.dict("client_pc.PROFILES", {folder: folder}):
+                self.pc.write_config(folder, data)
+        return switch._read_normal_login()
+
+    def test_sale_de_shotsync_y_pipesync_queda_de_respaldo(self):
+        pipesync = {"Flow": {"Login": "Viejo@estudio.tv"}}
+        self.assertEqual(self.login(), "")
+        self.assertEqual(self.login(ShotSyncClient={"ShotSyncBackend": {"Email": "editora@cliente.tv"}}), "")
+        self.assertEqual(self.login(PipeSync=pipesync), "viejo@estudio.tv")
+        self.assertEqual(self.login(ShotSync={"Flow": {"Login": "uno@estudio.tv"}}), "uno@estudio.tv")
+        self.assertEqual(
+            self.login(ShotSync={"ShotSyncBackend": {"Email": "Dos@estudio.tv"}}), "dos@estudio.tv"
+        )
 
 
 if __name__ == "__main__":

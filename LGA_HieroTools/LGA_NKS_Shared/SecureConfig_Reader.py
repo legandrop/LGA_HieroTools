@@ -1,7 +1,10 @@
 """
 ____________________________________________________________________
 
-  SecureConfig_Reader v1.02 | Lega
+  SecureConfig_Reader v1.03 | Lega
+
+  v1.03 (2026-12-28)
+  - get_shotsync_login(): con que cuenta se entro a ShotSync en un perfil.
 
   v1.02 (2026-07-21)
   - Reemplaza byte-lock local por lectura estable con fingerprint+retry
@@ -313,6 +316,14 @@ def get_flow_login_for_profile(profile_folder):
     config = read_secure_config_for_profile(profile_folder) or {}
     flow_cfg = config.get("Flow", {}) if isinstance(config, dict) else {}
     return str(flow_cfg.get("Login", "")).strip()
+
+
+def get_shotsync_login(profile_folder):
+    """Mail con el que se entro a ShotSync en ese perfil, o "" si nunca se entro."""
+    config = read_secure_config_for_profile(profile_folder) or {}
+    email = str((config.get("ShotSyncBackend") or {}).get("Email") or "").strip()
+    # El mismo orden que usa ShotSync (SecureConfig::getRealAccountEmail).
+    return email or str((config.get("Flow") or {}).get("Login") or "").strip()
 
 
 def get_flow_credentials():

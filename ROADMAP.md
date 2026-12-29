@@ -69,8 +69,14 @@ El Projects Panel y Flow Pull ponen al dia la base de ShotSync antes de leerla
 5 min y la app cerrada, como mucho unos 10 minutos atras. Si molesta, llamar a
 `local_sync.request_update()` al abrir la ventana y refrescarla en `on_done`.
 
-### Sacar la caida a PipeSync cuando el estudio termine de migrar
+### Sacar la copia a Flow cuando el estudio termine de migrar
 
-Mientras haya gente con las dos apps, `LGA_NKS_LocalSync` lee la base de PipeSync si ShotSync no
-se puede poner al dia. Cuando nadie del estudio use PipeSync sobran `_is_ahead()`, el
-`use_pipesync` del estado, `can_choose_backend()` y el toggle PipeSync | ShotSync.
+Mientras haya artistas en PipeSync, cada accion confirmada en ShotSync se copia a Flow
+(`LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_ReverseBackup.py`, ver `Docu_ShotSync_ReverseBackup.md`).
+Cuando pase el ultimo, se van ese modulo, `LGA_NKS_ShotSync_DualWrite.py` (el espejo contrario, que ya
+no corre en ningun caso) y sus llamadas en Push, asignados, prioridad, Create, Modify y Thumbnail.
+
+### Sacar PipeSync Client cuando termine el ultimo proyecto en Flow
+
+`stays_in_flow()` de `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ProjectBackend.py` pasa a devolver `False`.
+Despues sobran las ramas `pipesync` de cada tool, `shotgun_api3` y el perfil `PipeSyncClient`.

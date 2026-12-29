@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_LocalSync v1.03 | Lega
+  LGA_NKS_LocalSync v1.04 | Lega
 
   Que la base local de ShotSync esté al día antes de leerla.
 
@@ -13,20 +13,15 @@ ____________________________________________________________________
   La regla:
     1. Si se trabaja con ShotSync y su base pasó el límite, se le pide un sync a
        ShotSync (`sync.run`), en un hilo aparte y sin abrir la app.
-    2. Si no se pudo, o tarda de más, y nadie eligió la app a mano, en studio se
-       usa la más al día de las dos bases. El Projects Panel dice cuál, de cuándo
-       es y qué hacer.
-    3. Si la persona eligió con el botón, se respeta: sólo se avisa.
+    2. Si no se pudo, o tarda de más, se sigue leyendo la última base que bajó
+       ShotSync. El Projects Panel dice de cuándo es, por qué y qué hacer. Nunca se
+       pasa a leer ni a escribir en otra app.
 
   Qué tan al día está una base sale del último sync que anotó la app adentro
   (tabla `sync_status`). La fecha del archivo no sirve: lo nuevo puede quedar
   días en el -wal, y abrir la base ya la cambia.
 
-  La lectura automática cambia de app en un único momento y en el hilo de la
-  interfaz (_apply). Las consultas de get_backend_mode() sólo miran el resultado,
-  y una operación ya empezada termina con la app con la que empezó
-  (project_scope() de LGA_NKS_ProjectBackend).
-
+  v1.04: Se va la caída a la base de PipeSync en studio, con sus avisos y botones.
   v1.03: En client, con las dos apps en la PC, el aviso sale sólo si algún proyecto
          de la lista depende de ShotSync, y lo nombra. A quien usa ShotSync también
          en studio le dice de qué lado falta ingresar. Si ShotSync es anterior a la
@@ -91,23 +86,22 @@ WAIT_SEC = 20.0
 _WAIT_AGAIN_SEC = 5.0
 _NO_ANSWER = frozenset(("network", "timeout"))
 
-# Las dos apps sincronizan cada 15 minutos: con menos de dos vueltas de
-# diferencia están igual de al día, y gana ShotSync.
-_AHEAD_SEC = 30 * 60.0
+# ShotSync sincroniza cada 15 minutos: con menos de dos vueltas, una base que no
+# se pudo actualizar no es para avisar.
+_RECENT_SEC = 30 * 60.0
 # Tras un fallo, los refrescos que no pidió nadie no insisten por este rato.
 _RETRY_SEC = 60.0
 _DB_TIMEOUT_SEC = 2.0
 
-# Lo último que se supo de las bases de un contexto. `error` es "" si la de
+# Lo último que se supo de la base de un contexto. `error` es "" si la de
 # ShotSync quedó al día; si no, el código de ShotSync (o "no_projects"), con su
-# texto en `detail`. Las horas son segundos desde 1970, o None si esa base no
+# texto en `detail`. La hora son segundos desde 1970, o None si esa base no
 # existe o no tiene proyectos.
-LocalData = namedtuple("LocalData", "context error detail shotsync_at pipesync_at")
+LocalData = namedtuple("LocalData", "context error detail shotsync_at")
 
 
 class Notice(namedtuple("Notice", "sentences actions")):
-    """El aviso para la persona. `actions` son los botones que corresponden:
-    "open_shotsync", "use_pipesync" o "use_shotsync"."""
+    """El aviso para la persona. `actions` son los botones que corresponden: "open_shotsync"."""
 
     @property
     def text(self):
@@ -132,27 +126,28 @@ _REASON_DEFAULT = "ShotSync could not be updated."
 _FIXED_IN_THE_APP = frozenset(
     ("not_signed_in", "device_pending", "app_outdated", "unknown_command", "no_projects")
 )
+# Dónde vive lo que se sabe, en sys.modules.
+_STATE_NAME = "_lga_nks_local_sync_state"
 _MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
 # Este módulo se carga con dos nombres (con y sin el paquete adelante) y Python
 # tiene dos copias: lo que se sabe vive en un único lugar del proceso.
 def _shared_state():
-    state = sys.modules.get(_ctx.LOCAL_SYNC_STATE)
+    state = sys.modules.get(_STATE_NAME)
     if state is None:
-        state = types.ModuleType(_ctx.LOCAL_SYNC_STATE)
+        state = types.ModuleType(_STATE_NAME)
         # De a un sync por contexto: el que llega segundo espera ese resultado.
         state.locks = {mode: threading.Lock() for mode in (_ctx.MODE_STUDIO, _ctx.MODE_CLIENT)}
         state.attempts = {}  # contexto -> (hora, código, texto) del último intento
         state.data = {}  # contexto -> LocalData
         state.no_answer = set()  # contextos en los que ShotSync no contestó la última vez
-        state.use_pipesync = False  # lo mira ContextProfile
         state.updating = []  # un contexto por cada sync en marcha
         state.listeners = {}  # clave -> callback(contexto)
         state.results = deque()
         state.bridge = None
         state.opened_for = None  # contexto en el que se abrió ShotSync desde el aviso
-        state = sys.modules.setdefault(_ctx.LOCAL_SYNC_STATE, state)
+        state = sys.modules.setdefault(_STATE_NAME, state)
     return state
 
 
@@ -200,20 +195,11 @@ def _is_fresh(synced_at, max_age_sec):
     return synced_at is not None and time.time() - synced_at <= max_age_sec
 
 
-def _is_ahead(one, other):
-    """True si `one` está más al día que `other` por más de dos vueltas de sync."""
-    return one is not None and (other is None or one - other > _AHEAD_SEC)
-
-
 def uses_shotsync(context=None):
-    """True si en este contexto se trabaja con ShotSync.
-
-    Sigue siendo True mientras se lee la base de PipeSync porque ShotSync no se
-    pudo poner al día: es lo que hay que seguir intentando.
-    """
+    """True si en este contexto se trabaja con ShotSync. En studio, siempre."""
     if (context or _ctx.get_context_mode()) == _ctx.MODE_CLIENT:
         return client_apps()[SHOTSYNC].installed
-    return (_ctx.get_chosen_backend() or _ctx.get_preferred_backend()) == SHOTSYNC
+    return True
 
 
 def needs_update(target, max_age_sec):
@@ -258,7 +244,7 @@ def _bring_up_to_date(context, max_age_sec, by_user, on_start):
 
 
 def _collect(context, with_shotsync, max_age_sec, by_user=False, on_start=lambda: None):
-    """Pone al día ShotSync si hace falta y mira cómo quedaron las dos bases."""
+    """Pone al día ShotSync si hace falta y mira cómo quedó su base."""
     code, detail = "", ""
     if with_shotsync:
         code, detail = _bring_up_to_date(context, max_age_sec, by_user, on_start)
@@ -271,24 +257,11 @@ def _collect(context, with_shotsync, max_age_sec, by_user=False, on_start=lambda
 
 
 def _look(context, with_shotsync, code, detail=""):
-    """Cómo están las dos bases en este momento, con lo que contestó ShotSync."""
-    shotsync_at, shotsync_projects = _read_base(
-        get_pipesync_db_path(mode=context, backend=SHOTSYNC)
-    )
-    pipesync_at, pipesync_projects = None, False
-    if context == _ctx.MODE_STUDIO:
-        pipesync_at, pipesync_projects = _read_base(
-            get_pipesync_db_path(mode=context, backend=PIPESYNC)
-        )
-    if with_shotsync and not code and not shotsync_projects:
+    """Cómo está la base en este momento, con lo que contestó ShotSync."""
+    shotsync_at, has_projects = _read_base(get_pipesync_db_path(mode=context, backend=SHOTSYNC))
+    if with_shotsync and not code and not has_projects:
         code = "no_projects"
-    return LocalData(
-        context,
-        code,
-        detail,
-        shotsync_at if shotsync_projects else None,
-        pipesync_at if pipesync_projects else None,
-    )
+    return LocalData(context, code, detail, shotsync_at if has_projects else None)
 
 
 # ---------------------------------------------------------------------------
@@ -297,20 +270,12 @@ def _look(context, with_shotsync, code, detail=""):
 
 
 def _apply(data):
-    """Toma lo que se supo. Acá, y sólo acá, cambia de app la lectura automática."""
-    before = _ctx.get_configured_backend_mode()
+    """Toma lo que se supo."""
     _state.data[data.context] = data
     if data.error in _NO_ANSWER:
         _state.no_answer.add(data.context)
     else:
         _state.no_answer.discard(data.context)
-    if data.context == _ctx.MODE_STUDIO:
-        _state.use_pipesync = bool(data.error) and _is_ahead(data.pipesync_at, data.shotsync_at)
-    after = _ctx.get_configured_backend_mode()
-    if after != before and _ctx.get_context_mode() == _ctx.MODE_STUDIO:
-        from LGA_NKS_Shared.LGA_NKS_ContextSwitch import notify_backend_change
-
-        notify_backend_change(after)
 
 
 def _tell_listeners(context):
@@ -372,8 +337,7 @@ def request_update(max_age_sec, context=None, on_done=None, on_start=None, by_us
     """Pone al día la base local sin frenar la interfaz. Se llama desde su hilo.
 
     `on_start()` corre sólo si hubo que pedir un sync. `on_done()`, una única vez:
-    cuando termina o cuando se dejó de esperar, ya con la app que corresponde
-    leer. El sync sigue y su resultado se aplica igual. `by_user` es para lo que
+    cuando termina o cuando se dejó de esperar. El sync sigue y su resultado se aplica igual. `by_user` es para lo que
     pidió la persona: insiste aunque recién haya fallado.
     """
     from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
@@ -481,51 +445,26 @@ def _unknown_sentences(projects, data, notice):
     )
 
 
-def _describe(data, backend, updating):
+def _describe(data, updating):
     """Notice de una base que no está al día, o None si no hay nada que decir."""
-    chosen = _ctx.get_chosen_backend() if data.context == _ctx.MODE_STUDIO else ""
     error = data.error
-    reason = _REASONS.get(error, _REASON_DEFAULT)
     names_side = _names_side(data.context)
+    if data.shotsync_at is None:
+        lead = "ShotSync has no %s on this computer yet." % (
+            "Client data" if names_side else "data"
+        )
+    else:
+        lead = "ShotSync data is from %s." % when_text(data.shotsync_at)
+    if updating:
+        return Notice((lead, _REASON_STILL_UPDATING), ())
+    if not error:
+        return None
+    if error == "unknown_command" and _is_fresh(data.shotsync_at, _RECENT_SEC):
+        return None  # recién cerrada: no es para avisar
+    reason = _REASONS.get(error, _REASON_DEFAULT)
     if names_side and error == "not_signed_in":
         reason = "Sign in to ShotSync on the Client side to update it."
-    actions = ["open_shotsync"] if error in _FIXED_IN_THE_APP else []
-
-    if backend == SHOTSYNC:
-        if data.shotsync_at is None:
-            lead = "ShotSync has no %s on this computer yet." % (
-                "Client data" if names_side else "data"
-            )
-        else:
-            lead = "ShotSync data is from %s." % when_text(data.shotsync_at)
-        if updating:
-            return Notice((lead, _REASON_STILL_UPDATING), ())
-        if not error:
-            return None
-        if error == "unknown_command" and _is_fresh(data.shotsync_at, _AHEAD_SEC):
-            return None  # recién cerrada: no es para avisar
-        sentences = [lead, reason]
-        if chosen and _is_ahead(data.pipesync_at, data.shotsync_at):
-            sentences.append("PipeSync has newer data, from %s." % when_text(data.pipesync_at))
-            actions.append("use_pipesync")
-        return Notice(tuple(sentences), tuple(actions))
-
-    if chosen == PIPESYNC:
-        if data.pipesync_at is None or not _is_ahead(data.shotsync_at, data.pipesync_at):
-            return None
-        return Notice(
-            (
-                "PipeSync data is from %s." % when_text(data.pipesync_at),
-                "ShotSync has newer data, from %s." % when_text(data.shotsync_at),
-            ),
-            ("use_shotsync",),
-        )
-    if error and data.pipesync_at is not None:
-        return Notice(
-            ("Using PipeSync data from %s." % when_text(data.pipesync_at), reason),
-            tuple(actions),
-        )
-    return None
+    return Notice((lead, reason), ("open_shotsync",) if error in _FIXED_IN_THE_APP else ())
 
 
 def panel_notice(context=None, projects=()):
@@ -542,7 +481,7 @@ def panel_notice(context=None, projects=()):
         # Con las dos apps cada proyecto lee la suya: el aviso es de ShotSync.
         if not uses_shotsync(context):
             return None
-        notice = _describe(data, SHOTSYNC, False)
+        notice = _describe(data, False)
         if notice is None or not client_apps()[PIPESYNC].installed:
             return notice
         from_shotsync, unknown = shotsync_projects(projects)
@@ -553,23 +492,21 @@ def panel_notice(context=None, projects=()):
         if not unknown or data.shotsync_at is not None or data.error == "no_projects":
             return None
         return notice._replace(sentences=_unknown_sentences(unknown, data, notice))
-    return _describe(data, _ctx.get_configured_backend_mode(), False)
+    return _describe(data, False)
 
 
 def data_note(target):
     """Una línea para los resultados de un Pull si comparó contra datos viejos, o ""."""
-    data = _state.data.get(target.mode) or LocalData(target.mode, "", "", None, None)
-    updating = False
-    if target.backend == SHOTSYNC:
-        try:
-            synced_at = _read_base(get_pipesync_db_path(mode=target.mode, backend=SHOTSYNC))[0]
-        except sqlite3.Error:
-            return ""
-        if _is_fresh(synced_at, PULL_MAX_AGE_SEC):
-            return ""
-        data = data._replace(shotsync_at=synced_at)
-        updating = is_updating(target.mode)
-    notice = _describe(data, target.backend, updating)
+    if target.backend != SHOTSYNC:
+        return ""
+    data = _state.data.get(target.mode) or LocalData(target.mode, "", "", None)
+    try:
+        synced_at = _read_base(get_pipesync_db_path(mode=target.mode, backend=SHOTSYNC))[0]
+    except sqlite3.Error:
+        return ""
+    if _is_fresh(synced_at, PULL_MAX_AGE_SEC):
+        return ""
+    notice = _describe(data._replace(shotsync_at=synced_at), is_updating(target.mode))
     return notice.text if notice is not None else ""
 
 

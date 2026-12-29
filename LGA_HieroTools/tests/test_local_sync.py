@@ -19,9 +19,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import studio_pc
 from client_pc import ClientPC
-from studio_pc import DAY, MINUTE, PIPESYNC, SHOTSYNC, StudioPC, ctx, local_sync, write_base
+from studio_pc import DAY, MINUTE, SHOTSYNC, StudioPC, ctx, local_sync, write_base
 
 from LGA_NKS_Shared import LGA_NKS_ProjectBackend as project_backend
+from LGA_NKS_Shared import LGA_NKS_ShotSyncCli as shotsync_cli
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 
 ERRORS = (
@@ -30,21 +31,40 @@ ERRORS = (
 )
 
 
-class AutomaticChoiceTests(unittest.TestCase):
-    """Nadie eligió la app a mano."""
+class StudioTests(unittest.TestCase):
+    """En studio se trabaja siempre con ShotSync. Si algo falla se avisa, y nada más."""
 
-    def test_shotsync_vieja_y_sin_sesion_se_lee_pipesync_y_se_avisa(self):
+    def assert_only_shotsync(self, pc):
+        """Lectura, claves y escritura: todo de ShotSync."""
+        self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
+        self.assertEqual(ctx.get_pipesync_profile_folder(), "ShotSync")
+        self.assertEqual(get_pipesync_db_path(), str(pc.shotsync_db))
+        target = project_backend.resolve_project_backend("PROJA")
+        self.assertEqual((target.backend, target.certain), (SHOTSYNC, True))
+        with project_backend.project_scope(target):
+            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
+
+    def test_con_cualquier_falla_se_sigue_en_shotsync_y_se_avisa(self):
+        # PipeSync está instalada y mucho más al día: es el caso en que antes se cambiaba.
+        for code in ERRORS:
+            with self.subTest(code=code), StudioPC(pipesync=1 * MINUTE, shotsync=10 * DAY) as pc:
+                pc.cli.answer = code
+                pc.refresh()
+                self.assert_only_shotsync(pc)
+                notice = local_sync.panel_notice()
+                self.assertIn("ShotSync data is from", notice.text)
+                self.assertNotIn("PipeSync", notice.text)
+                self.assertIn(notice.actions, ((), ("open_shotsync",)))
+
+    def test_sin_sesion_se_ofrece_abrir_shotsync(self):
         with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
             pc.cli.answer = "not_signed_in"
             pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-            self.assertEqual(get_pipesync_db_path(), str(pc.pipesync_db))
             notice = local_sync.panel_notice()
-            self.assertIn("Using PipeSync data from", notice.text)
             self.assertIn("not signed in", notice.text)
             self.assertEqual(notice.actions, ("open_shotsync",))
 
-    def test_shotsync_vieja_se_pone_al_dia_y_se_sigue_con_ella(self):
+    def test_shotsync_vieja_se_pone_al_dia(self):
         with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
             data = pc.refresh()
             self.assertEqual(len(pc.cli.calls), 1)
@@ -54,62 +74,49 @@ class AutomaticChoiceTests(unittest.TestCase):
             # No se corta antes de lo que ShotSync puede tardar en cerrar las bases.
             self.assertGreaterEqual(call["timeout"], call["asked_ms"] / 1000.0 + 60)
             self.assertEqual(data.error, "")
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
             self.assertIsNone(local_sync.panel_notice())
 
     def test_con_la_base_al_dia_no_se_pide_nada(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=2 * MINUTE) as pc:
+        with StudioPC(shotsync=2 * MINUTE) as pc:
             pc.refresh()
             self.assertEqual(pc.cli.calls, [])
             # Un Pull compara estados: a los 2 minutos ya la quiere más nueva.
             pc.refresh(local_sync.PULL_MAX_AGE_SEC)
             self.assertEqual(len(pc.cli.calls), 1)
 
-    def test_si_falla_pero_pipesync_no_esta_mas_nueva_sigue_shotsync(self):
-        with StudioPC(pipesync=3 * DAY, shotsync=2 * DAY) as pc:
-            pc.cli.answer = "network"
-            pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-            notice = local_sync.panel_notice()
-            self.assertIn("ShotSync data is from", notice.text)
-            self.assertIn("could not be reached", notice.text)
-            self.assertEqual(notice.actions, ())
-
-    def test_con_menos_de_dos_vueltas_de_sync_de_diferencia_gana_shotsync(self):
-        with StudioPC(pipesync=1 * MINUTE, shotsync=25 * MINUTE) as pc:
-            pc.cli.answer = "network"
-            pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-
-    def test_cuando_vuelve_a_sincronizar_se_vuelve_a_shotsync(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
+    def test_cuando_vuelve_a_sincronizar_se_va_el_aviso(self):
+        with StudioPC(shotsync=10 * DAY) as pc:
             pc.cli.answer = "not_signed_in"
             pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-            self.assertTrue(local_sync.uses_shotsync())  # se sigue intentando
+            self.assertIsNotNone(local_sync.panel_notice())
             pc.cli.answer = ""
             pc.refresh(by_user=True)
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
             self.assertIsNone(local_sync.panel_notice())
 
-    def test_una_cuenta_sin_proyectos_no_deja_a_nadie_sin_datos(self):
-        with StudioPC(pipesync=3 * DAY, shotsync=None) as pc:
+    def test_una_cuenta_sin_proyectos(self):
+        with StudioPC(pipesync=1 * MINUTE) as pc:
             write_base(pc.shotsync_db, 10 * DAY, projects=())
             pc.cli.projects = ()
             pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
+            self.assert_only_shotsync(pc)
             self.assertIn("no projects", local_sync.panel_notice().text)
 
-    def test_solo_con_pipesync_no_cambia_nada(self):
-        with StudioPC(pipesync=10 * DAY, installed=False) as pc:
+    def test_solo_con_pipesync_avisa_que_falta_shotsync(self):
+        with StudioPC(pipesync=1 * MINUTE, installed=False) as pc:
             pc.refresh()
             self.assertEqual(pc.cli.calls, [])
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-            self.assertIsNone(local_sync.panel_notice())
+            self.assert_only_shotsync(pc)
+            self.assertIn("not installed", local_sync.panel_notice().text)
 
-    def test_pc_nueva_solo_con_shotsync(self):
+    def test_shotsync_desinstalada_que_dejo_su_base(self):
+        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY, installed=False) as pc:
+            pc.refresh()
+            self.assert_only_shotsync(pc)
+            self.assertIn("ShotSync data is from", local_sync.panel_notice().text)
+            self.assertIn("not installed", local_sync.panel_notice().text)
+
+    def test_pc_nueva(self):
         with StudioPC() as pc:
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
             pc.cli.answer = "not_signed_in"
             pc.refresh()
             notice = local_sync.panel_notice()
@@ -118,91 +125,25 @@ class AutomaticChoiceTests(unittest.TestCase):
             pc.cli.answer = ""
             pc.refresh(by_user=True)
             self.assertTrue(pc.shotsync_db.is_file())
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
             self.assertIsNone(local_sync.panel_notice())
 
-    def test_shotsync_desinstalada_que_dejo_su_base(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY, installed=False) as pc:
-            pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-            self.assertIn("not installed", local_sync.panel_notice().text)
+    def test_una_eleccion_vieja_se_ignora_y_queda_como_estaba(self):
+        for chosen, old_env in (("PipeSync", ""), ("", "PipeSync"), ("PipeSync", "PipeSync")):
+            with self.subTest(ini=chosen, env=old_env), \
+                 StudioPC(pipesync=1 * MINUTE, shotsync=10 * DAY, chosen=chosen, old_env=old_env) as pc:
+                before = pc.ini.read_bytes()
+                self.assert_only_shotsync(pc)
+                pc.cli.answer = "network"
+                pc.refresh()
+                self.assert_only_shotsync(pc)
+                self.assertEqual(pc.ini.read_bytes(), before)
 
-
-class ChosenByHandTests(unittest.TestCase):
-    """La persona eligió con el botón: se respeta y, si conviene la otra, se avisa."""
-
-    def test_eligio_shotsync(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY, chosen="ShotSync") as pc:
-            pc.cli.answer = "not_signed_in"
-            pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-            notice = local_sync.panel_notice()
-            self.assertIn("ShotSync data is from", notice.text)
-            self.assertIn("PipeSync has newer data", notice.text)
-            self.assertEqual(notice.actions, ("open_shotsync", "use_pipesync"))
-
-    def test_eligio_pipesync(self):
-        with StudioPC(pipesync=10 * DAY, shotsync=5 * MINUTE, chosen="PipeSync") as pc:
-            pc.refresh()
-            self.assertEqual(pc.cli.calls, [])
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-            notice = local_sync.panel_notice()
-            self.assertIn("ShotSync has newer data", notice.text)
-            self.assertEqual(notice.actions, ("use_shotsync",))
-
-    def use_other_app(self, pc):
-        """`Use PipeSync` o `Use ShotSync` en el aviso del Projects Panel."""
-        method = panel_method("LGA_NKS_Projects_Panel.py", "on_use_other_app_clicked", {})
-        panel = mock.MagicMock()
-        panel.set_backend_mode = lambda backend: ctx.write_backend_mode(backend, ini_path=pc.ini)
-        method(panel)
-
-    def test_los_botones_del_aviso_no_dejan_nada_elegido_a_mano(self):
-        # Quien lee PipeSync porque ShotSync no se pudo actualizar tiene que volver
-        # solo a ShotSync: elegida a mano, se quedaba en PipeSync para siempre.
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY, chosen="ShotSync") as pc:
-            pc.cli.answer = "not_signed_in"
-            pc.refresh()
-            self.use_other_app(pc)
-            self.assertEqual(ctx.get_chosen_backend(), "")
-            self.assertEqual(ctx.get_context_mode(), "studio")
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-            self.assertIn("Using PipeSync data", local_sync.panel_notice().text)
-            pc.cli.answer = ""
-            pc.refresh(by_user=True)
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-        with StudioPC(pipesync=10 * DAY, shotsync=5 * MINUTE, chosen="PipeSync") as pc:
-            pc.refresh()
-            self.use_other_app(pc)
-            self.assertEqual(ctx.get_chosen_backend(), "")
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-
-    def test_eligio_pipesync_y_esta_al_dia(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=1 * MINUTE, chosen="PipeSync") as pc:
-            pc.refresh()
-            self.assertIsNone(local_sync.panel_notice())
-
-    def test_eligio_pipesync_y_despues_se_la_sacaron(self):
-        with StudioPC(shotsync=1 * MINUTE, chosen="PipeSync") as pc:
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-            pc.refresh()
-            self.assertIsNone(local_sync.panel_notice())
-
-
-class WhoCanChooseTests(unittest.TestCase):
-    """El botón PipeSync | ShotSync sale sólo si hay con qué elegir."""
-
-    def test_hace_falta_tener_las_dos(self):
-        with StudioPC(pipesync=1 * MINUTE, shotsync=1 * MINUTE):
-            self.assertTrue(ctx.can_choose_backend())
-        with StudioPC(shotsync=1 * MINUTE):
-            self.assertFalse(ctx.can_choose_backend())
-        with StudioPC(pipesync=1 * MINUTE):
-            self.assertFalse(ctx.can_choose_backend())
-
-    def test_quien_eligio_shotsync_sin_base_puede_volver(self):
-        with StudioPC(pipesync=1 * MINUTE, chosen="ShotSync"):
-            self.assertTrue(ctx.can_choose_backend())
+    def test_ninguna_escritura_sale_a_flow_si_shotsync_falla(self):
+        # La llave de paso de toda escritura de studio: sin ShotSync, da error.
+        with StudioPC(pipesync=1 * MINUTE, shotsync=1 * DAY, installed=False):
+            with self.assertRaises(shotsync_cli.ShotSyncCliError) as caught:
+                shotsync_cli.run_command("task.update", {"id": 1}, context="studio")
+            self.assertEqual(caught.exception.error_code, "binary_not_found")
 
 
 class AskingShotSyncTests(unittest.TestCase):
@@ -214,7 +155,6 @@ class AskingShotSyncTests(unittest.TestCase):
             pc.refresh()
             pc.refresh()
             self.assertEqual(len(pc.cli.calls), 1)
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
             pc.refresh(by_user=True)
             self.assertEqual(len(pc.cli.calls), 2)
 
@@ -234,10 +174,6 @@ class AskingShotSyncTests(unittest.TestCase):
             notice = local_sync.panel_notice()
             self.assertIn("Open ShotSync", notice.text)
             self.assertEqual(notice.actions, ("open_shotsync",))
-        with StudioPC(pipesync=5 * MINUTE, shotsync=2 * DAY) as pc:
-            pc.cli.answer = "unknown_command"
-            pc.refresh()
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
 
     def test_una_shotsync_anterior_abierta_se_actualiza_sola(self):
         # Con el sync en vivo no anota nada mientras no cambie nada: su última
@@ -256,16 +192,11 @@ class AskingShotSyncTests(unittest.TestCase):
         # La 1.10 contesta `unknown_command` con la sesión iniciada y `not_signed_in` sin ella.
         with StudioPC(pipesync=5 * MINUTE, shotsync=2 * DAY) as pc:
             pc.app_open = True
-            for answer, backend in (
-                ("unknown_command", SHOTSYNC),
-                ("not_signed_in", PIPESYNC),
-                ("unknown_command", SHOTSYNC),
-            ):
+            for answer in ("unknown_command", "not_signed_in", "unknown_command"):
                 pc.cli.answer = answer
                 pc.refresh(by_user=True)
-                self.assertEqual(ctx.get_backend_mode(), backend, answer)
                 notice = local_sync.panel_notice()
-                if backend == SHOTSYNC:
+                if answer == "unknown_command":
                     self.assertIsNone(notice)
                 else:
                     self.assertIn("not signed in", notice.text)
@@ -292,7 +223,6 @@ class AskingShotSyncTests(unittest.TestCase):
                 data = pc.refresh()
                 self.assertEqual(data.error, code)
                 self.assertIn(code, data.detail)  # queda para el log
-                self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
                 text = local_sync.panel_notice().text
                 self.assertNotIn(code, text)
                 self.assertNotIn("_", text)
@@ -323,33 +253,7 @@ class AskingShotSyncTests(unittest.TestCase):
             pc.refresh()
             with mock.patch("sqlite3.connect", side_effect=AssertionError("abrió una base")):
                 for _ in range(50):
-                    self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-
-
-class RunningOperationTests(unittest.TestCase):
-    def test_una_operacion_en_curso_termina_con_la_app_con_la_que_empezo(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
-            pc.cli.answer = "not_signed_in"
-            target = project_backend.resolve_project_backend("PROJA")
-            self.assertEqual(target.backend, SHOTSYNC)
-            with project_backend.project_scope(target):
-                pc.refresh()  # la elección automática pasa a PipeSync
-                self.assertEqual(ctx.get_configured_backend_mode(), PIPESYNC)
-                self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-                self.assertEqual(get_pipesync_db_path(), str(pc.shotsync_db))
-                self.assertEqual(ctx.get_pipesync_profile_folder(), "ShotSync")
-                # Lo que se resuelve adentro hereda la misma app.
-                self.assertEqual(
-                    project_backend.resolve_project_backend("PROJA").backend, SHOTSYNC
-                )
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
-
-    def test_tambien_si_se_toca_el_boton_en_el_medio(self):
-        with StudioPC(pipesync=1 * MINUTE, shotsync=1 * MINUTE) as pc:
-            with project_backend.project_scope(project_backend.resolve_project_backend("PROJA")):
-                pc.choose("PipeSync")
-                self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-            self.assertEqual(ctx.get_backend_mode(), PIPESYNC)
+                    self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
 
 
 class PullNoteTests(unittest.TestCase):
@@ -369,12 +273,6 @@ class PullNoteTests(unittest.TestCase):
             pc.refresh(local_sync.PULL_MAX_AGE_SEC, by_user=True)
             self.assertIn("ShotSync data is from", self.note())
             self.assertIn("could not be reached", self.note())
-
-    def test_si_se_uso_pipesync_lo_dice(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
-            pc.cli.answer = "not_signed_in"
-            pc.refresh(local_sync.PULL_MAX_AGE_SEC, by_user=True)
-            self.assertIn("Using PipeSync data", self.note())
 
     def test_si_todavia_se_esta_actualizando_tambien(self):
         with StudioPC(pipesync=10 * DAY, shotsync=2 * DAY):
@@ -418,7 +316,7 @@ class PullButtonTests(unittest.TestCase):
             {
                 "local_sync": local_sync,
                 "is_widget_alive": lambda _widget: True,
-                "resolve_timeline_backend": lambda: project_backend.resolve_project_backend(""),
+                "resolve_timeline_targets": lambda: [project_backend.resolve_project_backend("")],
             },
         )
         button, pulls, requests = Button(), [], []
@@ -447,19 +345,24 @@ class PullButtonTests(unittest.TestCase):
             self.assertEqual((button.label, button.enabled), ("Flow Pull", True))
             self.assertEqual(pulls, [SHOTSYNC])
 
-    def test_leyendo_pipesync_no_se_demora_y_se_insiste_de_fondo(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
-            pc.cli.answer = "not_signed_in"
+    def test_en_un_timeline_mezclado_alcanza_con_que_una_base_este_vieja(self):
+        with ClientPC() as pc:
+            pc.install(project_backend.PIPESYNC, projects=["PROJA"])
+            pc.install(project_backend.SHOTSYNC, projects=["PROJB"])
+            write_base(pc.db_path(project_backend.SHOTSYNC), 1 * DAY, ["PROJB"])
             pc.refresh()
-            _button, pulls, requests = self.press()
-            self.assertEqual(pulls, [PIPESYNC])
-            self.assertEqual(len(requests), 1)
-            self.assertNotIn("on_done", requests[0][1])
-
-    def test_solo_con_pipesync_es_como_siempre(self):
-        with StudioPC(pipesync=10 * DAY, installed=False):
-            _button, pulls, requests = self.press()
-            self.assertEqual((pulls, requests), ([PIPESYNC], []))
+            targets = [project_backend.resolve_project_backend(name) for name in ("PROJA", "PROJB")]
+            for found, asked in ((targets, 1), (targets[:1], 0)):
+                method = panel_method(
+                    "LGA_NKS_Flow_Panel.py", "pull_when_updated",
+                    {"local_sync": local_sync, "is_widget_alive": lambda _widget: True,
+                     "resolve_timeline_targets": lambda found=found: found},
+                )
+                pulls = []
+                with mock.patch.object(local_sync, "request_update") as request:
+                    method(object(), Button(), lambda: pulls.append(True))
+                self.assertEqual(request.call_count, asked)
+                self.assertEqual(len(pulls), 1 - asked)
 
 
 class ProjectsPanelTests(unittest.TestCase):
@@ -488,7 +391,6 @@ class ProjectsPanelTests(unittest.TestCase):
         for updating in (True, False):
             with self.subTest(updating=updating):
                 called = self.tell(updating)
-                self.assertIn("_refresh_backend_toggle", called)
                 self.assertIn("_refresh_data_notice", called)
 
     def test_recien_cambiado_el_contexto_la_lista_del_otro_no_cuenta(self):
@@ -691,9 +593,6 @@ class NoticeButtonsTests(QtTestCase):
             def on_open_shotsync_clicked(self):
                 pressed.append("open")
 
-            def on_use_other_app_clicked(self):
-                pressed.append("other")
-
             def on_refresh_clicked(self):
                 pressed.append("refresh")
 
@@ -701,10 +600,10 @@ class NoticeButtonsTests(QtTestCase):
         panel.refresh_button = QtWidgets.QPushButton(panel)
         UIManager._build_data_notice(panel)
         UIManager.setup_connections(panel)
-        for action in ("open_shotsync", "use_pipesync", "use_shotsync"):
-            panel.data_notice_buttons[action].click()
+        self.assertEqual(list(panel.data_notice_buttons), ["open_shotsync"])
+        panel.data_notice_buttons["open_shotsync"].click()
         panel.refresh_button.click()
-        self.assertEqual(pressed, ["open", "other", "other", "refresh"])
+        self.assertEqual(pressed, ["open", "refresh"])
 
 
 class WithoutBlockingTests(QtTestCase):
@@ -757,32 +656,6 @@ class WithoutBlockingTests(QtTestCase):
             self.wait(lambda: not local_sync.is_updating())
             self.assertEqual(len(done), 1)  # terminó el sync y no se volvió a llamar
             self.assertIsNone(local_sync.panel_notice())
-
-    def test_al_dejar_de_esperar_se_lee_la_base_mas_al_dia(self):
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
-            done = self.pull_without_answer(pc)
-            self.assertEqual(done[0][1], PIPESYNC)
-            self.assertIn("Using PipeSync data from", done[0][2])
-            self.assertIn("taking too long", done[0][2])
-            # El sync siguió por su cuenta: cuando termina se vuelve a ShotSync.
-            self.wait(lambda: not local_sync.is_updating())
-            self.assertEqual(ctx.get_backend_mode(), SHOTSYNC)
-            self.assertIsNone(local_sync.panel_notice())
-
-    def test_al_cambiar_de_app_se_avisa_a_los_paneles(self):
-        from LGA_NKS_Shared import LGA_NKS_ContextSwitch as switch
-
-        with StudioPC(pipesync=5 * MINUTE, shotsync=10 * DAY) as pc:
-            pc.cli.answer = "not_signed_in"
-            told = []
-            switch.subscribe_backend_change(told.append, key="test_local_sync")
-            self.addCleanup(switch.unsubscribe_backend_change, key="test_local_sync")
-            done = []
-            local_sync.request_update(
-                local_sync.PANEL_MAX_AGE_SEC, on_done=lambda: done.append(True)
-            )
-            self.wait(lambda: done)
-            self.assertEqual(told, [PIPESYNC])
 
     def test_un_callback_que_falla_no_traba_al_siguiente(self):
         with StudioPC(pipesync=5 * MINUTE, shotsync=1 * MINUTE):

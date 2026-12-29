@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.62 | Lega
+  LGA_NKS_Projects_Panel v2.63 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.63: Se va el selector PipeSync | ShotSync: studio es siempre ShotSync. El login
+         del toggle studio | client es el de ShotSync.
   v2.62: Al cambiar de contexto la lista podia quedar con los proyectos del otro.
   v2.61: En client, el aviso de datos viejos sale solo si algun proyecto de la
          lista depende de ShotSync.
@@ -172,16 +174,11 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
-    BACKEND_PIPESYNC,
-    BACKEND_SHOTSYNC,
-    can_choose_backend,
     get_backend_label,
     get_backend_mode,
     get_context_mode,
     find_context_ini,
     get_override_ini_path,
-    normalize_backend_mode,
-    write_backend_mode,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import (
     SWITCH_USER_LOGIN,
@@ -270,10 +267,8 @@ _DROP_IMAGE_EXTENSIONS = {".jpg", ".png", ".exr"}
 
 # Textos de tooltip del panel en castellano (preparados para i18n).
 TOOLTIPS = {
-    "ctx_client": "Contexto Client. Cada proyecto usa la app que lo tiene",
+    "ctx_client": "Contexto Client",
     "ctx_studio": "Contexto Studio",
-    "backend_pipesync": "Usar PipeSync (Flow / ShotGrid)",
-    "backend_shotsync": "Usar ShotSync (ShotReview)",
     "project_color": "Color de {name} en {app}: {color}",
 }
 
@@ -1367,94 +1362,6 @@ class ProjectsPanel(QtWidgets.QWidget):
             self.ctx_client_btn.setStyleSheet(Style.PILL_INACTIVE)
         set_custom_tooltip(self.ctx_client_btn, TOOLTIPS["ctx_client"])
         set_custom_tooltip(self.ctx_studio_btn, TOOLTIPS["ctx_studio"])
-        self._refresh_backend_toggle()
-
-    def _on_backend_pipesync_clicked(self):
-        self.set_backend_mode(BACKEND_PIPESYNC)
-
-    def _on_backend_shotsync_clicked(self):
-        self.set_backend_mode(BACKEND_SHOTSYNC)
-
-    def _refresh_backend_toggle(self):
-        """Actualiza el estilo y visibilidad del toggle PipeSync | ShotSync."""
-        container = getattr(self, "backend_toggle_widget", None)
-        pipesync_btn = getattr(self, "backend_pipesync_btn", None)
-        shotsync_btn = getattr(self, "backend_shotsync_btn", None)
-        if pipesync_btn is None or shotsync_btn is None:
-            return
-        if not is_widget_alive(pipesync_btn) or not is_widget_alive(shotsync_btn):
-            return
-        current_mode = get_context_mode()
-        current_backend = get_backend_mode()
-
-        try:
-            if current_mode == "client":
-                if container is not None and is_widget_alive(container):
-                    container.setVisible(False)
-                pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
-                pipesync_btn.setEnabled(False)
-                pipesync_btn.setCursor(QtCore.Qt.ArrowCursor)
-                shotsync_btn.setStyleSheet(Style.PILL_INACTIVE)
-                shotsync_btn.setEnabled(False)
-                shotsync_btn.setCursor(QtCore.Qt.ArrowCursor)
-                return
-
-            if container is not None and is_widget_alive(container):
-                # Con una sola de las dos en la PC no hay nada que elegir.
-                container.setVisible(can_choose_backend())
-            shotsync_btn.setEnabled(True)
-            shotsync_btn.setCursor(QtCore.Qt.PointingHandCursor)
-            pipesync_btn.setEnabled(True)
-            pipesync_btn.setCursor(QtCore.Qt.PointingHandCursor)
-
-            if current_backend == BACKEND_SHOTSYNC:
-                shotsync_btn.setStyleSheet(Style.PILL_ACTIVE)
-                pipesync_btn.setStyleSheet(Style.PILL_INACTIVE)
-            else:
-                pipesync_btn.setStyleSheet(Style.PILL_ACTIVE)
-                shotsync_btn.setStyleSheet(Style.PILL_INACTIVE)
-
-            set_custom_tooltip(pipesync_btn, TOOLTIPS["backend_pipesync"])
-            set_custom_tooltip(shotsync_btn, TOOLTIPS["backend_shotsync"])
-        except RuntimeError:
-            return
-
-    def _write_backend_mode(self, backend):
-        ini_path = write_backend_mode(backend, ini_path=self._get_context_ini_path())
-        os.environ["LGA_HIEROTOOLS_CONTEXT_INI"] = str(ini_path)
-        debug_print(f"Backend actualizado a '{backend or 'automatico'}' en {ini_path}")
-        return ini_path
-
-    def set_backend_mode(self, backend):
-        """Cambia el backend entre PipeSync y ShotSync si el contexto lo permite.
-
-        Con "" deja de estar elegido a mano y vuelve a ser el automatico.
-        """
-        if get_context_mode() == "client":
-            self._refresh_backend_toggle()
-            debug_print("En client no se elige: cada proyecto usa la app que lo tiene")
-            return
-
-        if backend and normalize_backend_mode(backend) == get_backend_mode():
-            self._refresh_backend_toggle()
-            return
-
-        try:
-            self._write_backend_mode(backend)
-            invalidate_session_cache()
-            refresh_color_management_cache()
-            refresh_vendors_cache()
-            load_project_colors()
-            self._reload_after_context_switch()
-            self._refresh_backend_toggle()
-            notify_backend_change(get_backend_mode())
-            debug_print(f"Backend: '{backend or 'automatico'}', se usa {get_backend_mode()}")
-        except Exception as e:
-            debug_print(f"Error al cambiar backend: {e}")
-            self._refresh_backend_toggle()
-            show_warning(
-                self, "Backend switch error", f"Could not switch backend:\n{e}"
-            )
 
     def _write_context_mode(self, mode):
         ini_path = self._get_context_ini_path()
@@ -2388,7 +2295,6 @@ class ProjectsPanel(QtWidgets.QWidget):
         if not is_widget_alive(self) or context != get_context_mode():
             return
         self._refresh_info_label()
-        self._refresh_backend_toggle()
         self._refresh_data_notice()
         if local_sync.is_updating(context):
             return
@@ -2415,14 +2321,6 @@ class ProjectsPanel(QtWidgets.QWidget):
             for action, button in self.data_notice_buttons.items():
                 button.setVisible(action in notice.actions)
         self.data_notice.setVisible(notice is not None)
-
-    def on_use_other_app_clicked(self):
-        """`Use PipeSync` o `Use ShotSync` del aviso: la que se usaria sola.
-
-        Alcanza con dejar de elegir a mano. Asi, quien pasa a PipeSync vuelve a
-        ShotSync apenas se actualiza.
-        """
-        self.set_backend_mode("")
 
     def on_open_shotsync_clicked(self):
         if not local_sync.open_shotsync():

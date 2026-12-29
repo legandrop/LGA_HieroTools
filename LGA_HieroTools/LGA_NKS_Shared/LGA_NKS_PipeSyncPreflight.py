@@ -1,12 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPreflight v1.04 | Lega
+  LGA_NKS_PipeSyncPreflight v1.05 | Lega
 
   Preflight checks para integración HieroTools <-> PipeSync / ShotSync.
-  Centraliza validaciones visibles para Pull/Push y utilidades de identidad
-  del usuario en el perfil normal de PipeSync.
+  Centraliza validaciones visibles para Pull/Push.
 
+  v1.05: El login de quien usa la PC pasa a LGA_NKS_ContextSwitch.
   v1.04: En client, el ejecutable es el de la base que se lee.
   v1.03: En client valida la ShotSync client y la misma base con la que se
          eligio la app del proyecto.
@@ -38,7 +38,6 @@ from LGA_NKS_ContextProfile import (
 from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
 from LGA_NKS_ShotSyncCli import CLIENT_NEEDS_UPDATE_TEXT
 from SecureConfig_Reader import get_flow_credentials
-from SecureConfig_Reader import get_flow_login_for_profile
 
 
 def _build_pipesync_state(require_flow_credentials=False):
@@ -262,12 +261,3 @@ def validate_push_preflight():
     action_label = "ShotSync Push" if state.get("backend") == "shotsync" else "Flow Push"
     message = _build_error_text(action_label, state, require_flow_credentials=True)
     return message == "", message, state
-
-
-def get_normal_pipesync_flow_login():
-    """
-    Devuelve Flow.Login del perfil normal (%APPDATA%/LGA/PipeSync/config.secure).
-    Independiente del contexto activo de HieroTools.
-    """
-    return get_flow_login_for_profile("PipeSync")
-

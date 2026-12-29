@@ -236,7 +236,7 @@ class Push(TwoAppsTest):
         errors = []
         worker.signals.error.connect(errors.append)
         worker.run()
-        self.assertIn("PROJZ is not in PipeSync Client or in ShotSync on this computer", errors[0])
+        self.assertIn("PROJZ is not in ShotSync or in PipeSync Client on this computer", errors[0])
         self.assertEqual(self.processes.calls, [])
 
     def test_una_escritura_que_se_olvido_del_proyecto_no_sale(self):
@@ -282,7 +282,8 @@ class Push(TwoAppsTest):
                 worker.run()
                 self.pc.set_mode("client")
             self.assertIn("context changed during the operation", errors[0])
-        self.assertEqual(self.processes.calls, [])
+        # Preguntar la sesion no escribe nada.
+        self.assertEqual({call[1] for call in self.processes.calls} - {"session_info"}, set())
 
     def test_nada_de_un_proyecto_ajeno_entra_a_shotsync(self):
         with pb.project_scope("PROJA"), self.assertRaises(cli.ShotSyncCliError) as caught:
@@ -293,35 +294,83 @@ class Push(TwoAppsTest):
         self.assertEqual(self.processes.calls, [])
 
 
+def timeline_item(project, version=1):
+    data = clip(project)
+    info = types.SimpleNamespace(filename=lambda: data["file_path"])
+    media = types.SimpleNamespace(fileinfos=lambda: [info])
+    return types.SimpleNamespace(
+        source=lambda: types.SimpleNamespace(mediaSource=lambda: media), name=lambda: project
+    )
+
+
 class Pull(TwoAppsTest):
-    def run_pull(self, project):
+    """Cada shot se compara contra la base de la app de su proyecto."""
+
+    def run_pull(self, *projects):
+        """(datos del Pull, avisos). La ventana no se abre."""
         import hiero.ui
 
         pull = load_with_loose_qt("pull_client", flows.REV_DIR / "LGA_NKS_Flow_Pull.py")
-        media = types.SimpleNamespace(
-            fileinfos=lambda: [types.SimpleNamespace(filename=lambda: clip(project)["file_path"])]
-        )
-        item = types.SimpleNamespace(source=lambda: types.SimpleNamespace(mediaSource=lambda: media))
-        track = types.SimpleNamespace(items=lambda: [item])
+        track = types.SimpleNamespace(items=lambda: [timeline_item(name) for name in projects])
         sequence = types.SimpleNamespace(videoTracks=lambda: [track])
         seen, warnings = [], []
         with mock.patch.object(hiero.ui, "activeSequence", lambda: sequence, create=True), \
              mock.patch.object(pull, "show_warning", lambda _p, _t, text: warnings.append(text)), \
+             mock.patch.object(pull, "validate_pull_preflight", lambda: (True, "", {})), \
              mock.patch.object(
                  pull, "_run_pull",
-                 lambda force, note: seen.append(
-                     (ctx.get_backend_mode(), pull.get_pipesync_db_path())
-                 ),
+                 lambda force, data: seen.append((ctx.get_backend_mode(), data)),
              ):
             pull.FPT_Hiero()
+        for _backend, data in seen:
+            self.addCleanup(data.close)
         return seen, warnings
+
+    def test_timeline_mezclado_lee_las_dos_bases(self):
+        self.pc.add_shot(PIPESYNC, "PROJA_010_077", task_status="revleg")
+        self.pc.add_shot(SHOTSYNC, "PROJB_010_077", task_status="revdir")
+        seen, warnings = self.run_pull("PROJA", "PROJB")
+        self.assertEqual(warnings, [])
+        data = seen[0][1]
+        for project, status in (("PROJA", "revleg"), ("PROJB", "revdir")):
+            with mock.patch.object(type(data._first()), "find_shot", autospec=True) as find:
+                data.find_shot(project, project + "_010_077")
+            self.assertEqual(
+                Path(find.call_args[0][0].db_path),
+                self.pc.db_path(PIPESYNC if project == "PROJA" else SHOTSYNC),
+            )
+        self.assertEqual(data.unread_note(), "")
+        self.assertEqual(
+            {Path(path).parent for path in data.stats_db_paths()},
+            {self.pc.db_path(app).parent for app in (PIPESYNC, SHOTSYNC)},
+        )
+
+    def test_lo_que_no_se_pudo_leer_se_dice(self):
+        seen, warnings = self.run_pull("PROJA", "PROJZ")
+        self.assertEqual(warnings, [])
+        backend, data = seen[0]
+        self.assertEqual(backend, PIPESYNC)
+        for shot in ("PROJZ_010_010", "PROJZ_010_020", "PROJZ_010_010"):
+            self.assertIsNone(data.find_shot("PROJZ", shot))
+        self.assertTrue(data.is_unread("PROJZ"))
+        self.assertFalse(data.is_unread("PROJA"))
+        self.assertTrue(data.unread_note().startswith("2 shots not read: PROJZ is not in"))
+        self.assertIn(
+            "PROJA_010_099",
+            data.missing_note([("PROJA", "PROJA_010_099"), ("PROJA", "PROJA_010_099")]),
+        )
+
+    def test_si_no_se_puede_leer_ninguno_se_avisa_y_no_corre(self):
+        seen, warnings = self.run_pull("PROJZ")
+        self.assertEqual(seen, [])
+        self.assertIn("PROJZ is not in", warnings[0])
 
     def test_lee_la_base_de_la_app_del_timeline(self):
         for project, app in (("PROJA", PIPESYNC), ("PROJB", SHOTSYNC)):
             seen, warnings = self.run_pull(project)
             self.assertEqual(warnings, [])
             self.assertEqual(seen[0][0], app)
-            self.assertEqual(Path(seen[0][1]), self.pc.db_path(app))
+            self.assertEqual(Path(seen[0][1]._first().db_path), self.pc.db_path(app))
 
     def test_un_timeline_que_no_es_de_nadie_lo_dice(self):
         seen, warnings = self.run_pull("PROJZ")
@@ -373,7 +422,7 @@ class PanelS3(TwoAppsTest):
                 module.main()
         popen.assert_not_called()
         self.assertEqual(
-            warning.call_args[0][2], "Client projects in ShotSync need ShotSync 1.12."
+            warning.call_args[0][2], "PROJB needs ShotSync. Client projects in ShotSync need ShotSync 1.12."
         )
 
     def test_triple_check_compara_cada_proyecto_con_su_servidor(self):
@@ -558,6 +607,30 @@ class ShotInfo(unittest.TestCase):
         self.assertEqual(
             _parse_flow_date(utc.strftime("%Y-%m-%dT%H:%M:%SZ")), local.replace(tzinfo=None)
         )
+
+
+class ShotInfoPorClip(TwoAppsTest):
+    def test_la_base_sale_del_clip_y_no_del_timeline(self):
+        info = load_with_loose_qt("info_mixed", flows.REV_DIR / "LGA_NKS_Flow_Shot_info.py")
+        ops = info.HieroOperations()
+        self.addCleanup(ops.close)
+        seen = []
+
+        def process(clips, task):
+            seen.append((ctx.get_backend_mode(), Path(ops.sg_manager.db_path)))
+            return ["algo"]
+
+        with mock.patch.object(ops, "process_clips", process):
+            for project, app in (("PROJA", PIPESYNC), ("PROJB", SHOTSYNC), ("PROJA", PIPESYNC)):
+                item = timeline_item(project)
+                with mock.patch.object(ops, "find_clips", lambda _task, item=item: ([item], "comp")):
+                    self.assertEqual(ops.load(), (["algo"], ""))
+                self.assertEqual(seen[-1], (app, self.pc.db_path(app)))
+            with mock.patch.object(ops, "find_clips", lambda _task: ([timeline_item("PROJZ")], "comp")):
+                results, reason = ops.load()
+            self.assertEqual(results, [])
+            self.assertIn("PROJZ is not in", reason)
+        self.assertEqual(len(seen), 3)
 
 
 class ImportShot(TwoAppsTest):

@@ -62,19 +62,19 @@ cosas que no son obvias:
   Panel escanearía la raíz equivocada. Mirando el archivo en cada consulta las
   dos copias ven el cambio en la consulta siguiente.
 
-`_has_local_shotsync_db()` corta en la primera ruta fija donde está la base y
-sólo lee `ShotSync.json` si ninguna la tiene. Tampoco se abre ninguna base para saber el
-backend: `get_configured_backend_mode()` mira lo que dejó decidido `LGA_NKS_LocalSync`.
+Tampoco se abre ninguna base para saber el backend de studio: es siempre ShotSync.
 
 ## Qué cambia por contexto
 
 - Lectura de `config.secure` y `.key` desde:
-  - `%APPDATA%/LGA/PipeSync` o `%APPDATA%/LGA/ShotSync` (studio, según el backend)
+  - `%APPDATA%/LGA/ShotSync` (studio)
   - `%APPDATA%/LGA/PipeSyncClient` o `%APPDATA%/LGA/ShotSyncClient` (client, según el
     proyecto)
-- Backend: en studio es uno solo para todos los proyectos. Lo elige la persona en el
-  Projects Panel o, si no eligió, es ShotSync (`Docu_Base_Local_al_Dia.md`). En client no se
-  elige: cada proyecto usa la app que lo tiene (`Docu_Backend_por_Proyecto.md`).
+- Backend: en studio es siempre ShotSync (`Docu_Base_Local_al_Dia.md`). En client, ShotSync salvo
+  los proyectos que siguen en Flow (`Docu_Backend_por_Proyecto.md`). No se elige en ningún lado:
+  `[Backend]` del INI y la variable `LGA_HIEROTOOLS_BACKEND` se ignoran.
+- El login de quien usa la PC (`get_normal_login()`) es el de ShotSync de studio, en los dos
+  contextos. Sale del perfil local, sin preguntarle a la app. El de PipeSync queda de respaldo.
 - Resolución de `pipesync.db` mediante helper compartido
   (`LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`) sin hardcodes fijos por script.
 - Fallback de escaneo base en panel de proyectos:
@@ -88,14 +88,13 @@ backend: `get_configured_backend_mode()` mira lo que dejó decidido `LGA_NKS_Loc
 
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py`:
   `get_context_mode()`, `is_client_context()`, `get_backend_mode()`,
-  `get_configured_backend_mode()`, `get_chosen_backend()`, `get_preferred_backend()`,
-  `can_choose_backend()`, `is_shotsync_backend()`,
-  `write_backend_mode()` (con `""` borra la elección), `get_override_ini_path()`,
+  `is_shotsync_backend()`, `get_backend_label()`, `get_server_label()`,
+  `shotsync_studio_db_candidates()`, `get_override_ini_path()`,
   `find_context_ini()`,
   `_read_ini()`, `_context_ini_paths()`, `_has_local_shotsync_db()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode`.
 - `LGA_HieroTools/LGA_NKS_Shared/SecureConfig_Reader.py`:
-  `get_flow_credentials()`, `get_flow_login_for_profile()`.
+  `get_flow_credentials()`, `get_flow_login_for_profile()`, `get_shotsync_login()`.
   Import: `from LGA_NKS_Shared.SecureConfig_Reader import get_flow_credentials`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncPaths.py`:
   `get_pipesync_db_path()`.

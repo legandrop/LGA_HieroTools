@@ -1,12 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ContextSwitch v1.00 | Lega
+  LGA_NKS_ContextSwitch v1.01 | Lega
 
   Gate y bus del switch Studio/Client de los paneles.
 
-  El switch existe para UN solo usuario: el que tiene los dos perfiles de
-  PipeSync instalados y va y viene entre estudio y cliente. El resto de la
+  El switch existe para UN solo usuario: el que va y viene entre estudio y
+  cliente en la misma PC. El resto de la
   gente tiene un contexto FIJO, definido por el zip que instalo, y nunca lo
   cambia en caliente.
 
@@ -22,14 +22,15 @@ ____________________________________________________________________
   desencriptar `config.secure`. Projects Panel y ViewerTL ya lo resolvian cada
   uno por su cuenta; pasando por aca se hace una sola vez por sesion de Hiero.
 
+  v1.01: El login sale de ShotSync; el perfil de PipeSync queda de respaldo.
   v1.00: Version inicial.
 ____________________________________________________________________
 
 """
 
 # Unico login habilitado para cambiar de contexto en caliente. Se compara
-# contra el Flow.Login del perfil PipeSync NORMAL (no el del contexto activo):
-# en modo client el login es el de la editora del cliente.
+# contra el login de studio (no el del contexto activo): en modo client el
+# login puede ser el de la editora del cliente.
 SWITCH_USER_LOGIN = "lega@wanka.tv"
 
 # None = todavia no se resolvio. "" = se resolvio y no hay login.
@@ -42,27 +43,28 @@ _backend_callbacks_by_key = {}
 
 
 def _read_normal_login():
-    try:
-        from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import (
-            get_normal_pipesync_flow_login,
-        )
-    except ImportError:
-        try:
-            from LGA_NKS_PipeSyncPreflight import get_normal_pipesync_flow_login
-        except Exception:
-            return ""
-    except Exception:
-        return ""
+    """Mail con el que se entro a ShotSync en studio, leido de su perfil local.
 
+    No se le pregunta a la app: los paneles lo piden al abrir Hiero y esa consulta
+    los haria esperar. El perfil de PipeSync es el respaldo de quien trabaja en un
+    proyecto que sigue en Flow y todavia no entro a ShotSync.
+    """
     try:
-        return str(get_normal_pipesync_flow_login() or "").strip().lower()
+        try:
+            from LGA_NKS_Shared import SecureConfig_Reader as reader
+        except ImportError:
+            import SecureConfig_Reader as reader
+        login = reader.get_shotsync_login("ShotSync") or reader.get_flow_login_for_profile(
+            "PipeSync"
+        )
+        return str(login or "").strip().lower()
     except Exception:
         return ""
 
 
 def get_normal_login():
     """
-    Flow.Login del perfil PipeSync NORMAL, en minusculas, memoizado por sesion.
+    Login de studio de quien usa la PC, en minusculas, memoizado por sesion.
 
     Resolverlo implica leer y desencriptar `config.secure`. Sin cache lo hacian
     por separado el Projects Panel (dos veces: el panel y el UIManager) y el
@@ -78,8 +80,8 @@ def has_context_switch():
     """
     True solo para el usuario que puede alternar contexto en caliente.
 
-    El resultado no cambia dentro de una sesion de Hiero: depende de que perfiles
-    de PipeSync hay instalados, no del contexto activo.
+    El resultado no cambia dentro de una sesion de Hiero: depende de quien entro a
+    ShotSync en studio, no del contexto activo.
     """
     return get_normal_login() == SWITCH_USER_LOGIN
 

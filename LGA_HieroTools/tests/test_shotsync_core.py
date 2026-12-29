@@ -267,7 +267,6 @@ class ContextAndBackendProfileTests(unittest.TestCase):
             os.environ,
             {
                 ctx_profile.ENV_CONTEXT_INI: str(self.ini_path),
-                ctx_profile.ENV_BACKEND: "",
             },
             clear=False,
         )
@@ -287,12 +286,13 @@ class ContextAndBackendProfileTests(unittest.TestCase):
         self.env_patch.stop()
         self.tmp.cleanup()
 
-    def test_default_backend_is_pipesync_and_persists_shotsync_in_studio(self):
+    def test_studio_is_always_shotsync(self):
         self.assertEqual(ctx_profile.get_context_mode(), "studio")
-        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=False):
-            self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
-        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
-            self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
+        for exists in (False, True):
+            with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=exists):
+                self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
+                self.assertTrue(ctx_profile.is_shotsync_backend())
+                self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "ShotSync")
 
         if sys.platform == "win32":
             portable_db = os.path.normcase(os.path.normpath(r"C:\Portable\LGA\ShotSync\cache\pipesync.db"))
@@ -303,17 +303,8 @@ class ContextAndBackendProfileTests(unittest.TestCase):
             )
             self.assertFalse(ctx_profile._has_local_shotsync_db(exists=lambda _p: False))
 
-        ctx_profile.write_backend_mode("shotsync", ini_path=self.ini_path)
-        self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
-        self.assertTrue(ctx_profile.is_shotsync_backend())
-        self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "ShotSync")
-
-        ctx_profile.write_backend_mode("pipesync", ini_path=self.ini_path)
-        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
-            self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
-
-    def test_client_context_ignores_ini_backend_and_blocks_shotsync_write(self):
-        # En client no se elige a mano: manda la app instalada (test_project_backend.py).
+    def test_client_context_ignores_ini_backend(self):
+        # En client manda la app que tiene el proyecto (test_project_backend.py).
         with ClientPC() as pc:
             pc.install(PIPESYNC, projects=["PROJA"])
             pc.ini.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
@@ -321,8 +312,24 @@ class ContextAndBackendProfileTests(unittest.TestCase):
             self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
             self.assertFalse(ctx_profile.is_shotsync_backend())
             self.assertEqual(ctx_profile.get_pipesync_profile_folder(), "PipeSyncClient")
-            with self.assertRaises(ValueError):
-                ctx_profile.write_backend_mode("shotsync", ini_path=pc.ini)
+
+    def test_studio_base_is_found_when_the_app_does_not_answer(self):
+        base = Path(self.tmp.name) / "otra" / "cache" / "pipesync.db"
+        base.parent.mkdir(parents=True)
+        base.write_bytes(b"")
+        base.with_name("pipesync_stats.db").write_bytes(b"")
+        import LGA_NKS_PipeSyncPaths as paths
+
+        fails = mock.Mock(side_effect=sp_cli.ShotSyncCliError("sin respuesta"))
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ShotSyncCli.get_session_paths", fails), \
+             mock.patch.object(
+                 paths, "shotsync_studio_db_candidates",
+                 lambda: iter([Path("Q:/no/esta/pipesync.db"), base]),
+             ):
+            self.assertEqual(Path(paths._shotsync_db_path()), base)
+            self.assertEqual(
+                Path(paths._shotsync_db_path("pipesync_stats.db")), base.with_name("pipesync_stats.db")
+            )
 
     def test_ipc_event_channel_routing(self):
         self.assertEqual(ps_events.server_name("studio", backend="pipesync"), "PipeSync_Events")
@@ -340,7 +347,6 @@ class PathsPreflightAndCachesTests(unittest.TestCase):
             os.environ,
             {
                 ctx_profile.ENV_CONTEXT_INI: str(self.ini_path),
-                ctx_profile.ENV_BACKEND: "",
             },
             clear=False,
         )

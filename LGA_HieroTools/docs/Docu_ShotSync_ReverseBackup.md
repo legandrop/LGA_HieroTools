@@ -4,16 +4,9 @@
 
 Durante la migración gradual de estudio, los artistas nuevos trabajan directamente contra **ShotSync** (sin usuario en Flow y sin acceso web), mientras que el resto del equipo continúa usando **PipeSync** (con Flow como fuente). Cuando un reviewer o coordinador opera `LGA_HieroTools` en modo **ShotSync**, los cambios confirmados se aplican primero en ShotSync y `LGA_NKS_Flow_ReverseBackup.py` los replica en segundo plano hacia **Flow** (`wanka.shotgrid.autodesk.com`) vía `shotgun_api3`, para que los artistas que siguen en `PipeSync` vean las devoluciones, prioridades, asignaciones y media sin fricción.
 
-## Auto-detección de backend
-
-En `LGA_NKS_ContextProfile.py`, cuando no hay variable de entorno `LGA_HIEROTOOLS_BACKEND` ni override explícito `[Backend]` en `LGA_HieroTools_context.ini`:
-- En contexto **Studio**, si existe una cache local de ShotSync (`pipesync.db` en la ruta de cache por defecto, `C:/Portable/LGA/ShotSync/cache/`, `C:/Portable/LGA_ShotSync/cache/`, `%LOCALAPPDATA%/Programs/LGA/ShotSync/cache/`, `%LOCALAPPDATA%/LGA/ShotSync/cache/`, o junto al `executable` de `ShotSync.json`), `get_configured_backend_mode()` selecciona `shotsync` automáticamente.
-- Si no existe ninguna cache local de ShotSync, continúa usando `pipesync`.
-- El contexto `client` sigue forzando `pipesync`.
-
 ## Guardias y reglas de diseño
 
-1. **Solo Studio + ShotSync**: se desactiva de inmediato en contexto `client`, cuando el backend activo es `pipesync`, con `SHOTSYNC_REVERSE_FLOW_DISABLE=1` o con `<state_dir>/reverse_flow_override.json` (`{"enabled": false}`). Además, el worker re-valida `is_reverse_backup_enabled()` dentro de `execute_job()` antes de conectar a Flow y `_load_studio_flow_credentials()` devuelve `(None, None, None)` en contexto `client` sin caer al fallback genérico.
+1. **Solo Studio + ShotSync**: se desactiva de inmediato en contexto `client`, con `SHOTSYNC_REVERSE_FLOW_DISABLE=1` o con `<state_dir>/reverse_flow_override.json` (`{"enabled": false}`). Además, el worker re-valida `is_reverse_backup_enabled()` dentro de `execute_job()` antes de conectar a Flow y `_load_studio_flow_credentials()` devuelve `(None, None, None)` en contexto `client` sin caer al fallback genérico.
 2. **Dominio estricto de Flow**: solo escribe contra `wanka.shotgrid.autodesk.com` (salvo `SHOTSYNC_REVERSE_ALLOW_TEST_FLOW=1` en pruebas).
 3. **Cero bucles**: usa `shotgun_api3` directamente y nunca invoca `enqueue_dual_write()`.
 4. **Cero lanzamiento de Nuke/Hiero**: reutiliza `is_safe_python_executable()` y `resolve_background_python()` de `LGA_NKS_ShotSync_DualWrite.py` (incluyendo los runtimes embebidos de PipeSync y ShotSync como `ShotSync_py.exe` / `ShotSync_py`); si no hay intérprete externo seguro, ejecuta en `threading.Thread(..., daemon=True)`.
@@ -55,7 +48,7 @@ La usan también `LGA_NKS_Flow_Push_connector.py` (`get_author_firstname`), `LGA
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ShotSync_DualWrite.py` (`from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import is_safe_python_executable, resolve_background_python, enqueue_dual_write`)
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_PipeSyncEvents.py` (`from LGA_NKS_Shared.LGA_NKS_PipeSyncEvents import notify_task_status_changed, server_name`)
 - `LGA_HieroTools/LGA_NKS_Shared/SecureConfig_Reader.py` (`from LGA_NKS_Shared.SecureConfig_Reader import decrypt, get_flow_credentials`)
-- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py` (`from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, get_backend_mode, is_client_context, is_shotsync_backend, write_backend_mode, get_pipesync_config_dir, get_secure_config_path, get_key_path`)
+- `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ContextProfile.py` (`from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, get_backend_mode, is_client_context, is_shotsync_backend, get_pipesync_config_dir, get_secure_config_path, get_key_path`)
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py` (`Worker.run`, `Push_Task_Status`, `push_from_selected_clips`)
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_ShotSync_Push.py` (`execute_shotsync_push_operation`, `_build_reverse_meta`, `_filter_versions`, `_pick_version`, `_extract_version_number`)
 - `LGA_HieroTools/LGA_NKS_Assignee_Panel_py/LGA_NKS_Flow_Assign_Assignee.py` (`ShotSyncAssignManager`, `AssignSelectedTasksWorker.run`)

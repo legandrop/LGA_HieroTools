@@ -157,7 +157,7 @@ nueva.
    Test: `tests/test_flow_pull_window_settings.py`. Capturas: fixtures
    `h3_flow_pull.py` y `h3b_flow_pull_only_me.py` del harness de UI.
 
-   **De dónde sale el usuario:** de `get_normal_login()` (perfil PipeSync normal),
+   **De dónde sale el usuario:** de `get_normal_login()` (la cuenta de ShotSync de studio),
    igual que los botones Prev/Next Rev del ViewerTL. No del contexto activo: en
    modo client ese perfil es el de la editora, y con ese login el Pull no
    reconocía los reviews de quien está en la máquina, ni para este filtro ni para

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.67 | Lega
+  LGA_NKS_Flow_Panel v2.68 | Lega
 
   Panel Flow Review con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.68: Antes del Pull se mira la app de cada proyecto del timeline.
   v2.67: Flow Pull pone al dia la base local de ShotSync antes de comparar
          (pull_when_updated), con el boton en espera y la interfaz libre.
   v2.66: Los prerequisitos de Pull y Push los chequea cada uno, que sabe de
@@ -90,7 +91,7 @@ from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import get_push_buttons, is_note_capable
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning, show_error
-from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_timeline_backend
+from LGA_NKS_Shared.LGA_NKS_ProjectBackend import resolve_timeline_targets
 from LGA_NKS_Shared.LGA_NKS_Slate_Config import (
     SLATE_CONTEXT_MODE,
     SUBMISSION_BUTTON_LABEL,
@@ -582,12 +583,12 @@ class ColorChangeWidget(QtWidgets.QWidget):
         hilo, con el boton esperando. Si no se puede o tarda de mas, el Pull
         corre igual con lo que hay y lo dice en sus resultados.
         """
-        target = resolve_timeline_backend()
-        if not local_sync.needs_update(target, local_sync.PULL_MAX_AGE_SEC):
-            if target.backend != local_sync.SHOTSYNC and local_sync.uses_shotsync(target.mode):
-                # Se esta leyendo PipeSync porque ShotSync no pudo: se insiste
-                # de fondo, sin demorar este Pull.
-                local_sync.request_update(local_sync.PANEL_MAX_AGE_SEC, context=target.mode)
+        stale = [
+            target
+            for target in resolve_timeline_targets()
+            if local_sync.needs_update(target, local_sync.PULL_MAX_AGE_SEC)
+        ]
+        if not stale:
             run_pull()
             return
 
@@ -607,7 +608,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
         button.setEnabled(False)
         local_sync.request_update(
             local_sync.PULL_MAX_AGE_SEC,
-            context=target.mode,
+            context=stale[0].mode,
             on_start=waiting,
             on_done=ready,
             by_user=True,

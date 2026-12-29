@@ -2,17 +2,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectBackend v1.02 | Lega
+  LGA_NKS_ProjectBackend v1.03 | Lega
 
-  En contexto client, con qué app se trabaja cada proyecto: PipeSync Client o
-  ShotSync. En una misma PC pueden estar las dos, cada una con sus proyectos, su
-  base local, sus claves y su servidor.
+  En contexto client, con qué app se trabaja cada proyecto. Todos van con ShotSync,
+  salvo los que siguen en Flow, que van con PipeSync Client. En una misma PC pueden
+  estar las dos apps, cada una con sus proyectos, su base, sus claves y su servidor.
 
-  La regla (la misma que usa FileManager S3):
-    1. Si en la PC hay una sola de las dos apps, es ésa.
-    2. Si están las dos, la que tiene el proyecto en su base local.
-    3. Si está en las dos o en ninguna, la única que le tiene un bucket cargado.
-    4. Si no se puede saber, no se escribe nada y se avisa (`certain` False).
+  La regla vive en una sola función, `stays_in_flow()`:
+    1. Sigue en Flow el proyecto que tiene PipeSync Client en esta PC: en su base
+       local o, si la base no está, con su bucket cargado en el perfil.
+    2. Cualquier otro es de ShotSync.
+    3. Si no se puede saber, o falta la app que le toca, no se escribe nada y se
+       avisa (`certain` False). Nunca se pasa a la otra app.
 
   Por qué hace falta un alcance por hilo: los ids de tasks y shots se repiten
   entre los dos servidores. La base de donde sale un id, las claves y el
@@ -23,11 +24,13 @@ ____________________________________________________________________
   nuevo NO hereda el alcance: el worker recibe la elección y entra con
   `@in_project_scope` en su run().
 
-  En contexto studio la elección es el backend configurado, el mismo para todos
-  los proyectos. El alcance vale igual: si la app cambia mientras corre una
-  operación (el botón del Projects Panel, o ShotSync que no se pudo poner al
-  día), esa operación termina con la que empezó.
+  En contexto studio la app es siempre ShotSync.
 
+  v1.03: Un proyecto va a Flow sólo si lo tiene PipeSync Client. Antes, en una PC con
+         una sola de las dos apps, todo iba a esa: un proyecto de ShotSync podía
+         terminar en Flow, y uno de Flow en ShotSync. Fuera de un alcance, en client
+         no se escribe nunca. resolve_timeline_targets() da la app de cada proyecto
+         del timeline, y reemplaza a la que elegía una para todos.
   v1.02: Hay una sola ShotSync para studio y client. Su base client se busca al
          lado de ella; la de la edición aparte de hasta la 1.11 se lee sólo si
          la única todavía no tiene proyectos. Una anterior a la 1.12 que nunca
@@ -65,9 +68,6 @@ DB_FILENAME = "pipesync.db"
 # consulta se hace muchas veces por operación; mirar el disco, no.
 _RECHECK_SEC = 2.0
 _DB_TIMEOUT_SEC = 2.0
-# Con esta cantidad de clips del mismo proyecto alcanza para saber de cuál es
-# un timeline, sin recorrer cientos.
-_TIMELINE_SAMPLE = 20
 
 _APPS = {
     PIPESYNC: {
@@ -408,6 +408,32 @@ def _projects_with_bucket(app):
     return projects
 
 
+def stays_in_flow(key, apps):
+    """True si el proyecto sigue en Flow, False si es de ShotSync, None si no se sabe.
+
+    La única excepción a que todo sea de ShotSync, y el único lugar donde se decide.
+    No hay una lista de nombres: siguen en Flow los proyectos que tiene PipeSync
+    Client, que entra a otro sitio de Flow que el del estudio. Cuando el último
+    termine, esta función devuelve False y se va con lo que cuelga de ella.
+    """
+    pipesync, shotsync = apps[PIPESYNC], apps[SHOTSYNC]
+    in_pipesync, in_shotsync = (key in (app.projects or ()) for app in (pipesync, shotsync))
+    has_bucket, other_has_bucket = (
+        key in _projects_with_bucket(app) for app in (pipesync, shotsync)
+    )
+    # Si no hay base que leer, el perfil dice qué proyectos tenía: queda en la PC
+    # aunque se desinstale la app.
+    if in_pipesync or (has_bucket and not pipesync.projects):
+        if in_shotsync or (other_has_bucket and not in_pipesync):
+            # Los dos lo tienen. Mandarlo a Flow por las dudas perdería datos: sólo
+            # se resuelve si el bucket lo tiene cargado nada más que ShotSync.
+            return False if other_has_bucket and not has_bucket else None
+        return True
+    if pipesync.projects is None and not in_shotsync and not other_has_bucket:
+        return None  # la base está y no se pudo leer: podría tenerlo
+    return False
+
+
 def _resolve_client(key):
     apps = client_apps()
     pipesync, shotsync = apps[PIPESYNC], apps[SHOTSYNC]
@@ -415,48 +441,57 @@ def _resolve_client(key):
     def answer(backend, reason=""):
         return ProjectBackend(key, _ctx.MODE_CLIENT, backend, not reason, reason)
 
-    if shotsync.installed and not pipesync.installed:
-        return answer(SHOTSYNC)
-    if not shotsync.installed:
-        return answer(PIPESYNC)
-
     if not key:
-        return answer(PIPESYNC, "Could not tell which project this clip belongs to.")
+        return answer(SHOTSYNC, "Could not tell which project this clip belongs to.")
 
-    def has_bucket(app):
-        return key in _projects_with_bucket(app)
-
-    in_pipesync, in_shotsync = (key in (app.projects or ()) for app in (pipesync, shotsync))
-    # Una base que no se pudo leer podría tenerlo. Alcanza para dudar si nadie más
-    # lo tiene, o si esa app además le cargó un bucket.
-    for app, other_has_it in ((shotsync, in_pipesync), (pipesync, in_shotsync)):
-        if app.projects is None and (not other_has_it or has_bucket(app)):
-            return answer(
-                PIPESYNC,
-                "Could not read the local database of %s, so it is not clear which "
-                "app has %s. Try again in a moment." % (app.label, key),
-            )
-    if in_pipesync != in_shotsync:
-        return answer(SHOTSYNC if in_shotsync else PIPESYNC)
-    # En las dos o en ninguna: la única que le cargó un bucket.
-    with_bucket = [app for app in (pipesync, shotsync) if has_bucket(app)]
-    if len(with_bucket) == 1:
-        return answer(with_bucket[0].backend)
-    if in_shotsync or with_bucket:
+    in_flow = stays_in_flow(key, apps)
+    if in_flow:
+        if pipesync.installed:
+            return answer(PIPESYNC)
         return answer(
             PIPESYNC,
+            "%s is still in Flow and needs PipeSync Client, which is not installed "
+            "on this computer." % key,
+        )
+    if in_flow is None:
+        if pipesync.projects is None:
+            return answer(
+                SHOTSYNC,
+                "Could not read the local database of PipeSync Client, so it is not clear "
+                "which app has %s. Try again in a moment." % key,
+            )
+        return answer(
+            SHOTSYNC,
             "%s is in both PipeSync Client and ShotSync, so it is not "
             "clear which one it belongs to." % key,
         )
+
     if shotsync.needs_update:
+        return answer(SHOTSYNC, "%s needs ShotSync. %s" % (key, _cli().CLIENT_NEEDS_UPDATE_TEXT))
+    if key in (shotsync.projects or ()) or key in _projects_with_bucket(shotsync):
+        return answer(SHOTSYNC)
+    if not shotsync.installed:
         return answer(
-            PIPESYNC,
-            "%s is not in PipeSync Client. %s" % (key, _cli().CLIENT_NEEDS_UPDATE_TEXT),
+            SHOTSYNC, "%s needs ShotSync, which is not set up on this computer." % key
+        )
+    if shotsync.projects is None:
+        return answer(
+            SHOTSYNC,
+            "Could not read the local database of ShotSync, so it is not clear if it "
+            "has %s. Try again in a moment." % key,
+        )
+    # Puede ser uno nuevo de ShotSync que todavía no se bajó, o uno de Flow en una
+    # PC sin PipeSync Client. Un Pull primero pone al día ShotSync y vuelve a mirar.
+    if pipesync.installed:
+        return answer(
+            SHOTSYNC,
+            "%s is not in ShotSync or in PipeSync Client on this computer. "
+            "Sync the app that has it and try again." % key,
         )
     return answer(
-        PIPESYNC,
-        "%s is not in PipeSync Client or in ShotSync on this computer. "
-        "Sync the app that has it and try again." % key,
+        SHOTSYNC,
+        "%s is not in ShotSync on this computer. Open ShotSync, sync and try again. "
+        "If the project is still in Flow, it needs PipeSync Client." % key,
     )
 
 
@@ -465,8 +500,7 @@ def resolve_project_backend(project_name):
     key = project_key(project_name)
     mode = _ctx.get_context_mode()
     if mode != _ctx.MODE_CLIENT:
-        # Adentro de una operación es la app con la que empezó, no la de ahora.
-        return ProjectBackend(key, mode, _ctx.get_backend_mode(), True, "")
+        return ProjectBackend(key, mode, SHOTSYNC, True, "")
     return _resolve_client(key)
 
 
@@ -518,15 +552,18 @@ def resolve_clips_backend(clips):
         return unknown
     if len({target.backend for target in targets}) > 1:
         return ProjectBackend(
-            "", _ctx.MODE_CLIENT, PIPESYNC, False,
+            "", _ctx.MODE_CLIENT, SHOTSYNC, False,
             "The selected clips belong to projects of different apps. "
             "Select clips from a single project.",
         )
     return targets[0] if targets else resolve_project_backend("")
 
 
-def _timeline_project(sequence):
-    """Proyecto de la mayoría de los clips del timeline, o el del .hrox."""
+def _timeline_projects(sequence):
+    """Los proyectos de los clips del timeline, del que más tiene al que menos.
+
+    Sin ningún clip con proyecto en la ruta, el del .hrox.
+    """
     naming = _naming()
     counts = {}
     for track in sequence.videoTracks():
@@ -538,29 +575,28 @@ def _timeline_project(sequence):
             project = project_key(naming.extract_project_name_from_path(path))
             if project:
                 counts[project] = counts.get(project, 0) + 1
-                if counts[project] >= _TIMELINE_SAMPLE:
-                    return project
     if counts:
-        return max(counts, key=counts.get)
+        return sorted(counts, key=lambda project: -counts[project])
     try:
-        return sequence.project().name().split("_", 1)[0]
+        return [sequence.project().name().split("_", 1)[0]]
     except Exception:
-        return ""
+        return [""]
 
 
-def resolve_timeline_backend(sequence=None):
-    """La app del proyecto del timeline activo. Sólo desde el hilo de la interfaz.
+def resolve_timeline_targets(sequence=None):
+    """La app de cada proyecto del timeline activo, uno por proyecto. Nunca vacío.
 
-    El timeline se recorre únicamente si hace falta: en client y con las dos
-    apps en la PC.
+    Sólo desde el hilo de la interfaz. En studio la app es una sola y el timeline
+    no se recorre.
     """
-    if _ctx.get_context_mode() != _ctx.MODE_CLIENT or not both_client_apps_present():
-        return resolve_project_backend("")
+    if _ctx.get_context_mode() != _ctx.MODE_CLIENT:
+        return [resolve_project_backend("")]
     if sequence is None:
         import hiero.ui
 
         sequence = hiero.ui.activeSequence()
-    return resolve_project_backend(_timeline_project(sequence) if sequence else "")
+    projects = _timeline_projects(sequence) if sequence else [""]
+    return [resolve_project_backend(project) for project in projects]
 
 
 def not_written_message(target):
@@ -628,16 +664,13 @@ def scoped_backend(mode):
 def client_backend():
     """Backend de este hilo en client: el del alcance y, sin alcance, el de la PC.
 
-    Sin alcance y con las dos apps instaladas responde PipeSync Client, como
-    siempre. Eso vale para leer; lo que escribe entra siempre en un alcance.
+    Sin alcance responde PipeSync Client si está instalada. Eso vale para leer lo
+    que no es de un proyecto; lo que escribe entra siempre en un alcance.
     """
     scoped = scoped_backend(_ctx.MODE_CLIENT)
     if scoped:
         return scoped
-    apps = client_apps()
-    if apps[SHOTSYNC].installed and not apps[PIPESYNC].installed:
-        return SHOTSYNC
-    return PIPESYNC
+    return PIPESYNC if client_apps()[PIPESYNC].installed else SHOTSYNC
 
 
 def write_blocker():
@@ -655,9 +688,7 @@ def write_blocker():
         return ""
     if target is not None:
         return target.reason
-    if both_client_apps_present():
-        return "Could not tell which project this change belongs to."
-    return ""
+    return "Could not tell which project this change belongs to."
 
 
 def by_project(loader):

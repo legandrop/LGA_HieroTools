@@ -30,6 +30,8 @@ import LGA_NKS_Shared.LGA_NKS_PipeSyncPaths as paths
 
 PIPESYNC = local_sync.PIPESYNC
 SHOTSYNC = local_sync.SHOTSYNC
+# La variable con la que antes se elegía la app. Tiene que dar lo mismo.
+OLD_BACKEND_ENV = "LGA_HIEROTOOLS_BACKEND"
 MINUTE = 60.0
 DAY = 24 * 60 * MINUTE
 
@@ -67,7 +69,6 @@ def reset_local_sync():
     state.attempts.clear()
     state.data.clear()
     state.no_answer.clear()
-    state.use_pipesync = False
     state.updating[:] = []
     state.listeners.clear()
     state.results.clear()
@@ -119,10 +120,11 @@ class FakeShotSync:
 class StudioPC:
     """`with StudioPC(pipesync=<edad>, shotsync=<edad>) as pc:`. Sin edad, esa app no está."""
 
-    def __init__(self, pipesync=None, shotsync=None, chosen="", installed=True):
+    def __init__(self, pipesync=None, shotsync=None, chosen="", installed=True, old_env=""):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.ini = self.root / "LGA_HieroTools_context.ini"
+        self.old_env = old_env
         self.choose(chosen)
         self.pipesync_db = self.root / "PipeSync" / "cache" / "pipesync.db"
         self.shotsync_db = self.root / "ShotSync" / "cache" / "pipesync.db"
@@ -143,7 +145,7 @@ class StudioPC:
                     "APPDATA": str(self.root / "AppData"),
                     "LOCALAPPDATA": str(self.root / "LocalAppData"),
                     ctx.ENV_CONTEXT_INI: str(self.ini),
-                    ctx.ENV_BACKEND: "",
+                    OLD_BACKEND_ENV: self.old_env,
                 },
             ),
             mock.patch("subprocess.run", self.cli),
@@ -155,7 +157,6 @@ class StudioPC:
                     module, "_fixed_shotsync_db_candidates", lambda: iter([self.shotsync_db])
                 ),
                 mock.patch.object(module, "_default_cache_dir", self._cache_dir),
-                mock.patch.object(module, "_shotsync_installed", self.exe.is_file),
             ]
         for module in (paths, paths_plain):
             self._patches += [
@@ -192,7 +193,7 @@ class StudioPC:
         self._tmp.cleanup()
 
     def choose(self, backend):
-        """Lo que deja escrito el botón PipeSync | ShotSync del Projects Panel."""
+        """Lo que dejaba escrito el botón PipeSync | ShotSync del Projects Panel."""
         text = "[Context]\nmode = studio\n"
         if backend:
             text += "[Backend]\nprovider = %s\n" % backend

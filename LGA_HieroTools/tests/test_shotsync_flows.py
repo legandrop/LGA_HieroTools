@@ -816,7 +816,7 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
         self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         self.env_patch = mock.patch.dict(
             os.environ,
-            {ctx_profile.ENV_CONTEXT_INI: str(self.ini_path), ctx_profile.ENV_BACKEND: ""},
+            {ctx_profile.ENV_CONTEXT_INI: str(self.ini_path)},
             clear=False,
         )
         self.env_patch.start()
@@ -1029,152 +1029,28 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
         self.assertIn(("task.set_people", {"task_id": 400, "responsible_ids": [55]}), sent)
 
 
-class ProjectsPanelBackendSwitchTests(unittest.TestCase):
+class ProjectsPanelContextToggleTests(unittest.TestCase):
     def setUp(self):
         from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
 
         self.QtWidgets = QtWidgets
         self.app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-        self.tmp = tempfile.TemporaryDirectory()
-        self.ini_path = Path(self.tmp.name) / "LGA_HieroTools_context.ini"
-        self.ini_path.write_text("[Context]\nmode = studio\n", encoding="utf-8")
-        self.env_patch = mock.patch.dict(
-            os.environ,
-            {ctx_profile.ENV_CONTEXT_INI: str(self.ini_path), ctx_profile.ENV_BACKEND: ""},
-            clear=False,
-        )
-        self.env_patch.start()
-        # Una PC con PipeSync y sin la base de ShotSync, sea cual sea esta maquina.
-        self.db_patch = mock.patch.multiple(
-            ctx_profile,
-            _has_local_shotsync_db=lambda *_a, **_k: False,
-            _has_local_pipesync_db=lambda *_a, **_k: True,
-        )
-        self.db_patch.start()
 
-    def tearDown(self):
-        self.db_patch.stop()
-        self.env_patch.stop()
-        self.tmp.cleanup()
-
-    def test_backend_toggle_persists_shotsync_and_locks_on_client(self):
-        import ast
-        import copy
-
+    def test_there_is_no_app_selector(self):
         ui_mod = _load_module("ui_mgr_mod", PROJECTS_DIR / "LGA_NKS_UIManager.py")
-        panel_path = REPO_ROOT / "LGA_NKS_Projects_Panel.py"
-        tree = ast.parse(panel_path.read_text(encoding="utf-8-sig"))
-        panel_class = next(
-            node for node in tree.body if isinstance(node, ast.ClassDef) and node.name == "ProjectsPanel"
-        )
-        ns = {
-            "os": os,
-            "Path": Path,
-            "Style": ui_mod.Style,
-            "QtCore": sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].QtCore,
-            "is_widget_alive": sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].is_widget_alive,
-            "BACKEND_PIPESYNC": ctx_profile.BACKEND_PIPESYNC,
-            "BACKEND_SHOTSYNC": ctx_profile.BACKEND_SHOTSYNC,
-            "can_choose_backend": ctx_profile.can_choose_backend,
-            "get_backend_mode": ctx_profile.get_backend_mode,
-            "get_context_mode": ctx_profile.get_context_mode,
-            "normalize_backend_mode": ctx_profile.normalize_backend_mode,
-            "write_backend_mode": ctx_profile.write_backend_mode,
-            "invalidate_session_cache": lambda: None,
-            "refresh_color_management_cache": lambda: None,
-            "refresh_vendors_cache": lambda: None,
-            "load_project_colors": lambda: None,
-            "notify_backend_change": lambda b: None,
-            "show_warning": lambda *a, **k: None,
-            "debug_print": lambda *a, **k: None,
-            "set_custom_tooltip": lambda widget, text, *a, **k: widget.setToolTip(text),
-            "TOOLTIPS": {
-                "ctx_client": "Client",
-                "ctx_studio": "Studio",
-                "backend_pipesync": "Usar PipeSync (Flow / ShotGrid)",
-                "backend_shotsync": "Usar ShotSync (ShotReview)",
-            },
-        }
-        for method_name in (
-            "_refresh_context_toggle",
-            "_refresh_backend_toggle",
-            "_write_backend_mode",
-            "set_backend_mode",
-        ):
-            fn = copy.deepcopy(
-                next(
-                    n for n in panel_class.body
-                    if isinstance(n, ast.FunctionDef) and n.name == method_name
-                )
-            )
-            exec(compile(ast.Module(body=[fn], type_ignores=[]), str(panel_path), "exec"), ns)
+        self.assertFalse(hasattr(ui_mod.UIManager, "_build_backend_toggle"))
+        self.assertEqual([action for action, _t, _h in ui_mod.DATA_NOTICE_BUTTONS], ["open_shotsync"])
+        source = (REPO_ROOT / "LGA_NKS_Projects_Panel.py").read_text(encoding="utf-8-sig")
+        for name in ("set_backend_mode", "backend_pipesync_btn", "can_choose_backend"):
+            self.assertNotIn(name, source)
 
-        class DummyPanel:
-            debug_print = staticmethod(lambda *a, **k: None)
-
-            def _get_context_ini_path(self):
-                return Path(os.environ[ctx_profile.ENV_CONTEXT_INI])
-
-            def start_scan(self):
-                self.scans = getattr(self, "scans", 0) + 1
-
-            def _reload_after_context_switch(self):
-                self.start_scan()
-
-        for method_name in (
-            "_refresh_context_toggle",
-            "_refresh_backend_toggle",
-            "_write_backend_mode",
-            "set_backend_mode",
-        ):
-            setattr(DummyPanel, method_name, ns[method_name])
-
-        p = DummyPanel()
-        with mock.patch.object(ui_mod, "SWITCH_ALLOWED_LOGIN", "lega@wanka.tv"), \
-             mock.patch.object(ui_mod, "GET_NORMAL_PIPESYNC_LOGIN", lambda: "lega@wanka.tv"):
-            ctx_w = ui_mod.UIManager._build_context_toggle(p)
-            be_w = ui_mod.UIManager._build_backend_toggle(p)
-        self.assertIsNotNone(ctx_w)
-        self.assertIsNotNone(be_w)
-        self.assertTrue(p.backend_shotsync_btn.isEnabled())
-        # Con una sola app en la PC no hay nada que elegir
-        self.assertFalse(p.backend_toggle_widget.isVisible())
-
-        # Cambiar a ShotSync en studio
-        p.set_backend_mode("shotsync")
-        self.assertEqual(ctx_profile.get_backend_mode(), "shotsync")
-        self.assertIn("ShotSync", self.ini_path.read_text(encoding="utf-8"))
-
-        # Al cambiar contexto a client, se fuerza PipeSync y se oculta el toggle sin textos de Client
-        self.ini_path.write_text("[Context]\nmode = client\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
-        p._refresh_context_toggle()
-        self.assertEqual(ctx_profile.get_backend_mode(), "pipesync")
-        self.assertFalse(p.backend_toggle_widget.isVisible())
-        self.assertFalse(p.backend_pipesync_btn.isEnabled())
-        self.assertFalse(p.backend_shotsync_btn.isEnabled())
-        self.assertNotIn("#555555", p.backend_shotsync_btn.styleSheet())
-        self.assertNotIn("Client", p.backend_shotsync_btn.toolTip())
-
-        # Al volver a studio, el toggle vuelve a mostrarse con tooltips propios
-        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = ShotSync\n", encoding="utf-8")
-        p._refresh_context_toggle()
-        self.assertTrue(p.backend_toggle_widget.isVisible())
-        self.assertTrue(p.backend_shotsync_btn.isEnabled())
-        self.assertIn("ShotSync", p.backend_shotsync_btn.toolTip())
-
-        # Con las dos apps se elige, aunque la elegida sea PipeSync
-        self.ini_path.write_text("[Context]\nmode = studio\n[Backend]\nprovider = PipeSync\n", encoding="utf-8")
-        with mock.patch.object(ctx_profile, "_has_local_shotsync_db", return_value=True):
-            p._refresh_context_toggle()
-            self.assertTrue(p.backend_toggle_widget.isVisible())
-
-        # Tambien cuando GET_NORMAL_PIPESYNC_LOGIN no es Lega, PipeSync|ShotSync sigue visible en studio
-        p2 = DummyPanel()
-        with mock.patch.object(ui_mod, "GET_NORMAL_PIPESYNC_LOGIN", lambda: "artista@wanka.tv"):
-            ctx_w2 = ui_mod.UIManager._build_context_toggle(p2)
-            be_w2 = ui_mod.UIManager._build_backend_toggle(p2)
-        self.assertIsNone(ctx_w2)
-        self.assertIsNotNone(be_w2)
+    def test_context_toggle_is_only_for_its_user(self):
+        ui_mod = _load_module("ui_mgr_mod", PROJECTS_DIR / "LGA_NKS_UIManager.py")
+        for login, shown in (("lega@wanka.tv", True), ("artista@wanka.tv", False), ("", False)):
+            with mock.patch.object(ui_mod, "SWITCH_ALLOWED_LOGIN", "lega@wanka.tv"), \
+                 mock.patch.object(ui_mod, "GET_NORMAL_PIPESYNC_LOGIN", lambda: login):
+                toggle = ui_mod.UIManager._build_context_toggle(types.SimpleNamespace())
+            self.assertEqual(toggle is not None, shown, login)
 
     def test_shot_info_refresh_worker_alignment_cancel_and_refresh_error(self):
         import json as _json

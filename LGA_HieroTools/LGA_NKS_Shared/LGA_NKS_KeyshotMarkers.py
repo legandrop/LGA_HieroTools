@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_KeyshotMarkers v1.02 | Lega
+  LGA_NKS_KeyshotMarkers v1.03 | Lega
 
   Markers rojos de keyshot en el timeline activo. Los llama el Flow Pull
   al terminar, en cada corrida.
 
+  v1.03: Acepta varias bases: un timeline puede tener proyectos de dos apps.
   v1.02: Incremental: los markers propios que ya estan en su lugar se
          quedan y solo se saca y se pone la diferencia (plan_marker_changes).
          Borrar y volver a poner los 75 markers de un timeline en cada Pull
@@ -65,13 +66,18 @@ def _noop_log(*_args):
     pass
 
 
-def load_keyshot_shots(stats_db_path):
+def load_keyshot_shots(stats_db_paths):
     """Set de (proyecto, shot) en minusculas con alguna task keyshot.
 
     Abre la DB en solo lectura. Devuelve None si la DB no existe o no se
     puede leer: el que llama distingue "sin dato" de "ningun keyshot", porque
-    sin dato no hay que borrar los markers que ya estan.
+    sin dato no hay que borrar los markers que ya estan. Con varias bases junta
+    los de todas, y alcanza con que falte una para devolver None.
     """
+    if isinstance(stats_db_paths, (list, tuple)):
+        found = [load_keyshot_shots(path) for path in stats_db_paths]
+        return None if not found or None in found else set().union(*found)
+    stats_db_path = stats_db_paths
     if not stats_db_path or not os.path.exists(stats_db_path):
         return None
     uri = "file:%s?mode=ro" % stats_db_path.replace("\\", "/")

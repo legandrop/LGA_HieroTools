@@ -79,7 +79,6 @@ class ClientPC:
                     "APPDATA": str(self.appdata),
                     "LOCALAPPDATA": str(self.root / "LocalAppData"),
                     "LGA_HIEROTOOLS_CONTEXT_INI": str(self.ini),
-                    "LGA_HIEROTOOLS_BACKEND": "",
                     "LGA_PIPESYNC_DB_CLIENT": "",
                     "LGA_SHOTSYNC_DB_CLIENT": "",
                     "SHOTSYNC_EXE": "",

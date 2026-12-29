@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPaths v1.06 | Lega
+  LGA_NKS_PipeSyncPaths v1.07 | Lega
 
   Helpers de rutas de PipeSync para LGA_HieroTools.
   Centraliza resolución de DB/cache por contexto (studio/client).
@@ -13,6 +13,8 @@ ____________________________________________________________________
   desarrollo (C:/Portable/LGA_PipeSync_2/...) cuando se corrió el PipeSync de
   dev, y no queremos que HieroTools lea/escriba ahí.
 
+  v1.07: Si ShotSync no contesta, su base se busca en todas las instalaciones
+         conocidas. Antes solo en dos carpetas, y se veia como si no hubiera datos.
   v1.06: En client la base es la de la app que tiene el proyecto
          (LGA_NKS_ProjectBackend.client_db_path).
   v1.05: En ShotSync las rutas de las bases salen de get_session_paths(), que no
@@ -42,6 +44,7 @@ from LGA_NKS_ContextProfile import (
     get_shotsync_default_cache_dir,
     is_client_context,
     normalize_backend_mode,
+    shotsync_studio_db_candidates,
 )
 from LGA_NKS_ProjectBackend import client_backend, client_db_path
 from SecureConfig_Reader import read_secure_config
@@ -79,15 +82,13 @@ def _shotsync_db_path(filename="pipesync.db", exists=os.path.exists):
     except Exception:
         pass
 
+    # ShotSync no contesto o no esta: sirve la ultima base que haya bajado.
     default_dir = get_shotsync_default_cache_dir()
-    primary_candidate = default_dir / filename
-    if sys.platform == "win32" and not exists(str(primary_candidate)):
-        local_app_data = str(os.getenv("LOCALAPPDATA") or "").strip()
-        if local_app_data:
-            alt_candidate = Path(local_app_data) / "LGA" / "ShotSync" / "cache" / filename
-            if exists(str(alt_candidate)):
-                return os.path.normpath(str(alt_candidate))
-    return os.path.normpath(str(primary_candidate))
+    for base in shotsync_studio_db_candidates():
+        candidate = Path(base).with_name(filename)
+        if exists(str(candidate)):
+            return os.path.normpath(str(candidate))
+    return os.path.normpath(str(default_dir / filename))
 
 
 def _installed_cache_dir():

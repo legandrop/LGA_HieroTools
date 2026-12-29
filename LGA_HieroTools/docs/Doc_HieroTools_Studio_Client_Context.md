@@ -20,7 +20,7 @@ HieroTools, qué scripts quedaron adaptados y cuáles requieren revisión adicio
   [Docu_Backend_por_Proyecto.md](Docu_Backend_por_Proyecto.md).
 - Preflight bloqueante en Pull/Push con mensajes UI cuando faltan prerequisitos.
 - Projects Panel con switch Studio/Client visible solo para `lega@wanka.tv`
-  (leyendo PipeSync normal).
+  (la cuenta con la que se entró a ShotSync en studio).
 - Para los demás usuarios, el Projects Panel no crea ni conecta los botones del
   switch; el panel inicia normalmente y usa el contexto configurado.
 
@@ -66,8 +66,8 @@ por el zip que instalo (ver Packaging), y nunca lo cambia en caliente. Por eso
 toda la maquinaria dinamica esta detras de un gate:
 
 - `LGA_NKS_Shared/LGA_NKS_ContextSwitch.py` resuelve `has_context_switch()`
-  comparando el `Flow.Login` del perfil PipeSync **normal** contra
-  `SWITCH_USER_LOGIN`. El resultado no cambia durante la sesion, asi que se
+  comparando la cuenta de ShotSync de **studio** contra `SWITCH_USER_LOGIN`; si nunca
+  se entró a ShotSync, el `Flow.Login` del perfil de PipeSync. El resultado no cambia durante la sesion, asi que se
   memoiza: resolverlo implica leer y desencriptar `config.secure`, y antes lo
   hacian por separado el Projects Panel (dos veces), el UIManager y el ViewerTL.
 - Si el gate da **False**, `subscribe()` y `notify()` no hacen nada: no se

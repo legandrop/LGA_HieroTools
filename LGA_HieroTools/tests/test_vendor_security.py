@@ -346,8 +346,8 @@ class VendorSecurityTests(unittest.TestCase):
         def runner(command, **kwargs):
             calls.append(command)
             return Done()
-        # El backend fijo: sin esto dependia de que app tuviera instalada la PC.
-        with mock.patch.dict(os.environ, {"LGA_HIEROTOOLS_BACKEND": "PipeSync"}):
+        # Con PipeSync Client. El de ShotSync esta en test_shotsync_core.py.
+        with mock.patch("LGA_NKS_Shared.LGA_NKS_ContextProfile.get_backend_mode", lambda: "pipesync"):
             result = run_canonical_wasabi_grant(
                 "Flow User", profile={"wasabi_user": "iam-user"}, runner=runner,
                 path_resolver=lambda name: ("C:/runtime/PipeSync_py.exe", "C:/app/py_scr/" + name),

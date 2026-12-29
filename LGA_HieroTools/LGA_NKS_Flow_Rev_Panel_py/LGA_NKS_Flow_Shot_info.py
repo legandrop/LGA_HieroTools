@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Shot_info v2.09 | Lega
+  LGA_NKS_Flow_Shot_info v2.10 | Lega
 
   Imprime informacion del shot y las versiones de la task seleccionada
   (comp, roto o cleanup) en el playhead.
 
+  v2.10: La app sale del clip que se muestra y no del timeline (HieroOperations.load).
   v2.09: En client lee la app que tiene el proyecto del timeline, y los
          adjuntos de las notas se piden a esa misma. Si la app todavia no
          sincronizo lo dice, en vez de no abrir nada. Las fechas de ShotSync,
@@ -138,10 +139,9 @@ from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     is_client_context,
 )
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
-    current_target,
     in_project_scope,
     project_scope,
-    resolve_timeline_backend,
+    resolve_clips_backend,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe_backend_change
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
@@ -1674,11 +1674,39 @@ class ShotGridManager:
 class HieroOperations:
     """Clase para manejar operaciones en Hiero."""
 
-    def __init__(self, shotgrid_manager):
-        self.sg_manager = shotgrid_manager
+    def __init__(self):
+        self.sg_manager = None
+        self.target = None  # la app del shot que se esta mostrando
         # Sincronizar debug con el módulo utilitario
         if HAS_CLIP_UTILS:
             clip_utils.DEBUG = DEBUG
+
+    def open_data(self, clips):
+        """Abre la base de la app de esos clips. Devuelve por que no se pudo, o ""."""
+        target = resolve_clips_backend(clips)
+        if not target.certain:
+            return target.reason
+        if self.sg_manager is not None and self.target[1:3] == target[1:3]:  # lado y app
+            self.target = target
+            return ""
+        with project_scope(target):
+            db_path = get_pipesync_db_path("pipesync.db")
+            app_label = get_backend_label()
+        if not os.path.exists(db_path):
+            debug_print(f"DB file not found at path: {db_path}")
+            return (
+                f"{app_label} has not synced on this computer yet.\n\n"
+                "Open it, sync and try again."
+            )
+        self.close()
+        self.sg_manager = ShotGridManager(db_path)
+        self.target = target
+        return ""
+
+    def close(self):
+        if self.sg_manager is not None:
+            self.sg_manager.close()
+            self.sg_manager = None
 
     def parse_exr_name(self, file_name):
         """Extrae el nombre base del archivo EXR y el numero de version."""
@@ -1689,19 +1717,17 @@ class HieroOperations:
         version_number = version_match.group(1) if version_match else "Unknown"
         return base_name, version_number
 
-    def process_selected_clips(self, task_override=None):
-        """Procesa el clip del playhead resolviendo la task entre las disponibles.
+    def find_clips(self, task_override=None):
+        """(clips, task) a mostrar: el del playhead, resolviendo su task.
 
         Si en el playhead hay clips de varias tasks (`_comp_`, `_roto_`, `_cleanup_`),
         muestra un popover para elegir cuál mostrar. Si hay una sola, la usa
         automáticamente. Si no hay clip en ninguna, cae al método actual con
         TRACK_comp_EXR y selección como fallback.
         """
-        debug_print("Processing selected clips...")
-
         if not HAS_CLIP_UTILS:
             debug_print("ERROR: Módulo LGA_NKS_GetClip no disponible. No se pueden procesar clips.")
-            return []
+            return [], "comp"
 
         seq = hiero.ui.activeSequence()
         if task_override:
@@ -1733,16 +1759,32 @@ class HieroOperations:
 
         # Task name a usar en find_task: la resuelta del playhead, o 'comp' por compatibilidad
         active_task_name = resolved_task or "comp"
-
-        results = []
-        if not clips_to_process:
+        # Pasar de largo los clips que sean efectos
+        clips = [
+            clip
+            for clip in clips_to_process
+            if not isinstance(clip, hiero.core.EffectTrackItem)
+        ]
+        if not clips:
             debug_print("No se encontraron clips para procesar.")
-            return results
+        return clips, active_task_name
 
-        for clip in clips_to_process:
-            if isinstance(clip, hiero.core.EffectTrackItem):
-                continue  # Pasar de largo los clips que sean efectos
+    def load(self, task_override=None):
+        """(resultados, motivo) del shot del playhead. Con motivo no hay nada que mostrar."""
+        clips, active_task_name = self.find_clips(task_override)
+        if not clips:
+            return [], ""
+        paths = [clip.source().mediaSource().fileinfos()[0].filename() for clip in clips]
+        reason = self.open_data([(path, os.path.basename(path)) for path in paths])
+        if reason:
+            return [], reason
+        with project_scope(self.target):
+            return self.process_clips(clips, active_task_name), ""
 
+    def process_clips(self, clips, active_task_name):
+        """Los datos de cada clip, de la base de su app."""
+        results = []
+        for clip in clips:
             file_path = clip.source().mediaSource().fileinfos()[0].filename()
             exr_name = os.path.basename(file_path)
             base_name, version_number = self.parse_exr_name(exr_name)
@@ -1871,7 +1913,7 @@ class GUIWindow(QWidget):
         self.hiero_ops = hiero_ops
         # La ventana queda abierta despues de main(): lo que se le pida mas
         # tarde tiene que ir a la misma app de la que salieron sus datos.
-        self.project_backend = current_target()
+        self.project_backend = hiero_ops.target
         self._wrapping_labels = []
         self._assignment_spans = []
         # Alto automatico: vigente hasta que el usuario redimensiona la
@@ -2148,9 +2190,18 @@ class GUIWindow(QWidget):
         Es lo que usa LGA_NKS_ShotInfoOnReview cuando la ventana ya esta
         abierta: mismo lugar, mismo tamano, sin parpadeo y sin activarla.
         """
-        results = self.hiero_ops.process_selected_clips(task_override=task_name)
+        results, reason = self.hiero_ops.load(task_name)
+        if reason:
+            show_warning(None, "Shot Info", reason)
+            return
+        # El shot nuevo puede ser de otra app que el anterior.
+        previous, self.project_backend = self.project_backend, self.hiero_ops.target
+        changed = (previous or ())[1:3] != (self.project_backend or ())[1:3]
         self.set_opening_placement(previous_placement=self.placement())
-        self.display_results(results)
+        with project_scope(self.project_backend):
+            if changed:
+                _refresh_user_colors()
+            self.display_results(results)
         self.scroll_area.verticalScrollBar().setValue(0)
 
     def _on_keep_on_top_toggled(self, checked):
@@ -2868,31 +2919,21 @@ def main(task_name=None, align_left=False, previous_placement=None, activate=Tru
     previous_placement: (QPoint, ancho) de la ventana a la que reemplaza.
     activate: False la muestra sin sacarle el foco a la ventana que la pidio.
     """
-    target = resolve_timeline_backend()
-    if not target.certain:
-        show_warning(None, "Shot Info", target.reason)
+    hiero_ops = HieroOperations()
+    results, reason = hiero_ops.load(task_name)
+    if reason:
+        show_warning(None, "Shot Info", reason)
         return
-    with project_scope(target):
+    # Todo lo que sigue corre con la app de ese shot, no con la del timeline: en un
+    # timeline puede haber proyectos de las dos.
+    with project_scope(hiero_ops.target):
         if is_client_context():
             _refresh_user_colors()
-        _open_window(task_name, align_left, previous_placement, activate)
+        _open_window(hiero_ops, results, align_left, previous_placement, activate)
 
 
-def _open_window(task_name, align_left, previous_placement, activate):
+def _open_window(hiero_ops, results, align_left, previous_placement, activate):
     global app, window
-    db_path = get_pipesync_db_path("pipesync.db")
-
-    if not os.path.exists(db_path):
-        debug_print(f"DB file not found at path: {db_path}")
-        show_warning(
-            None,
-            "Shot Info",
-            f"{get_backend_label()} has not synced on this computer yet.\n\n"
-            "Open it, sync and try again.",
-        )
-        return
-    sg_manager = ShotGridManager(db_path)
-    hiero_ops = HieroOperations(sg_manager)
     if not QApplication.instance():
         app = QApplication(sys.argv)
     else:
@@ -2905,7 +2946,6 @@ def _open_window(task_name, align_left, previous_placement, activate):
     # despues no tiene efecto y la ventana se activa igual.
     if not activate:
         window.setAttribute(Qt.WA_ShowWithoutActivating, True)
-    results = hiero_ops.process_selected_clips(task_override=task_name)
     debug_print(f"Results: {results}")
     window.display_results(results)
     window.show()

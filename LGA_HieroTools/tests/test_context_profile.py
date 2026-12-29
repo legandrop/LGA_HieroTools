@@ -98,21 +98,6 @@ class ContextProfileResolutionTest(unittest.TestCase):
         write_ini(self.build_marker, "client")
         self.loose_ini.write_text("[Backend]\nprovider = ShotSync\n", encoding="utf-8")
         self.assertEqual(self.module.get_context_mode(), "client")
-        self.assertEqual(self.module.get_backend_mode(), "pipesync")
-
-    def test_write_backend_mode_usa_lf_y_bloquea_ini_suelto_sin_context_en_client(self):
-        # En studio escribe con LF y reemplazo atomico
-        written = self.module.write_backend_mode("shotsync", ini_path=self.loose_ini)
-        raw_bytes = written.read_bytes()
-        self.assertNotIn(b"\r\n", raw_bytes)
-        self.assertIn(b"provider = ShotSync", raw_bytes)
-
-        # En client (solo marca del build) bloquea escribir INI suelto sin [Context]
-        self.loose_ini.unlink()
-        write_ini(self.build_marker, "client")
-        with self.assertRaises(ValueError):
-            self.module.write_backend_mode("pipesync", ini_path=self.loose_ini)
-        self.assertFalse(self.loose_ini.exists())
 
     # --- Lectura de los INI: se relee solo cuando el archivo cambia ---
 
@@ -140,7 +125,7 @@ class ContextProfileResolutionTest(unittest.TestCase):
         lecturas = self._contar_lecturas()
         for _ in range(5):
             self.assertEqual(self.module.get_context_mode(), "client")
-            self.assertEqual(self.module.get_backend_mode(), "pipesync")
+            self.assertTrue(self.module.is_client_context())
         self.assertEqual(len(lecturas), 1)
 
     def test_un_cambio_del_mismo_largo_se_ve_en_la_consulta_siguiente(self):
@@ -173,15 +158,18 @@ class ContextProfileResolutionTest(unittest.TestCase):
         self.loose_ini.unlink()
         self.assertEqual(self.module.get_context_mode(), "studio")
 
-    def test_el_backend_del_ini_se_ve_al_cambiarlo(self):
-        with mock.patch.object(self.module, "_has_local_shotsync_db", return_value=False):
-            self.loose_ini.write_text("[Backend]\nprovider = ShotSync\n", encoding="utf-8")
-            self._envejecer(self.loose_ini)
-            self.assertEqual(self.module.get_backend_mode(), "shotsync")
-            self.assertEqual(self.module.get_backend_mode(), "shotsync")
-            # "ShotSync" y "PipeSync" tambien miden lo mismo.
-            self.module.write_backend_mode("pipesync", ini_path=self.loose_ini)
-            self.assertEqual(self.module.get_backend_mode(), "pipesync")
+    def test_studio_es_shotsync_diga_lo_que_diga_una_eleccion_vieja(self):
+        self.assertEqual(self.module.get_backend_mode(), "shotsync")
+        for texto in ("[Backend]\nprovider = PipeSync\n", "[Context]\nmode = studio\nbackend = PipeSync\n"):
+            self.loose_ini.write_text(texto, encoding="utf-8")
+            with mock.patch.dict(os.environ, {"LGA_HIEROTOOLS_BACKEND": "PipeSync"}):
+                self.assertEqual(self.module.get_backend_mode(), "shotsync")
+                self.assertEqual(self.module.get_backend_label(), "ShotSync")
+                self.assertEqual(self.module.get_server_label(), "ShotSync")
+
+    def test_nombres_de_la_app_y_del_servidor(self):
+        self.assertEqual(self.module.get_backend_label("pipesync"), "PipeSync Client")
+        self.assertEqual(self.module.get_server_label("pipesync"), "Flow")
 
     def test_shotsync_json_solo_se_lee_si_ninguna_ruta_fija_tiene_la_base(self):
         consultadas = []
@@ -194,10 +182,15 @@ class ContextProfileResolutionTest(unittest.TestCase):
         self.assertEqual(len(consultadas), 1)
         self.assertFalse(any(p.endswith("ShotSync.json") for p in consultadas))
 
-        consultadas[:] = []
-        self.assertFalse(self.module._has_local_shotsync_db(exists=lambda p: consultadas.append(p) or False))
+        # El JSON se lee del disco: con uno escrito, su base entra al final de la lista.
         if sys.platform == "win32":
-            self.assertTrue(any(p.endswith("ShotSync.json") for p in consultadas))
+            with tempfile.TemporaryDirectory() as tmp, \
+                 mock.patch.object(self.module, "get_lga_appdata_root", lambda: Path(tmp)):
+                (Path(tmp) / "ShotSync.json").write_text(
+                    '{"executable": "Q:/otra/ShotSync.exe"}', encoding="utf-8"
+                )
+                rutas = [Path(p) for p in self.module.shotsync_studio_db_candidates()]
+            self.assertIn(Path("Q:/otra/cache/pipesync.db"), rutas[-2:])
 
 
 if __name__ == "__main__":
