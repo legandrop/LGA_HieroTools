@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Nav v1.18 | Lega
+  LGA_NKS_ShotMarks_Nav v1.19 | Lega
 
   Previous / Next Mark: Click en Previous / Next Mark del panel Review
   (con Shift esos botones navegan anotaciones). Salta el playhead a la
@@ -18,6 +18,9 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Nav.log.
 
+  v1.19: Al pasar de una marca a otra la foto cambia. _scale_thumb se salta
+         el reescalado si el ancho es el mismo (v1.16) y dejaba la foto de
+         la primera marca en todas las siguientes.
   v1.18: WA_DeleteOnClose en ShotMarkInfoWindow y limpieza de _sequence,
          _tags, _base y _shown en closeEvent; info_window() ignora ventanas
          en cierre pendiente.
@@ -1011,6 +1014,9 @@ class ShotMarkInfoWindow(QtWidgets.QWidget):
         self.thumb_caption.setVisible(bool(path))
         self._thumb_gap.changeSize(0, 8 if path else 0)
         self._thumb_image = image if has_thumb else None
+        # Sin esto _scale_thumb ve un pixmap del mismo ancho (el de la marca
+        # anterior) y no lo cambia.
+        self.thumb.clear()
         self._scale_thumb()
         if path:
             self.thumb_caption.setText(_located_html(info.get("located"), has_thumb))

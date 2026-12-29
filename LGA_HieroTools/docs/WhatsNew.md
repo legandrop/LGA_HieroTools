@@ -12,6 +12,9 @@ platforms: [win, mac]
 
 ## Unreleased
 
+## v4.038
+- [fixed] La ventana de Shot Marks muestra la foto de cada shot al pasar de una marca a otra. Antes se quedaba con la primera que habías abierto.
+
 ## v4.037
 - [improved][studio] Lo que hacés en Hiero se guarda sólo en ShotSync. Ya no se intenta copiar a PipeSync, así que no vuelve a salir el aviso de cambios que no se copiaron.
 

@@ -301,7 +301,8 @@ el tag.
   quedaba guardado como si lo hubiera elegido el usuario. El tamano elegido se respeta en cada marca
   (el cuerpo scrollea) y se guarda en `%LOCALAPPDATA%/LGA/HieroTools/ShotMarks_Window.json`
   (`_load_window_size` / `_save_window_size`), asi vuelve igual al reabrir NKS. Sin ese archivo, el
-  alto automatico de arriba. El thumb se reescala al ancho en cada resize (`_scale_thumb`).
+  alto automatico de arriba. El thumb se reescala al ancho en cada resize (`_scale_thumb`), que no hace nada si el
+  ancho es el mismo: por eso `_show_thumb` vacía la foto antes, o al navegar queda la de la marca anterior.
 
 ## Comentarios de la planilla
 
