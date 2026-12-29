@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.06 | Lega
+  LGA_NKS_ShotSyncCli v1.07 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,8 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.07: El link a la web dice de que lado es (`?site=studio` o `?site=client`).
+         Sin eso la web abre el ultimo lado usado, y los ids se repiten.
   v1.06: Hay una sola ShotSync: en client se usa la misma que en studio, con
          `--context client`. La edicion que hasta la 1.11 se instalaba aparte
          queda ultima, para quien solo tiene esa. find_shotsync_for_data() da
@@ -1009,13 +1011,18 @@ def build_shotreview_url(
     context: Optional[str] = "studio",
     session_info: Optional[ShotSyncSessionInfo] = None,
 ) -> str:
-    """Construye la URL canonica de ShotReview para un shot o una task."""
+    """Link a la web para un shot o una task.
+
+    Lleva el lado porque cada uno numera por su cuenta: sin `site`, la web abre
+    el ultimo usado y ese id puede ser otro shot. Es la forma que arma la web.
+    """
+    site = _normalize_context(context)
     base = get_shotreview_base_url(context=context, session_info=session_info)
     kind = str(entity_type or "").strip().lower()
     if kind == "task":
-        return f"{base}/tasks/{int(entity_id)}"
+        return f"{base}/tasks/{int(entity_id)}?site={site}"
     if kind == "shot":
-        return f"{base}/shots/{int(entity_id)}"
+        return f"{base}/shots/{int(entity_id)}?site={site}"
     raise ValueError(f"Tipo de entidad no soportado para URL ShotReview: {entity_type}")
 
 

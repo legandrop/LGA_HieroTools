@@ -835,13 +835,14 @@ class ShotSyncOtherModulesTests(unittest.TestCase):
 
     def test_show_in_flow_builds_shotreview_urls_without_shotgun(self):
         mod = _load_module("show_in_flow_sp", S3_DIR / "LGA_NKS_Flow_ShowInFlow.py")
-        mgr = mod.ShotSyncManager(context_mode="studio")
-        with mock.patch(
-            "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.get_session_info",
-            return_value=ShotSyncSessionInfo(backend_url="https://shotsync.wanka.tv"),
-        ):
-            self.assertEqual(mgr.get_task_url(42), "https://shotsync.wanka.tv/tasks/42")
-            self.assertEqual(mgr.get_shot_url(9), "https://shotsync.wanka.tv/shots/9")
+        for side in ("studio", "client"):
+            mgr = mod.ShotSyncManager(context_mode=side)
+            with self.subTest(side), mock.patch(
+                "LGA_NKS_Shared.LGA_NKS_ShotSyncCli.get_session_info",
+                return_value=ShotSyncSessionInfo(backend_url="https://shotsync.wanka.tv"),
+            ):
+                self.assertEqual(mgr.get_task_url(42), f"https://shotsync.wanka.tv/tasks/42?site={side}")
+                self.assertEqual(mgr.get_shot_url(9), f"https://shotsync.wanka.tv/shots/9?site={side}")
 
     def test_shot_priority_manager_toggles_high_and_normal(self):
         mod = _load_module("shot_prio_sp", S3_DIR / "LGA_NKS_Flow_ShotPriority.py")

@@ -18,6 +18,7 @@ platforms: [win, mac]
 - [improved][studio] Hiero Tools trabaja siempre con ShotSync: ya no hay que elegir la app en el Projects Panel. Si ShotSync no se puede actualizar, te avisa de cuándo son los datos y no guarda nada hasta que vuelva.
 - [improved][client] Cada proyecto usa siempre la app que le corresponde. Si en tu computadora falta, te lo dice en vez de usar la otra.
 - [fixed][client] El Pull y Shot Info leen bien un timeline con proyectos de ShotSync y de PipeSync mezclados. Si un shot queda afuera, te dice cuál es el motivo.
+- [fixed] `Reveal in Web` abre siempre el shot correcto de ShotSync. Si trabajabas en más de un sitio de ShotSync con el mismo navegador, podía mostrar otro.
 - [new] El Edit Panel tiene el botón `Shot Player`: abre en Shot Player los clips seleccionados, o el timeline entero, con los mismos cortes, transforms y AMF de cada clip. Desde ahí lo podés exportar. Necesita la última versión de Shot Player.
 
 ## v4.035

@@ -69,6 +69,7 @@ Cómo se elige, y qué botones quedan limitados en un proyecto client de ShotSyn
 - **Tooltip**: Se muestra el shortcut y funcionalidad de Shift+Click al hacer hover sobre el botón
 - **Script utilizado**: `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShowInFlow.py`
 - **Comportamiento**: Click normal busca el shot y la task preferida correspondiente al clip seleccionado. Shift+Click o Ctrl+Shift+F abre directamente la URL del shot completo sin especificar una task.
+- **Link de ShotSync**: termina en `?site=studio` o `?site=client` (`build_shotreview_url()`, en `LGA_NKS_Shared/LGA_NKS_ShotSyncCli.py`). La web es una sola y los números de shots y tasks se repiten entre los dos lados: sin eso abre el último que se usó.
 - **Presentación**: Gradiente verde/gris. Cierra el bloque Flow conservando el gris histórico de Reveal in Web.
 
 ### Herramienta retirada: .Psync

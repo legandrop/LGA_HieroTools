@@ -251,12 +251,17 @@ class ShotSyncCliExecutionTests(unittest.TestCase):
             fake_session = sp_cli.ShotSyncSessionInfo(backend_url="https://shotsync.wanka.tv/")
             self.assertEqual(
                 sp_cli.build_shotreview_url("task", 42, session_info=fake_session),
-                "https://shotsync.wanka.tv/tasks/42",
+                "https://shotsync.wanka.tv/tasks/42?site=studio",
             )
             self.assertEqual(
                 sp_cli.build_shotreview_url("shot", 9, session_info=fake_session),
-                "https://shotsync.wanka.tv/shots/9",
+                "https://shotsync.wanka.tv/shots/9?site=studio",
             )
+            for kind, path in (("task", "tasks"), ("shot", "shots")):
+                self.assertEqual(
+                    sp_cli.build_shotreview_url(kind, 9, context="client", session_info=fake_session),
+                    f"https://shotsync.wanka.tv/{path}/9?site=client",
+                )
 
 
 class ContextAndBackendProfileTests(unittest.TestCase):
