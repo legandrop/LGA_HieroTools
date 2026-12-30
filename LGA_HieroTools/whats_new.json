@@ -4,6 +4,24 @@
   "name": "LGA HieroTools",
   "versions": [
     {
+      "version": "4.039",
+      "items": [
+        {
+          "kind": "fixed",
+          "text": "Create v000 pone el código del vendor en el nombre de los EXR en los proyectos donde los renders lo llevan y el shot no, también desde `Import and Create V000`."
+        },
+        {
+          "kind": "fixed",
+          "text": "Triple Check ya no marca error en los minicuts (los shots con el plano en 0000): entregan un video y no EXR. Si destildás `Only issues`, los ves con el nombre en celeste, como en ShotSync."
+        },
+        {
+          "kind": "new",
+          "text": "Triple Check tiene el checkbox `Hide Size differs in Delivery Apr`, prendido al abrir: oculta los shots aprobados donde lo único distinto es el peso."
+        }
+      ],
+      "date": "2026-12-30"
+    },
+    {
       "version": "4.038",
       "items": [
         {

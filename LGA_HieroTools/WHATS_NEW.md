@@ -1,5 +1,11 @@
 # What's new in LGA HieroTools
 
+## v4.039 (2026-12-30)
+
+- **New:** Triple Check tiene el checkbox `Hide Size differs in Delivery Apr`, prendido al abrir: oculta los shots aprobados donde lo único distinto es el peso.
+- **Fixed:** Create v000 pone el código del vendor en el nombre de los EXR en los proyectos donde los renders lo llevan y el shot no, también desde `Import and Create V000`.
+- **Fixed:** Triple Check ya no marca error en los minicuts (los shots con el plano en 0000): entregan un video y no EXR. Si destildás `Only issues`, los ves con el nombre en celeste, como en ShotSync.
+
 ## v4.038 (2026-12-29)
 
 - **Fixed:** Create NK v000 pone el código del vendor en el nombre del script cuando el template lo lleva, así los renders salen con el nombre correcto. `Open in NukeX` encuentra ese script también desde el clip v000.
