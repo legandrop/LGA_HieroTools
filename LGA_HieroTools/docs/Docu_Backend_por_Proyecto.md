@@ -165,7 +165,7 @@ Panel «N changes were not copied to PipeSync».
 | FileManagerS3, Download, Upload | Los resuelve FileManagerS3, que elige con la misma regla |
 | Assignee Panel | Deshabilitado, igual que con PipeSync Client |
 | Import Shot | La última versión de CG sale de la base del proyecto |
-| Create v000 | No usa ninguna base |
+| Create v000 | Lee vendors y shots, para saber si el render lleva el vendor (`studio_vendor_for_render()`) |
 
 **Quién puede qué lo decide el servidor.** En client, ShotSync rechaza con 403 el estado
 del plano y crear planos o tasks, sea quien sea la persona. `not_allowed_reason()` lo dice

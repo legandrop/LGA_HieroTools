@@ -32,6 +32,10 @@ def main():
         # Dos vendors: no se elige ninguno, ni se pasa de uno al otro.
         (A, [A + "_comp_v000", A + "_VEN_comp_v001", A + "_NOR_comp_v002"], A + "_comp_v000", []),
         (A, [A + "_VEN_comp_v001", A + "_NOR_comp_v002"], A + "_VEN_comp_v001", []),
+        # La v000 lleva el codigo del estudio: desde ella se llega al que haya.
+        (A, [A + "_VEN_comp_v000", A + "_NOR_comp_v001"], A + "_VEN_comp_v000", [A + "_NOR_comp_v000"]),
+        (A, [A + "_VEN_comp_v000", A + "_VEN_comp_v001"], A + "_VEN_comp_v000", []),
+        (A, [A + "_VEN_comp_v000", A + "_comp_v001"], A + "_VEN_comp_v000", [A + "_comp_v000"]),
         # Otra task no cuenta.
         (A, [A + "_comp_v000", A + "_VEN_roto_v001"], A + "_comp_v000", []),
         # Vendor en el shot: no hay nada que sumar.

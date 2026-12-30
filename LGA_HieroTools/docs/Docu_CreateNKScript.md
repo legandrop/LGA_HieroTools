@@ -33,8 +33,11 @@ no depende de que el vendor esté cargado.
 del publish y el review. El vendor sale del nombre del template
 (`PROJA_000_000_VEN_comp_v003.nk`), y sólo se agrega si los shots de las rutas
 del template no lo llevan (`vendor_outside_shot()`). Un shot con cuarto bloque
-propio, como `_SUP`, queda como está. El EXR v000 se sigue creando sin vendor;
-`Open in NukeX` encuentra el script igual.
+propio, como `_SUP`, queda como está. El EXR v000
+también lo lleva, con el código del estudio: lo decide `studio_vendor_for_render()`
+(`LGA_NKS_Vendors_Config`) con la lista de vendors del proyecto, los clips del
+timeline, el template o los renders que ya haya. `publish_v000_info()` lo
+encuentra con y sin vendor, y el Read del CHECK vs EDIT apunta al que existe.
 
 Lo que sí importa es **dónde** se lee el nombre. El cuarto bloque solo se puede
 decidir por estructura cuando el nombre está completo y delimitado (la carpeta,

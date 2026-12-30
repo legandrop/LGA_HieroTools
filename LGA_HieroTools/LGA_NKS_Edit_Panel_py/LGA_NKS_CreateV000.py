@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateV000 v1.25 | Lega
+  LGA_NKS_CreateV000 v1.26 | Lega
 
   Crea una secuencia EXR negra v000 para el shot activo en Hiero/Nuke Studio.
   Permite elegir frame range, resolucion, handle persistente y una o varias
@@ -16,6 +16,9 @@ ____________________________________________________________________
   crear solo los EXRs, crear/importar al bin sin insertar, o reemplazar los
   clips solapados por la nueva v000.
 
+  v1.26: Donde el vendor va en los renders y no en el shot, la v000 lleva el
+         codigo del estudio (PROJA_020_010_VEN_comp_v000). El nombre del shot
+         no cambia. Ver studio_vendor_for_render().
   v1.25: El track de task nuevo entra con insert_video_tracks(): los efectos
          ya no se despegan de sus clips. Preview In/Out asegura la secuencia
          abierta antes de tocarla.
@@ -292,6 +295,7 @@ from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
 )
 from LGA_NKS_TaskSelectionDialog import track_for_task
+from LGA_NKS_Vendors_Config import studio_vendor_for_render
 from LGA_NKS_Flow_Task_Config import get_task_color
 try:
     from LGA_NKS_ContextProfile import is_client_context
@@ -1922,6 +1926,14 @@ def _context_has_available_tasks(context):
     )
 
 
+def _timeline_clip_names(seq):
+    """Nombres de archivo de los clips de video de la secuencia."""
+    for track in seq.videoTracks():
+        for item in track.items():
+            if isinstance(item, hiero.core.TrackItem):
+                yield _clip_file_name(item)
+
+
 def _build_context_from_sources(
     seq,
     range_sources,
@@ -1961,6 +1973,9 @@ def _build_context_from_sources(
     return {
         "sequence": seq,
         "shot_code": shot_code,
+        "render_vendor": studio_vendor_for_render(
+            shot_code, shot_root, _timeline_clip_names(seq)
+        ),
         "project_name": project_name,
         "shot_root_path": shot_root,
         "range_sources": range_sources,
@@ -2789,7 +2804,9 @@ class CreateV000Dialog(QtWidgets.QDialog):
 
         source_first = START_FRAME
         source_last = START_FRAME + frame_count - 1
-        version_name = "%s_%s_%s" % (shot_code, task, VERSION)
+        vendor = self.context.get("render_vendor")
+        render_name = "%s_%s" % (shot_code, vendor) if vendor else shot_code
+        version_name = "%s_%s_%s" % (render_name, task, VERSION)
         output_dir = "/".join(
             [
                 shot_root.rstrip("/\\"),

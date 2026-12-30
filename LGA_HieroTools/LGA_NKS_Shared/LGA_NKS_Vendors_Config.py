@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Vendors_Config v1.03 | Lega
+  LGA_NKS_Vendors_Config v1.04 | Lega
 
   Vendor codes por proyecto para HieroTools.
 
@@ -24,7 +24,10 @@ ____________________________________________________________________
 
   Usado por runtime activo:
   - LGA_NKS_Shared/LGA_NKS_Flow_NamingUtils.py
+  - LGA_NKS_Edit_Panel_py/LGA_NKS_CreateV000.py
 
+  v1.04: studio_vendor_for_render(): el codigo del estudio que va en el nombre
+         de un render nuevo cuando el shot no lo lleva.
   v1.03: shot_name_carries_vendor(): dice si en ese proyecto el vendor es parte
          del nombre del shot o solo de los archivos, mirando los shots que ya
          tiene la base. En studio el vendor propio se reconoce siempre, aunque
@@ -38,8 +41,10 @@ ____________________________________________________________________
 
 """
 
+import glob
 import json
 import os
+import re
 import sqlite3
 import time
 from collections import Counter, namedtuple
@@ -363,6 +368,44 @@ def shot_name_carries_vendor(shot_codes, extra_tokens=()):
         if block in extra_tokens or is_vendor_code(block, prefix)
     )
     return with_vendor * 2 >= len(names.codes)
+
+
+def studio_vendor_for_render(shot_code, shot_root, timeline_names=()):
+    """Codigo del estudio que lleva un render nuevo de ese shot, o "".
+
+    Solo donde el vendor va en los renders y no en el shot. La base no alcanza
+    para saberlo: en studio hay proyectos sin vendors cargados que lo llevan y
+    otros que no. Alcanza con que el codigo este en la lista del proyecto, en
+    un clip del timeline (sirve aunque el archivo no este bajado), en el nombre
+    del template (ASSETS) o en algun render de comp ya hecho.
+    """
+    blocks = str(shot_code or "").strip().upper().split("_")
+    if not shot_root or len(blocks) < _VENDOR_SLOT:
+        return ""
+    if any(b == "SUP" or is_vendor_code(b, blocks[0]) for b in blocks[_VENDOR_SLOT:]):
+        return ""
+    if shot_name_carries_vendor(["_".join(blocks + [STUDIO_VENDOR_CODE])], ("SUP",)):
+        return ""
+    if STUDIO_VENDOR_CODE in (load_project_vendors().get(blocks[0]) or ()):
+        return STUDIO_VENDOR_CODE
+    name_re = re.compile(
+        r"%s_.+_%s_comp_v\d" % (re.escape(blocks[0]), STUDIO_VENDOR_CODE), re.IGNORECASE
+    )
+    if any(name_re.match(str(name or "")) for name in timeline_names):
+        return STUDIO_VENDOR_CODE
+
+    parts = str(shot_root).replace("\\", "/").rstrip("/").split("/")
+    project_root = next(
+        ("/".join(parts[: i + 1]) for i, p in enumerate(parts) if p.upper().startswith("VFX-")),
+        "/".join(parts[:-2]),
+    )
+    if not project_root:
+        return ""
+    name = "%s_*_%s_comp_v*" % (str(shot_code).split("_")[0], STUDIO_VENDOR_CODE)
+    for tail in ("ASSETS/%s.nk" % name, "*/*/[Cc]omp/*_publish/%s" % name):
+        if next(glob.iglob(glob.escape(project_root) + "/" + tail), None):
+            return STUDIO_VENDOR_CODE
+    return ""
 
 
 def get_vendor_codes(project_name):

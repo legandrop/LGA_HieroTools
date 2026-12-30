@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_VersionScan v1.00 | Lega
+  LGA_NKS_VersionScan v1.01 | Lega
 
   Busca en disco las versiones de un clip y las suma a su binItem.
 
@@ -14,6 +14,12 @@ ____________________________________________________________________
   y desde uno Hiero no encuentra el otro. scan_versions() los une. Si hay
   renders de mas de un vendor no los mezcla: desde un nombre sin vendor no se
   puede saber cual corresponde.
+
+  La v000 es un clip negro que crea el estudio con su codigo, aunque el shot lo
+  haga otro: su vendor no cuenta, y desde ella se llega al que haya.
+
+  v1.01: El vendor de una v000 no cuenta como vendor del shot.
+  v1.00: Version inicial.
 
   Usado por runtime activo:
   - LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py
@@ -29,7 +35,7 @@ import os
 import re
 
 # Lo que sigue al shot en un render: vendor opcional, task y version.
-_TAIL_RE = re.compile(r"^(?:([A-Z][A-Z0-9]{1,4})_)?((?i:comp|compo|roto|cleanup|cg))_[vV]\d+")
+_TAIL_RE = re.compile(r"^(?:([A-Z][A-Z0-9]{1,4})_)?((?i:comp|compo|roto|cleanup|cg))_[vV](\d+)")
 
 
 def sibling_names(path):
@@ -52,7 +58,7 @@ def sibling_names(path):
     if not shot:
         return []
 
-    vendor, task = _TAIL_RE.match(name[len(shot) + 1:]).groups()
+    vendor, task, number = _TAIL_RE.match(name[len(shot) + 1:]).groups()
     own = "%s_%s%s_" % (shot, vendor + "_" if vendor else "", task)
     in_folder = len(parts) > 2 and parts[-2].startswith(own)
     try:
@@ -60,14 +66,18 @@ def sibling_names(path):
     except OSError:
         return []
 
-    vendors = set()
+    vendors, real = set(), set()
     for entry in entries:
         match = _TAIL_RE.match(entry[len(shot) + 1:]) if entry.startswith(shot + "_") else None
         if match and match.group(2).lower() == task.lower():
             vendors.add(match.group(1))
-    named = vendors - {None}
-    if vendor:
+            if int(match.group(3)):
+                real.add(match.group(1))
+    named = real - {None}
+    if vendor and (int(number) or vendor in named):
         other = [None] if None in vendors else []
+    elif vendor:
+        other = ([None] if None in vendors else []) + (list(named) if len(named) == 1 else [])
     else:
         other = list(named) if len(named) == 1 else []
     return [

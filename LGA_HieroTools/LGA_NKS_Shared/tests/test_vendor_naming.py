@@ -391,6 +391,8 @@ def _run_con_db_sintetica():
 
         # 1) Sin DB: comportamiento degradado.
         vendors_config.get_pipesync_db_path = lambda filename="pipesync.db": db_path
+        # Una sola base: con la PC en client, by_project junta las dos apps reales.
+        vendors_config.by_project = lambda loader: loader()
         vendors_config.refresh_vendors_cache()
         _check_sin_db()
 

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateNKScript v1.21 | Lega
+  LGA_NKS_CreateNKScript v1.22 | Lega
 
   Crea el script de comp de Nuke de un shot a partir del template .nk
   del proyecto (<raiz>/ASSETS/*.nk), editandolo como texto plano:
@@ -12,6 +12,8 @@ ____________________________________________________________________
   el frame range del proyecto. El resultado se escribe en
   <shot>/Comp/1_projects/<shot>_comp_v000.nk (si existe, pregunta antes de pisar).
 
+  v1.22: Encuentra el EXR v000 con el vendor en el nombre, y el Read del
+         CHECK vs EDIT apunta a la secuencia que hay en disco.
   v1.21: Donde el vendor va en los renders y no en el shot, el script lo lleva
          (PROJA_020_010_VEN_comp_v000.nk). Sale del nombre del template. El
          publish y el review toman su nombre del script, asi que tambien
@@ -750,13 +752,18 @@ def probe_mov_frames(mov_path):
 
 def publish_v000_info(shot_root, shot_name):
     """Secuencia EXR del publish comp_v000 del shot (Create EXR v000), o None."""
-    folder = os.path.join(
-        shot_root, _comp_folder_name(shot_root), _comp_stage_folder(shot_root, "publish"),
-        "%s_comp_v000" % shot_name
+    publish = os.path.join(
+        shot_root, _comp_folder_name(shot_root), _comp_stage_folder(shot_root, "publish")
     )
-    if not os.path.isdir(folder):
+    if not os.path.isdir(publish):
         return None
-    return sequence_from_folder(folder)
+    # Con vendor primero: es como se crea ahora donde va en los renders.
+    name_re = re.compile(r"%s(?:_[A-Z][A-Z0-9]{1,3})?_comp_v000$" % re.escape(shot_name))
+    for name in sorted(filter(name_re.match, os.listdir(publish)), key=len, reverse=True):
+        info = sequence_from_folder(os.path.join(publish, name))
+        if info:
+            return info
+    return None
 
 
 def find_editref(shot_root):
@@ -1511,7 +1518,8 @@ def build_script(
     # 5a. Read del publish v000 (CHECK vs EDIT): rango de proyecto. Si la
     # secuencia todavia no existe, el Read va a dar error al abrir: se
     # avisa, porque es lo que hace Create EXR v000 y puede faltar.
-    if publish_v000_info(shot_root, shot_name) is None:
+    publish_v000 = publish_v000_info(shot_root, shot_name)
+    if publish_v000 is None:
         _warn(
             log, warnings,
             "No comp_v000 publish yet: the CHECK vs EDIT Read will show an "
@@ -1521,6 +1529,8 @@ def build_script(
         if chunk_class(chunk) == "Read" and "_comp_v000" in (
             chunk_knob(chunk, "file") or ""
         ):
+            if publish_v000 and "[" not in chunk_knob(chunk, "file"):
+                set_chunk_knob(chunk, "file", quote_if_needed(publish_v000["path"]))
             for knob in ("first", "origfirst"):
                 set_chunk_knob(chunk, knob, str(range_first))
             for knob in ("last", "origlast"):
