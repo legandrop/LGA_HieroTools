@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineMemory v1.07 | Lega
+  LGA_NKS_TimelineMemory v1.08 | Lega
 
   Memoria de vista por timeline para el Projects Panel.
 
@@ -33,6 +33,10 @@ ____________________________________________________________________
   sesion: que se guardo al salir de cada timeline y que se restauro al
   volver, con el valor pedido y el que quedo.
 
+  v1.08: Un playhead invalido no se guarda ni se restaura: el de un viewer vacio
+         (-2**63) quedaba en el JSON y volvia en cada cambio. Al leer, el
+         invalido vale como no guardado, y el proximo guardado sana el archivo.
+         Al guardar no pisa al bueno que hubiera. Nuevo has_playhead().
   v1.07: El timeline de un contexto tiene que ser de un proyecto de su raiz. Si se
          pasaba a client sin nada de client abierto, el de studio quedaba en
          pantalla y al salir se anotaba como el ultimo de client.
@@ -72,6 +76,7 @@ import time
 import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore, is_widget_alive
+from LGA_NKS_Shared.LGA_NKS_ViewerColor import valid_frame
 from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import debug_print
 
 _LOGS_DIR = os.path.join(
@@ -166,7 +171,12 @@ def _save(data):
 def _load_views():
     try:
         with open(_VIEWS_PATH, "r", encoding="utf-8") as f:
-            return json.load(f)
+            views = json.load(f)
+        # Las versiones anteriores a la v1.08 guardaban el cuadro de un viewer vacio.
+        for state in views.values():
+            if isinstance(state, dict):
+                state["playhead"] = valid_frame(state.get("playhead"))
+        return views
     except FileNotFoundError:
         return {}
     except Exception as e:
@@ -363,6 +373,13 @@ def has_view(seq):
     return bool(key and _load_views().get(key))
 
 
+def has_playhead(seq):
+    """True si la vista guardada de `seq` trae un playhead usable."""
+    key = _sequence_key(seq) if seq else None
+    state = _load_views().get(key) if key else None
+    return bool(state) and state["playhead"] is not None
+
+
 def capture_active():
     """Guarda la vista del timeline activo. Llamar ANTES de destruirlo."""
     try:
@@ -385,9 +402,12 @@ def capture_active():
     # Playhead primero y por separado: no depende de los widgets del timeline
     try:
         viewer = hiero.ui.currentViewer()
-        state["playhead"] = viewer.time() if viewer else None
+        state["playhead"] = valid_frame(viewer.time()) if viewer else None
     except Exception as e:
         _log(f"Guardar: no se pudo leer el playhead: {e}", level="warning")
+    if state["playhead"] is None:
+        state["playhead"] = (_load_views().get(key) or {}).get("playhead")
+        _log(f"Guardar: el viewer no da un cuadro valido, queda {state['playhead']}", level="warning")
 
     if editor:
         controls = _find_view_controls(editor)

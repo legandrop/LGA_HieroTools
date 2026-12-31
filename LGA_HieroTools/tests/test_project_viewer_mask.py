@@ -180,6 +180,7 @@ def load_modules(estado):
     color_mod = types.ModuleType("LGA_NKS_Shared.LGA_NKS_ViewerColor")
     color_mod.get_viewer_color = lambda viewer: None
     color_mod.apply_viewer_color = lambda viewer, state: None
+    color_mod.valid_frame = lambda value: value
 
     viewer_pkg = types.ModuleType("LGA_NKS_ViewerTL_Panel_py")
     viewer_pkg.__path__ = []

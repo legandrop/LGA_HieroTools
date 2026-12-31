@@ -13,9 +13,9 @@ INVALID = -9223372036854775808
 
 
 class PlayheadTest(base.Case):
-    def run_switch(self, has_view):
+    def run_switch(self, has_view, has_playhead=None, frame=1234):
         world = self.world
-        self.viewer("sequenceviewer.1", current=True).frame = 1234
+        self.viewer("sequenceviewer.1", current=True).frame = frame
         world.add_sheet()
         switch = self.load("switch_bajo_test", base.SWITCH)
         self.blank = []
@@ -49,6 +49,8 @@ class PlayheadTest(base.Case):
         ui.openInTimeline = open_in_timeline
         ui.getTimelineEditor = lambda _s: None
         switch.timeline_memory.has_view = lambda _s: has_view
+        switch.timeline_memory.has_playhead = lambda _s: (
+            has_view if has_playhead is None else has_playhead)
         switch._restore_playhead = self.restored.append
         switch.import_script = stop_here
         with self.assertRaises(Corte):
@@ -57,6 +59,14 @@ class PlayheadTest(base.Case):
     def test_inherits_the_real_frame(self):
         self.run_switch(has_view=False)
         self.assertEqual(self.restored, [1234])
+
+    def test_a_saved_view_without_playhead_inherits_the_frame(self):
+        self.run_switch(has_view=True, has_playhead=False)
+        self.assertEqual(self.restored, [1234])
+
+    def test_an_invalid_frame_is_not_inherited(self):
+        self.run_switch(has_view=False, frame=INVALID)
+        self.assertEqual(self.restored, [None])
 
     def test_no_blank_viewer_is_created(self):
         self.run_switch(has_view=True)

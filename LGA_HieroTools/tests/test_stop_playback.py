@@ -214,7 +214,8 @@ class Case(unittest.TestCase):
                reset_debug_log=lambda: None)
         panel.LGA_NKS_TimelineMemory = module(
             "LGA_NKS_Projects_Panel_py.LGA_NKS_TimelineMemory",
-            capture_active=world.capture, has_view=lambda _s: True)
+            capture_active=world.capture, has_view=lambda _s: True,
+            has_playhead=lambda _s: True)
 
         self.active = self.sequence("101")
         self.project = types.SimpleNamespace(

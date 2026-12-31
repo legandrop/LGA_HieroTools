@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh v1.24 | Lega
+  LGA_NKS_Timeline_Refresh v1.25 | Lega
 
   Refresca el timeline cerrándolo y volviéndolo a abrir,
   manteniendo los ajustes del viewer:
@@ -10,6 +10,7 @@ ____________________________________________________________________
   3. Reabre la misma secuencia en un nuevo timeline viewer.
   4. Restaura los ajustes del viewer.
 
+  v1.25: Un cuadro invalido del viewer viejo no se le pasa al nuevo.
   v1.24: Vuelve a reabrir el timeline. main() recibe before_open para cerrar el
          Media Spreadsheet recien con el viewer leido: ese cierre se lo lleva y
          despues no habia secuencia que abrir. Se conservan tambien la saturation
@@ -29,7 +30,7 @@ import logging
 import queue
 from logging.handlers import QueueHandler, QueueListener
 import time
-from LGA_NKS_Shared.LGA_NKS_ViewerColor import apply_viewer_color, get_viewer_color
+from LGA_NKS_Shared.LGA_NKS_ViewerColor import apply_viewer_color, get_viewer_color, valid_frame
 
 DEBUG = True
 DEBUG_CONSOLE = False
@@ -141,7 +142,7 @@ def get_viewer_state(viewer):
 
     try:
         state = {
-            'time': viewer.time(),
+            'time': valid_frame(viewer.time()),
             'mask_style': viewer.maskOverlayStyle(),
             'mask_name': viewer.maskOverlayName(),
             'lut': viewer.player().LUT(),
@@ -169,7 +170,8 @@ def restore_viewer_state(viewer, state):
     try:
         debug_print("\nRestaurando estado del viewer...")
         debug_print(f"- Estableciendo tiempo a: {state['time']}")
-        viewer.setTime(state['time'])
+        if state['time'] is not None:
+            viewer.setTime(state['time'])
 
         debug_print(f"- Estableciendo estilo de máscara a: {state['mask_style']}")
         viewer.setMaskOverlayStyle(state['mask_style'])

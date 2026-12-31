@@ -60,6 +60,10 @@ class ViewerStateTest(base.Case):
                               mask_style=HALF, mask_name="2.35:1", lut="ACES/Rec.709")
         self.assertEqual(new, old)
 
+    def test_an_invalid_frame_is_not_carried(self):
+        _old, new = self.carry(time=-9223372036854775808, gain=1.5)
+        self.assertEqual((new["time"], new["gain"]), (0, 1.5))
+
     def test_a_viewer_without_mask_does_not_get_one(self):
         _old, new = self.carry(time=5)
         self.assertEqual((new["mask_style"], new["mask_name"]), (NONE, ""))

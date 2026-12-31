@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.45 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.46 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.46: Un cuadro invalido no se hereda, y si la vista guardada del destino no trae
+         un playhead valido se hereda el del timeline anterior.
 
   v2.45: Los viewers y timelines se buscan por nombre con LGA_NKS_HostWindows, los tabs
          de spreadsheet se cuentan solo si el destino ya esta activo, y no se
@@ -87,6 +90,7 @@ from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
 from LGA_NKS_Shared.LGA_NKS_ViewerColor import (
     apply_viewer_color as _apply_viewer_settings,
     get_viewer_color as _get_viewer_state,
+    valid_frame,
 )
 
 # Segundo intento de restaurar la vista guardada. openInTimeline deja el layout
@@ -440,7 +444,7 @@ def _get_current_playhead():
         viewer = hiero.ui.currentViewer()
         if not viewer:
             return None
-        return viewer.time()
+        return valid_frame(viewer.time())
     except Exception:
         return None
 
@@ -1214,12 +1218,13 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
 
     # Con vista guardada para el destino se saltean los pasos que la memoria
     # despues pisaria (playhead heredado y scroll al top track).
-    use_early_memory = False
+    use_early_memory = saved_playhead = False
     if APPLY_MEMORY_EARLY:
         try:
+            saved_playhead = timeline_memory.has_playhead(target_seq)
             use_early_memory = timeline_memory.has_view(target_seq)
         except Exception:
-            use_early_memory = False
+            use_early_memory = saved_playhead = False
     debug_print(f"   [Memoria] Aplicacion temprana: {use_early_memory}")
 
     # 3. Capturar ajustes del viewer ACTUAL (gain/gamma para transferir)
@@ -1314,8 +1319,8 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
         _log_widget_snapshot("despues openInTimeline")
 
         # Restaurar el playhead: sin viewer previo, Hiero no tiene de donde sacarlo.
-        # Con memoria temprana no hace falta: el playhead guardado llega enseguida.
-        if not use_early_memory:
+        # Con un playhead guardado no hace falta: llega enseguida con la memoria temprana.
+        if not saved_playhead:
             _restore_playhead(playhead_original)
     else:
         # Orden histórico: abrir y después cerrar. Mucho más lento, se conserva
