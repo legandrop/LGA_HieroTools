@@ -167,9 +167,8 @@ class Tools:
     def priority(self):
         module, said = self.modules["priority"], []
         with mock.patch.object(module, "show_info", lambda *a: said.append((True, a[-1]))), \
-             mock.patch.object(module, "show_warning", lambda *a: said.append((False, a[-1]))), \
-             pb.project_scope(self.target):
-            module._toggle_priority([self.clip()])
+             mock.patch.object(module, "show_warning", lambda *a: said.append((False, a[-1]))):
+            module.start_priority_worker([self.clip()], self.target)
         return said
 
     def _upload(self, target):

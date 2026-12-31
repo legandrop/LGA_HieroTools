@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShotPriority v1.07 | Lega
+  LGA_NKS_Flow_ShotPriority v1.08 | Lega
 
   Script para cambiar la prioridad de shots en ShotGrid basado en el clip seleccionado.
   - Si la prioridad es normal (o no existe) → cambia a alta
@@ -11,6 +11,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.08: La red va en PriorityWorker, un solo hilo para todos los shots del
+         click: Nuke Studio ya no se congela. Mientras trabaja, otro click
+         avisa y no hace nada, porque leeria una prioridad a medio cambiar.
   v1.07: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.06: Trabaja con la app que tiene el proyecto de los clips.
   v1.05: ShotSyncPriorityManager cachea resolve/inspect por proyecto en tandas
@@ -37,6 +40,11 @@ from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info, show_warning
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
 QMessageBox = QtWidgets.QMessageBox
 QApplication = QtWidgets.QApplication
+QObject = QtCore.QObject
+QRunnable = QtCore.QRunnable
+QThreadPool = QtCore.QThreadPool
+Signal = QtCore.Signal
+Slot = QtCore.Slot
 
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 sys.path.insert(0, str(shared_dir))
@@ -50,8 +58,8 @@ sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
+    in_project_scope,
     not_written_message,
-    project_scope,
     resolve_clips_backend,
 )
 from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
@@ -338,32 +346,88 @@ def toggle_shot_priority_from_selected_clip():
     if not target.certain:
         show_warning(None, "Shot Priority", not_written_message(target))
         return
-    with project_scope(target):
-        _toggle_priority(clips_info)
+    start_priority_worker(clips_info, target)
+
+
+# Donde queda el worker mientras trabaja. El panel vuelve a ejecutar este archivo
+# en cada click, asi que va en hiero.core, que dura toda la sesion. Tenerlo ahi
+# ademas evita que Python destruya sus señales antes de que llegue el resultado.
+_RUNNING = "_lga_shot_priority_worker"
+
+
+class PrioritySignals(QObject):
+    finished = Signal(bool, str, str)  # salio bien, titulo, texto
+
+
+class PriorityWorker(QRunnable):
+    """Cambia la prioridad de los shots de un click, de a uno y en orden. No usa hiero."""
+
+    def __init__(self, clips_info, project_backend):
+        super(PriorityWorker, self).__init__()
+        self.clips_info = clips_info
+        self.project_backend = project_backend
+        self.signals = PrioritySignals()
+
+    @Slot()
+    def run(self):
+        try:
+            result = self._toggle()
+        except Exception as exc:
+            result = (False, "Error", f"Error al cambiar prioridad: {exc}")
+        self.signals.finished.emit(*result)
+
+    @in_project_scope
+    def _toggle(self):
+        return _toggle_priority(self.clips_info)
+
+
+def start_priority_worker(clips_info, target):
+    """Arranca el cambio en segundo plano. Hilo principal."""
+    if getattr(hiero.core, _RUNNING, None) is not None:
+        show_info(
+            None,
+            "Shot Priority",
+            "Todavía se está cambiando la prioridad anterior.\n"
+            "Esperá a que aparezca el resultado y probá de nuevo.",
+        )
+        return
+    worker = PriorityWorker(clips_info, target)
+    worker.signals.finished.connect(_show_result)
+    setattr(hiero.core, _RUNNING, worker)
+    try:
+        QThreadPool.globalInstance().start(worker)
+    except Exception:
+        setattr(hiero.core, _RUNNING, None)
+        raise
+
+
+def _show_result(success, title, text):
+    # Antes del cartel, que frena aca hasta que lo cierran
+    setattr(hiero.core, _RUNNING, None)
+    (show_info if success else show_warning)(None, title, text)
 
 
 def _toggle_priority(clips_info):
-    """Cambia la prioridad de los shots con la app del proyecto y muestra el resultado."""
+    """Cambia la prioridad de los shots con la app del proyecto. Corre en el worker.
+
+    Devuelve (salio bien, titulo, texto) del cartel que se muestra al terminar.
+    """
     if is_shotsync_backend():
         sg_manager = ShotSyncPriorityManager(context_mode=get_context_mode())
     else:
         # Obtener credenciales de Flow
         sg_url, sg_login, sg_password = get_flow_credentials_secure()
         if not all([sg_url, sg_login, sg_password]):
-            show_warning(
-                None,
+            return (
+                False,
                 "Error",
                 "No se pudieron obtener las credenciales de Flow desde SecureConfig.",
             )
-            return
 
         # Crear manager ShotGrid
         sg_manager = ShotGridManager(sg_url, sg_login, sg_password)
         if not sg_manager.sg:
-            show_warning(
-                None, "Error", "No se pudo inicializar la conexión a ShotGrid."
-            )
-            return
+            return False, "Error", "No se pudo inicializar la conexión a ShotGrid."
 
     # Procesar cada clip
     results = []
@@ -435,18 +499,17 @@ def _toggle_priority(clips_info):
     if dual_items and not is_shotsync_backend():
         enqueue_dual_write("shot_priority", {"items": dual_items})
 
-    # Mostrar resultados
+    # Armar el cartel
     if len(results) == 1:
         # Un solo shot: mostrar mensaje simple
         result = results[0]
         if result["success"]:
-            show_info(
-                None,
+            return (
+                True,
                 "Prioridad Cambiada",
                 f"Shot: {result['shot_code']}\n{result['message']}",
             )
-        else:
-            show_warning(None, "Error", result["message"])
+        return False, "Error", result["message"]
     else:
         # Múltiples shots: mostrar resumen
         success_count = sum(1 for r in results if r["success"])
@@ -457,14 +520,14 @@ def _toggle_priority(clips_info):
             message = f"Se cambiaron las prioridades de {success_count} shots:\n\n"
             for result in results:
                 message += f"• {result['shot_code']}: {result['message']}\n"
-            show_info(None, "Prioridades Cambiadas", message)
+            return True, "Prioridades Cambiadas", message
         else:
             # Algunos fallaron
             message = f"Resultados ({success_count}/{total_count} exitosos):\n\n"
             for result in results:
                 status = "✓" if result["success"] else "✗"
                 message += f"{status} {result['shot_code']}: {result['message']}\n"
-            show_warning(None, "Resultados", message)
+            return False, "Resultados", message
 
 
 def main():
