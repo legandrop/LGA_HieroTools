@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn_Logic v1.18 | Lega
+  LGA_NKS_BurnIn_Logic v1.19 | Lega
 
   Logica viva del soft effect LGA_BurnIn. Las expresiones [python ...]
   de los Text2 internos del gizmo llaman a bi_text() y bi_ok() en cada
@@ -13,6 +13,10 @@ ____________________________________________________________________
   proyecto; el modulo de registro invalida el cache en los eventos de
   load/save de proyecto.
 
+  v1.19: El campo track recorre la secuencia una vez para todos los clips
+         (_clip_spans) y no una vez por cada clip que se dibuja. El mapa
+         vence a los 3 s, como antes, y ademas se descarta al editar la
+         secuencia (forget_tracks) o al pasar a otra.
   v1.18: El campo cspace ya no recorre el bin en cada corte. Cada
          recorrido deja en memoria un envoltorio de Python por item que
          NKS no libera (3.103 objetos en un proyecto de 2.652 clips), y se
@@ -240,7 +244,7 @@ def invalidate_cache():
     _measure_cache.clear()
     _geo_cache.clear()
     _fast[:] = [None, None, 0.0]
-    _track_cache.clear()
+    forget_tracks()
     _logged_error_keys.clear()
     _log("Cache de config invalidado")
 
@@ -510,41 +514,97 @@ def _clip_codec(parent, frame=None, meta=None):
 
 # El track no viaja en la metadata del stream (hiero/track llega vacio; medido
 # en NKS 17), asi que se busca por API: el track item de la secuencia activa
-# cuya fuente es el clip visible y que cubre el frame. Cache con TTL corto,
-# como el colorspace: clip -> [(nombre del track, in, out)], de arriba abajo.
-_track_cache = {}
+# cuya fuente es el clip visible y que cubre el frame.
+# Un recorrido trae los clips de TODA la secuencia y vale para todos:
+#   (momento, guid, {nombre del clip: [(nombre del track, in, out)]}), de
+# arriba abajo. Son textos y numeros, ningun objeto de hiero. Se recorre de
+# nuevo a los _TRACK_TTL, al editar la secuencia (forget_tracks), con otra
+# secuencia activa o si piden un nombre que no esta. Un nombre buscado que no
+# aparecio queda con lista vacia: no vuelve a recorrer hasta que venza.
+_track_map = None
 _TRACK_TTL = 3.0
+
+
+def forget_tracks(event=None):
+    """Descarta el mapa de tracks. La llama el registro en kSequenceEdited.
+
+    El texto de cada cuadro queda guardado en su estado: sin este aviso, un clip
+    movido y mostrado antes de _TRACK_TTL guardaria el track anterior."""
+    global _track_map
+    _track_map = None
+
+
+def _scan_tracks(seq):
+    """{nombre del clip: [(track, in, out)]} de la secuencia, de arriba abajo.
+
+    El in y el out se leen solo de los clips que estan en mas de un track: con
+    un track solo la respuesta es ese, cualquiera sea el frame."""
+    places = {}
+    try:
+        for track in reversed(list(seq.videoTracks()) if seq is not None else []):
+            try:
+                label = track.name()
+            except Exception:
+                continue
+            for item in track.items():
+                try:
+                    places.setdefault(item.source().name(), []).append((label, item))
+                except Exception:
+                    continue
+    except Exception as exc:
+        _log_error_once("track", str(exc))
+    spans = {}
+    for name, found in places.items():
+        if all(label == found[0][0] for label, _item in found):
+            spans[name] = [(found[0][0], None, None)]
+            continue
+        spans[name] = []
+        for label, item in found:
+            try:
+                spans[name].append((label, item.timelineIn(), item.timelineOut()))
+            except Exception:
+                continue
+    return spans
+
+
+def _clip_spans(clip_name):
+    global _track_map
+    seq = guid = None
+    try:
+        import hiero.ui
+
+        seq = hiero.ui.activeSequence()
+        guid = seq.guid() if seq is not None else None
+    except Exception as exc:
+        _log_error_once("track", str(exc))
+    now = time.time()
+    current = _track_map
+    # Sin secuencia activa (pasa un instante al cambiar de timeline) sirve el
+    # mapa que haya, hasta que venza.
+    if current is not None and (now - current[0]) < _TRACK_TTL and (
+        guid is None or guid == current[1]
+    ):
+        spans = current[2].get(clip_name)
+        if spans is not None:
+            return spans
+    fresh = _scan_tracks(seq)
+    fresh.setdefault(clip_name, [])
+    if current is not None and guid == current[1]:
+        # Los que faltaban siguen faltando si este recorrido tampoco los trajo.
+        for name, spans in current[2].items():
+            if not spans:
+                fresh.setdefault(name, [])
+    _track_map = (now, guid, fresh)
+    return fresh[clip_name]
 
 
 def _clip_track(parent, frame=None, clip_name=None):
     if not clip_name:
         return ""
-    now = time.time()
-    cached = _track_cache.get(clip_name)
-    if cached is None or (now - cached[1]) >= _TRACK_TTL:
-        spans = []
-        try:
-            import hiero.ui
-
-            seq = hiero.ui.activeSequence()
-            tracks = list(seq.videoTracks()) if seq is not None else []
-            for track in reversed(tracks):
-                for item in track.items():
-                    try:
-                        if item.source().name() == clip_name:
-                            spans.append(
-                                (track.name(), item.timelineIn(), item.timelineOut())
-                            )
-                    except Exception:
-                        continue
-        except Exception as exc:
-            _log_error_once("track:" + str(clip_name), str(exc))
-        cached = (spans, now)
-        _track_cache[clip_name] = cached
-    spans = cached[0]
+    spans = _clip_spans(clip_name)
     if not spans:
         return ""
-    if frame is not None:
+    if frame is not None and len(spans) > 1:
         for name, tin, tout in spans:
             if tin <= frame <= tout:
                 return name

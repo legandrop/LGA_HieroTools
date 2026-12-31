@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn v1.13 | Lega
+  LGA_NKS_BurnIn v1.14 | Lega
 
   Registra el soft effect LGA_BurnIn (solo Text2; fondos redondeados
   con la fuente LGA Shapes) en el menu Effects del timeline de NKS. Muestra
@@ -13,6 +13,8 @@ ____________________________________________________________________
   "foundry.timeline.effect." + setData(clase del nodo), via
   hiero.ui.registerAction (patron oficial de custom_soft_effect.py).
 
+  v1.14: Avisa a la logica cuando se edita una secuencia (kSequenceEdited),
+         para que el campo track no use un mapa viejo.
   v1.13: Vigia de mascara (_mask_tick): clave estable con seq.guid() (no
          id(seq)), ignora secuencias de proyectos cerrados (zombi), saltea si
          el viewer/player no coincide con la secuencia activa y aplica debounce
@@ -395,6 +397,8 @@ def _register():
         events.EventType.kAfterProjectClose,
     ):
         events.registerInterest(event_type, _on_project_event)
+    # Solo descarta un dict: el evento puede llegar muchas veces al arrastrar.
+    events.registerInterest(events.EventType.kSequenceEdited, bi_logic.forget_tracks)
 
 
 try:
