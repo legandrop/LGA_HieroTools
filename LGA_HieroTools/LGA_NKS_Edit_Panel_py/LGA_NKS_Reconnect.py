@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Reconnect v1.21 | Lega
+  LGA_NKS_Reconnect v1.22 | Lega
 
   Reconecta clips seleccionados a diferentes rutas, manteniendo el color original.
 
+  v1.22: El undo se abre en el proyecto del timeline y no en projects()[-1].
   v1.21: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.20: El cartel "Reconnect: nombres cambiados" pasa a styled_message_box
@@ -44,6 +45,7 @@ import queue
 import datetime
 import time
 from logging.handlers import QueueHandler, QueueListener
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtGui, QtWidgets
 from LGA_NKS_Shared.LGA_NKS_MessageBox import styled_message_box
 
@@ -314,7 +316,7 @@ def extract_frame_number(path):
 def main(force_all_clips=False):
     debug_print("\n==== INICIANDO SCRIPT DE RECONNECT ====")
     try:
-        project = hiero.core.projects()[-1]
+        project = active_project()
         with project.beginUndo("Reconnect T Win > Mac"):
             seq = hiero.ui.activeSequence()
             if not seq:

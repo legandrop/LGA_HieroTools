@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Con dos proyectos abiertos, deshacer un Pull, un Reconnect o un cambio del Edit Panel vuelve atrás la acción entera. `Self ReplaceClip` ya no deja el clip en el bin `Conform`.
 - [fixed] Cambiar de timeline desde el Projects Panel, o usar `TL | Refresh`, mientras se está reproduciendo ya no congela Nuke Studio unos 20 segundos. La reproducción se frena y el timeline nuevo queda quieto.
 - [fixed] `Shot Priority` ya no congela Nuke Studio mientras cambia la prioridad, tampoco con varios shots seleccionados.
 - [fixed] `Check Frames` ya no marca como faltantes los cuadros con ceros adelante (`0001`), y revisa también los EXR sueltos, que siempre salían sanos.

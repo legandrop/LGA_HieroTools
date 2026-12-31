@@ -1,9 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_SetShotName v1.00 | Lega
+  LGA_NKS_SetShotName v1.01 | Lega
 
   Script para establecer nombres de shots basado en rutas de archivos.
+
+  v1.01: Usa el proyecto del timeline (LGA_NKS_ActiveProject) y no projects()[0].
 ____________________________________________________________________
 
 """
@@ -13,6 +15,7 @@ import hiero.core
 import os
 import sys
 from pathlib import Path
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project
 
 # Variable global para activar o desactivar los prints
 DEBUG = False
@@ -36,19 +39,6 @@ if naming_utils_path.exists():
         debug_print("Warning: No se pudo importar LGA_NKS_Flow_NamingUtils")
 else:
     HAS_NAMING_UTILS = False
-
-def get_active_project():
-    """
-    Obtiene el proyecto activo en Hiero.
-
-    Returns:
-    - hiero.core.Project o None: El proyecto activo, o None si no se encuentra ninguno.
-    """
-    projects = hiero.core.projects()
-    if projects:
-        return projects[0]  # Devuelve el primer proyecto en la lista
-    else:
-        return None
 
 def get_shot_name_fallback(file_path):
     """
@@ -80,7 +70,7 @@ def set_shot_name():
     - PROYECTO_SEQ_SHOT (3 bloques simplificado)
     """
     try:
-        project = get_active_project()
+        project = active_project()
         if not project:  # Comprobacion de proyecto activo
             debug_print("No active project found for Set Shot Name.")
             return

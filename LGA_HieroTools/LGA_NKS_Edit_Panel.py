@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_EditToolsPanel v3.20 | Lega
+  LGA_EditToolsPanel v3.21 | Lega
 
   Tools panel for Hiero / Nuke Studio
 
+  v3.21: get_active_project() devuelve el proyecto del timeline y no el primero
+         abierto.
   v3.20: Nuevo boton Shot Player, debajo de Check Frames, que llama a
          LGA_NKS_SendToShotPlayer.py.
   v3.19: WA_DeleteOnClose en ReconnectPopup (recreado al reabrir) y
@@ -77,6 +79,7 @@ import logging
 import queue
 import time
 from logging.handlers import QueueHandler, QueueListener
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, is_widget_alive
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip, tooltip_label
@@ -1458,11 +1461,7 @@ def get_active_project():
     Returns:
     - hiero.core.Project o None: El proyecto activo, o None si no se encuentra ningun proyecto activo.
     """
-    projects = hiero.core.projects()
-    if projects:
-        return projects[0]  # Devuelve el primer proyecto en la lista
-    else:
-        return None
+    return active_project()
 
 # Crear la instancia del widget y anadirlo al gestor de ventanas de Hiero
 reconnectWidget = ReconnectMediaWidget()

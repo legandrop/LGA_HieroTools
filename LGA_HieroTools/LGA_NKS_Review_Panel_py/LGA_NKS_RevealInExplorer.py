@@ -1,9 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_RevealInExplorer v1.00 | Lega
+  LGA_NKS_RevealInExplorer v1.01 | Lega
 
   Revela los clips seleccionados en el explorador de archivos
+
+  v1.01: Usa el proyecto del timeline (LGA_NKS_ActiveProject) y no projects()[0].
 ____________________________________________________________________
 
 """
@@ -12,6 +14,8 @@ import hiero.core
 import hiero.ui
 import os
 import subprocess
+
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project
 
 DEBUG = False
 
@@ -27,24 +31,11 @@ def open_file_explorer(path):
     else:
         debug_print("Sistema operativo no soportado para abrir el explorador de archivos.")
 
-def get_active_project():
-    """
-    Obtiene el proyecto activo en Hiero.
-
-    Returns:
-    - hiero.core.Project o None: El proyecto activo, o None si no se encuentra ningun proyecto activo.
-    """
-    projects = hiero.core.projects()
-    if projects:
-        return projects[0]  # Devuelve el primer proyecto en la lista
-    else:
-        return None
-
 def reveal_project():
     """
     Revela el directorio del proyecto activo en el explorador de archivos.
     """
-    project = get_active_project()
+    project = active_project()
     if project:
         project_path = project.path()
         debug_print(f"El directorio del proyecto activo es: {project_path}")

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.68 | Lega
+  LGA_NKS_Flow_Panel v2.69 | Lega
 
   Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.69: El undo del Pull, de Clear Tag y del color del Push se abre en el proyecto
+         del timeline (LGA_NKS_ActiveProject) y no en projects()[0].
   v2.68: Antes del Pull se mira la app de cada proyecto del timeline.
          El panel pasa a llamarse Rev Status y su boton, Pull Status.
   v2.67: Flow Pull pone al dia la base local de ShotSync antes de comparar
@@ -88,6 +90,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     is_widget_alive,
 )
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, project_of_clip
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import get_push_buttons, is_note_capable
@@ -621,7 +624,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
         debug_print("Ejecutando Flow Pull forzando procesamiento de todos los clips...")
 
         # Obtener el proyecto actual
-        project = hiero.core.projects()[0] if hiero.core.projects() else None
+        project = active_project()
         if project:
             project.beginUndo("Run External Script")
             try:
@@ -651,7 +654,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
     def run_FPT_pull(self):
         # Los prerequisitos los chequea el Pull, que sabe de que app es el timeline.
         # Obtener el proyecto actual
-        project = hiero.core.projects()[0] if hiero.core.projects() else None
+        project = active_project()
         if project:
             project.beginUndo("Run External Script")
             try:
@@ -680,7 +683,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
     #### Shot info
     def run_shot_info_script(self):
-        project = hiero.core.projects()[0] if hiero.core.projects() else None
+        project = active_project()
         if project:
             project.beginUndo("Run External Script")
             try:
@@ -696,7 +699,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
     #### Clear Tag
     def run_clear_tag_script(self):
-        project = hiero.core.projects()[0] if hiero.core.projects() else None
+        project = active_project()
         if project:
             project.beginUndo("Run External Script")
             try:
@@ -990,9 +993,8 @@ class ColorChangeWidget(QtWidgets.QWidget):
                             status_color=status_color,
                         )
 
-                    project = (
-                        hiero.core.projects()[0] if hiero.core.projects() else None
-                    )
+                    # El del clip: el Push termina despues y puede haber otro timeline activo.
+                    project = project_of_clip(clip)
                     if project:
                         project.beginUndo("Change Clip Color")
                         try:

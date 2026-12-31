@@ -312,8 +312,10 @@ proyectos estén abiertos ni en qué orden.
 
 - El mismo error puede ocurrir en cualquier operación que use `projects()[0]` para obtener
   el contexto de undo: creación de tracks, coloreo de bins, cualquier operación agrupada.
-- En herramientas que no tienen acceso a una secuencia, usar `hiero.ui.activeSequence().project()`
-  como alternativa.
+- En herramientas que no tienen acceso a una secuencia, usar `active_project()` de
+  `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ActiveProject.py`: el proyecto de la secuencia activa y, sin
+  secuencia, el primero abierto. Para algo que termina más tarde (el color después de un Push),
+  `project_of_clip(clip)`: para entonces puede haber otro timeline activo.
 
 ---
 

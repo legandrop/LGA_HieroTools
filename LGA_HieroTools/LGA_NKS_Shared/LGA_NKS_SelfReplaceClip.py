@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_SelfReplaceClip v1.22 | Lega
+  LGA_NKS_SelfReplaceClip v1.23 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel.py
@@ -9,6 +9,8 @@ ____________________________________________________________________
   Reconnect automático con el mismo clip, corrige desplazamiento de frames,
   mueve versión original al bin 'Conform' y restaura color original.
 
+  v1.23: Usa el proyecto del timeline y no projects()[-1]: con dos abiertos buscaba
+         el bin Conform en el otro y el clip no volvia a su bin.
   v1.22: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.21: Agregado parámetro force_all_clips para procesar todos los clips del timeline
@@ -27,6 +29,8 @@ import queue
 import datetime
 import time
 from logging.handlers import QueueHandler, QueueListener
+
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project
 
 # Variables globales de logging (valores por defecto)
 DEBUG = True
@@ -307,11 +311,10 @@ def set_clip_color(clip, color):
 def main(force_all_clips=False):
     debug_print("\n==== INICIANDO SCRIPT DE SELFREPLACE ====")
     try:
-        projects = hiero.core.projects()
-        if not projects:
+        project = active_project()
+        if project is None:
             debug_print("No hay proyectos abiertos")
             return
-        project = projects[-1]
         debug_print(f"Proyecto activo: {project.name()}")
         with project.beginUndo("Self Replace Clips"):
             seq = hiero.ui.activeSequence()
