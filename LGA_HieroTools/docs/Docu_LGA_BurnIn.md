@@ -37,7 +37,7 @@ BlinkScript ni depende de la GPU mas que el BurnIn nativo.
 | Frame | `Frame: <input/frame>` | no |
 | TC | `TC: <input/timecode>` | si: difiere del TC del clip del track **aPlate** en ese frame del timeline (`timecodeStart` + `sourceIn` + offset, items cacheados 3 s; una edicion del aPlate se ve a los 3 s como mucho). Sin timecode en la metadata (comp sin TC) o sin aPlate en el frame, no compara |
 | FPS | `input/frame_rate` | si: difiere del objetivo |
-| Track | `Track: <nombre>`: el track del clip visible. Por API (`hiero/track` llega vacio en el stream, medido): el track item de la secuencia activa cuya fuente es el clip y cubre el frame, de arriba abajo; un recorrido de la secuencia sirve para todos los clips y vale 3 s o hasta que se edite (ver «El campo track» en Rendimiento) | no |
+| Track | `Track: <nombre>`: el track del clip visible. Por API (`hiero/track` llega vacio en el stream, medido): el track item de la secuencia activa cuya fuente es el clip y cubre el frame, de arriba abajo; cache de 1,5 s | no |
 | Date | fecha de modificacion del archivo visible (`input/mtime`, `AAAA-MM-DD`), no la del dia: decision de Lega (12-11-2026) | no |
 | Codec | EXR: `exr/compressionName` con el nivel si es DWA (`DWAA 60`); otra media: la primera key de metadata que nombre un codec | no |
 | Custom 1 / 2 | texto libre (`bi_custom1_text`, `bi_custom2_text`) | no |
@@ -489,21 +489,6 @@ ese limite un solo clip asi a la vista haria recorrer el bin en cada
 consulta. Si el clip guardado cambio de nombre o ya no sirve, el mapa se
 rehace. `invalidate_cache()` lo vacia en los eventos de proyecto.
 
-**El campo track recorre la secuencia una vez para todos los clips (v1.19).**
-`_clip_track` recorria todos los tracks por cada clip que se dibujaba. Un
-recorrido solo es barato (0,7 ms medidos, ver `Docu_Fuga_Handles.md`), pero al
-prender o apagar un track NKS vuelve a evaluar cuadros de todo el timeline: en
-uno de cientos de clips eran cientos de recorridos seguidos. Ahora
-`_clip_spans` arma un mapa por secuencia (nombre del clip -> track, in y out;
-ningun objeto de hiero) y lo reusa. Se arma de nuevo a los 3 s
-(`_TRACK_TTL`), con otra secuencia activa (`guid()`), si piden un nombre que
-no esta (otra version tras un Pull) y cuando NKS avisa `kSequenceEdited`
-(`forget_tracks`). El aviso hace falta porque el texto de cada cuadro queda
-guardado en su estado: sin el, un clip movido de track y mostrado antes de los
-3 s guardaria el track anterior. El in y el out se leen solo de los clips que
-estan en mas de un track; con uno solo la respuesta no depende del frame.
-Falta medirlo en NKS.
-
 Agregar CUALQUIER efecto por API con la reproduccion andando (tambien un
 Text2 comun) traba NKS 10 s exactos; parado tarda 5-20 ms: es de NKS.
 
@@ -611,7 +596,7 @@ duena (el pivote se fuerza con el formato del Read).
 |---|---|---|
 | `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick` (log de NKS trabado y resumen del render) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Layout.py` | `import LGA_NKS_BurnIn_Layout` | `line_height` (`CAP_HEIGHT_FS`, `TEXT_DY_FS`), `parse`, `dump`, `active`, `default_state`, `fresh_arrangement`, `move_to`, `move_next_to`, `slot_of`, `visible_fields`, `stack_state`, `set_stack`, `is_default`, `compute`, `mask_inset`, `side_pivot`, `line_height` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_text`, `bi_ok`, `field_geo`, `shape_msg`, `shape_geo`, `shape_message`, `_shapes`, `_frame_state` (con el memo `_fast` / `_FAST_TTL`), `_stream_id` (clave del cache: el cuadro que llega), `viewer_frame` (playhead, para el panel), `_plate_version`, `_res_targets` / `_res_matches` (varias resoluciones), `layout_text`, `mask_inset_px`, `line_height_px`, `_plate_tc_frames` (TC de aPlate), `_clip_track` / `_clip_spans` / `_scan_tracks` / `forget_tracks` (track del clip, un mapa por secuencia), `_clip_colorspace` / `_find_project_clip` (colorspace del clip sin recorrer el bin en cada corte), `invalidate_cache`, `TEXT_FAMILY`, `_measure_text`, `_measure_ink` (tinta, padding parejo), `panel_map_text` / `PM_OFF` / `_check_pm` / `pm_want` (lista `bi_pm` de los fondos TCL), `_font_path`, `_qt_family`, `_digit_template`, `_compute_state`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` (log [Perf]) |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_text`, `bi_ok`, `field_geo`, `shape_msg`, `shape_geo`, `shape_message`, `_shapes`, `_frame_state` (con el memo `_fast` / `_FAST_TTL`), `_stream_id` (clave del cache: el cuadro que llega), `viewer_frame` (playhead, para el panel), `_plate_version`, `_res_targets` / `_res_matches` (varias resoluciones), `layout_text`, `mask_inset_px`, `line_height_px`, `_plate_tc_frames` (TC de aPlate), `_clip_colorspace` / `_find_project_clip` (colorspace del clip sin recorrer el bin en cada corte), `invalidate_cache`, `TEXT_FAMILY`, `_measure_text`, `_measure_ink` (tinta, padding parejo), `panel_map_text` / `PM_OFF` / `_check_pm` / `pm_want` (lista `bi_pm` de los fondos TCL), `_font_path`, `_qt_family`, `_digit_template`, `_compute_state`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` (log [Perf]) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `apply_panel_map` (escribe `bi_pm`), `setup`, `schedule_update`, `update_now`, `is_busy`, `apply_layout`, `apply_rotation`, `apply_font`, `nudge`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_perf_update` |
 | `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Viewer_Mask.py` | `from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_Viewer_Mask` | `set_mask`, `apply_mask` (el boton 3:2; solo pone la mascara para LGA_BurnIn) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Panel.py` | `import LGA_NKS_BurnIn_Panel` | `show_panel`, `_perf_open`, `BurnInPanel`, `BurnInMap`, `TickSlider`, `Segmented`, `HieroController` |
