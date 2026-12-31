@@ -1,16 +1,20 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Workers v1.01 | Lega
+  LGA_NKS_Workers v1.02 | Lega
 
   Workers para operaciones en background en el panel de proyectos LGA.
 
+  v1.02: ScanWorker espera aca la respuesta de ShotSync. La lista la necesita para
+         los colores, y al abrir Hiero la esperaba el hilo de la interfaz.
   v1.01: Se pasa el base_path del contexto a get_open_projects_info()
 ____________________________________________________________________
 
 """
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import get_session_snapshot
 
 # Importar funciones necesarias del módulo principal
 # Estas serán importadas desde el archivo principal cuando se importe este módulo
@@ -25,6 +29,16 @@ def initialize_dependencies(scan_func, get_open_func, debug_func):
     scan_projects_on_disk = scan_func
     get_open_projects_info = get_open_func
     debug_print = debug_func
+
+
+def _wait_for_session():
+    """Espera la primera respuesta de ShotSync. Si ya la dio, o fallo, sigue de largo."""
+    if is_client_context():
+        return
+    try:
+        get_session_snapshot()
+    except Exception:
+        pass  # sin ShotSync, la lista usa la ultima base que haya en la PC
 
 
 class WorkerSignals(QtCore.QObject):
@@ -60,6 +74,7 @@ class ScanWorker(QtCore.QRunnable):
             debug_print("📂 Ejecutando get_open_projects_info()...")
             # Mismo base_path que el escaneo: los abiertos del otro contexto no entran.
             proyectos_abiertos = get_open_projects_info(base_path)
+            _wait_for_session()
             debug_print("📡 Emitiendo señal scan_finished...")
             self.signals.scan_finished.emit(proyectos_encontrados, proyectos_abiertos)
             debug_print("✅ ScanWorker completado exitosamente")

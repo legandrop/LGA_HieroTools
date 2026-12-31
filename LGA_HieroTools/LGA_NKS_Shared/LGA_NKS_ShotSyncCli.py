@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotSyncCli v1.07 | Lega
+  LGA_NKS_ShotSyncCli v1.08 | Lega
 
   Wrapper limpio, robusto y tipado sobre el CLI headless de ShotSync
   (`ShotSync.exe` / `LGA ShotSync`) para operar en modo `ShotSync` sin `shotgun_api3`.
@@ -12,6 +12,9 @@ ____________________________________________________________________
     - `--upload-file <path> --upload-kind thumb|slate_frame|attachment --payload-json <json>`
     - `--download-media <url_o_/m/...> --out <path>`
 
+  v1.08: prefetch_session_snapshot(): hace la primera consulta de la sesion en un
+         hilo aparte. Quien la necesite antes espera esa misma consulta, no
+         lanza otra.
   v1.07: El link a la web dice de que lado es (`?site=studio` o `?site=client`).
          Sin eso la web abre el ultimo lado usado, y los ids se repiten.
   v1.06: Hay una sola ShotSync: en client se usa la misma que en studio, con
@@ -690,15 +693,36 @@ def _refresh_session_snapshot_async(norm_ctx: str) -> None:
         if norm_ctx in _snapshot_refresh_threads:
             return
         hilo = threading.Thread(target=_run, name="LGA_ShotSyncSnapshot", daemon=True)
+        try:
+            # Arranca con el candado tomado: quien lo encuentre anotado ya puede
+            # esperarlo, y el hilo no puede borrarse de la lista antes de estar.
+            hilo.start()
+        except Exception:
+            # El proceso no pudo crear el hilo: no se anota, o este contexto no
+            # se renovaria nunca mas.
+            return
         _snapshot_refresh_threads[norm_ctx] = hilo
-    try:
-        hilo.start()
-    except Exception:
-        # El proceso no pudo crear el hilo: se suelta el turno, o este
-        # contexto no se renovaria nunca mas.
-        with _session_cache_lock:
-            if _snapshot_refresh_threads.get(norm_ctx) is hilo:
-                _snapshot_refresh_threads.pop(norm_ctx, None)
+
+
+def session_snapshot_ready(context: Optional[str] = "studio") -> bool:
+    """False mientras la primera consulta de la sesion sigue en marcha en su hilo."""
+    norm_ctx = _normalize_context(context)
+    with _session_cache_lock:
+        return norm_ctx in _snapshot_cache or norm_ctx not in _snapshot_refresh_threads
+
+
+def prefetch_session_snapshot(context: Optional[str] = "studio") -> bool:
+    """Empieza la primera consulta de la sesion en un hilo, si todavia no se hizo.
+
+    Es para el arranque de Hiero: el CLI tarda ~0,85 s en contestar. No espera.
+    Devuelve session_snapshot_ready().
+    """
+    norm_ctx = _normalize_context(context)
+    with _session_cache_lock:
+        known = norm_ctx in _snapshot_cache
+    if not known:
+        _refresh_session_snapshot_async(norm_ctx)
+    return session_snapshot_ready(norm_ctx)
 
 
 def get_session_snapshot(
@@ -735,6 +759,12 @@ def get_session_snapshot(
     norm_ctx = _normalize_context(context)
     with _session_cache_lock:
         entry = _snapshot_cache.get(norm_ctx)
+        en_curso = _snapshot_refresh_threads.get(norm_ctx)
+    if entry is None and en_curso is not None:
+        # La primera consulta ya esta en marcha: se espera esa, no se lanza otra.
+        en_curso.join()
+        with _session_cache_lock:
+            entry = _snapshot_cache.get(norm_ctx)
     if entry is None:
         entry = _query_session_snapshot(norm_ctx)
     else:

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Users_Config v2.02 | Lega
+  LGA_NKS_Flow_Users_Config v2.03 | Lega
 
   Usuarios de Flow (nombre, color y usuario de Wasabi) para HieroTools.
 
@@ -21,6 +21,9 @@ ____________________________________________________________________
   - LGA_NKS_Assignee_Panel_py/LGA_NKS_Wasabi_PolicyAssign.py
   - LGA_NKS_Assignee_Panel_py/LGA_NKS_Wasabi_PolicyUnassign.py
 
+  v2.03: load_flow_users_without_waiting(): los usuarios de la base que ya esta en
+         la PC, mientras ShotSync contesta cual es la suya.
+
   v2.02: se expone `skip_wasabi_policy`. Marca a quien NO se le administran
          policies por shot -admins y accesos por proyecto completo-, y las
          herramientas de Wasabi lo necesitan para no crearle una policy que
@@ -37,7 +40,7 @@ ____________________________________________________________________
 import os
 import sqlite3
 
-from LGA_NKS_PipeSyncPaths import get_pipesync_db_path
+from LGA_NKS_PipeSyncPaths import get_pipesync_db_path, known_shotsync_db_path
 
 STATS_DB_FILENAME = "pipesync_stats.db"
 DEFAULT_USER_COLOR = "#666666"
@@ -48,7 +51,12 @@ def get_flow_users_db_path():
     return get_pipesync_db_path(STATS_DB_FILENAME)
 
 
-def load_flow_users(assignable_only=True):
+def load_flow_users_without_waiting():
+    """Los asignables de la base de studio que hay en la PC, sin preguntarle a ShotSync."""
+    return load_flow_users(db_path=known_shotsync_db_path(STATS_DB_FILENAME))
+
+
+def load_flow_users(assignable_only=True, db_path=None):
     """
     Devuelve [{'name', 'color', 'wasabi_user', 'short_name'}, ...] ordenado por nombre.
 
@@ -61,7 +69,7 @@ def load_flow_users(assignable_only=True):
     El caller tiene que distinguir ese caso y avisar, no seguir como si simplemente no
     hubiera usuarios configurados.
     """
-    db_path = get_flow_users_db_path()
+    db_path = db_path or get_flow_users_db_path()
     if not os.path.exists(db_path):
         return []
 

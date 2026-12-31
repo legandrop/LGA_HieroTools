@@ -41,6 +41,15 @@ estado confirmado de Flow; las filas `reviewer` se preservan.
 - **Solo Studio.** El envelope de PipeSync no existe en el sitio Client; ahi los colores
   salen de los Vendor Groups y este panel no se usa.
 
+### Al abrir Hiero
+
+ShotSync tarda cerca de un segundo en decir cual es su base. El panel no lo espera:
+`_first_users()` larga la consulta en un hilo (`prefetch_session_snapshot()`) y muestra los
+usuarios de la base que ya esta en la PC. Un `QTimer` del panel mira cada 100 ms si llego la
+respuesta; ahi `_check_session()` lee la base que dijo ShotSync y rearma los botones, todos
+juntos, solo si la lista es otra. Si en la PC no hay ninguna base, el panel queda sin botones
+hasta entonces. Si ShotSync falla o no esta, el resultado es el de siempre.
+
 ### Orden de los botones
 
 Lo decide el campo `List order` de cada persona en el Projects tab de PipeSync:

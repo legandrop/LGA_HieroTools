@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assignee_Panel v1.65 | Lega
+  LGA_NKS_Flow_Assignee_Panel v1.66 | Lega
 
   Panel para obtener los asignados de la tarea del clip seleccionado en Flow,
   limpiarlos o sumar asignados a la tarea comp.
 
+  v1.66: Al abrir Hiero no espera a ShotSync: muestra los usuarios de la base que
+         ya esta en la PC y, cuando ShotSync contesta, los revisa.
   v1.65: Los tooltips ya no nombran a Flow.
   v1.64: Rearma los botones si el sync de la base local trajo otras personas.
   v1.63: El motivo del panel deshabilitado en Client vale también para los
@@ -74,11 +76,16 @@ from LGA_NKS_Shared.LGA_NKS_Flow_Users_Config import (
     find_user_by_name,
     get_flow_users_db_path,
     load_flow_users,
+    load_flow_users_without_waiting,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     MODE_CLIENT,
     get_backend_mode,
     get_context_mode,
+)
+from LGA_NKS_Shared.LGA_NKS_ShotSyncCli import (
+    prefetch_session_snapshot,
+    session_snapshot_ready,
 )
 from LGA_NKS_Shared.LGA_NKS_AssignmentSaga import (
     ContextChangedError,
@@ -114,6 +121,9 @@ from LGA_NKS_Shared.LGA_NKS_StyleUtils import (
 # Es la operacion inversa a la del Projects Panel, que usa un PISO porque ahi el
 # color va como texto sobre fondo oscuro. Las dos viven en StyleUtils.
 MAX_USER_BG_LUMINANCE = 135
+
+# Cada cuanto se mira si ShotSync ya contesto, al abrir Hiero.
+SESSION_POLL_MS = 100
 
 
 class CanonicalGrantSignals(QtCore.QObject):
@@ -341,9 +351,8 @@ class AssigneePanel(QtWidgets.QWidget):
         # abre la DB de PipeSync para buscar usuarios que no van a existir.
         self.context_mode = get_context_mode()
         self.backend_mode = get_backend_mode()
-        self.users = (
-            [] if self.is_client_context() else self.load_users_from_config()
-        )
+        self._session_timer = None
+        self.users = [] if self.is_client_context() else self._first_users()
         debug_print(f"Contexto: {self.context_mode} | usuarios cargados: {self.users}")
 
         # Sincronizar debug con el módulo de clips
@@ -416,12 +425,41 @@ class AssigneePanel(QtWidgets.QWidget):
             )
         )
 
+    def _first_users(self):
+        """
+        Los usuarios con los que se abre el panel, sin esperar a ShotSync.
+
+        ShotSync tarda ~0,85 s en decir cual es su base. Mientras tanto se lee la
+        que hay en la PC, que casi siempre es la misma. None si ahi no hay nadie: el
+        panel queda sin botones y aparecen todos juntos cuando contesta.
+        """
+        if prefetch_session_snapshot():
+            return self.load_users_from_config()
+        self._session_timer = QtCore.QTimer(self)
+        self._session_timer.setInterval(SESSION_POLL_MS)
+        self._session_timer.timeout.connect(self._check_session)
+        self._session_timer.start()
+        users = load_flow_users_without_waiting() or None
+        debug_print(f"Usuarios mientras contesta ShotSync: {len(users or [])}")
+        return users
+
+    def _check_session(self):
+        """Cuando ShotSync contesta, deja los usuarios de la base que dijo."""
+        if not session_snapshot_ready():
+            return
+        self._session_timer.stop()
+        if self.is_client_context():
+            return
+        users = self.load_users_from_config()
+        if users != self.users:
+            self._show_users(users)
+
     def is_client_context(self):
         return self.context_mode == MODE_CLIENT
 
     def build_buttons(self):
         """Botones fijos + de usuario. En Client no hay ninguno: el panel se deshabilita."""
-        if self.is_client_context():
+        if self.is_client_context() or self.users is None:
             return []
         return self.fixed_buttons + self.create_user_buttons()
 

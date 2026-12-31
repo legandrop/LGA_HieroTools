@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSyncPaths v1.07 | Lega
+  LGA_NKS_PipeSyncPaths v1.08 | Lega
 
   Helpers de rutas de PipeSync para LGA_HieroTools.
   Centraliza resolución de DB/cache por contexto (studio/client).
@@ -13,6 +13,7 @@ ____________________________________________________________________
   desarrollo (C:/Portable/LGA_PipeSync_2/...) cuando se corrió el PipeSync de
   dev, y no queremos que HieroTools lea/escriba ahí.
 
+  v1.08: known_shotsync_db_path(): la base de studio sin preguntarle a ShotSync.
   v1.07: Si ShotSync no contesta, su base se busca en todas las instalaciones
          conocidas. Antes solo en dos carpetas, y se veia como si no hubiera datos.
   v1.06: En client la base es la de la app que tiene el proyecto
@@ -83,6 +84,15 @@ def _shotsync_db_path(filename="pipesync.db", exists=os.path.exists):
         pass
 
     # ShotSync no contesto o no esta: sirve la ultima base que haya bajado.
+    return known_shotsync_db_path(filename, exists)
+
+
+def known_shotsync_db_path(filename="pipesync.db", exists=os.path.exists):
+    """La base de studio en las instalaciones conocidas, sin preguntarle a ShotSync.
+
+    No reemplaza a get_pipesync_db_path(): la ruta que vale es la que dice
+    ShotSync. Sirve para mostrar algo mientras contesta.
+    """
     default_dir = get_shotsync_default_cache_dir()
     for base in shotsync_studio_db_candidates():
         candidate = Path(base).with_name(filename)

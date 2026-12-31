@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.65 | Lega
+  LGA_NKS_Projects_Panel v2.66 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.66: Al crearse no lee los colores: los lee la lista cada vez que se muestra, y
+         leerlos antes hacia esperar a ShotSync al abrir Hiero.
   v2.65: Cerrar el proyecto del timeline activo frena antes la reproduccion.
   v2.64: Se va la linea de los cambios que no se copiaron a PipeSync, con la copia.
   v2.63: Se va el selector PipeSync | ShotSync: studio es siempre ShotSync. El login
@@ -557,10 +559,7 @@ class ProjectsPanel(QtWidgets.QWidget):
         self.setWindowTitle("Projects")
         self.setAttribute(Qt.WA_DeleteOnClose, False)
 
-        # Cargar configuración de colores
-        debug_print("🏗️ Inicializando ProjectsPanel - cargando colores...")
-        load_project_colors()
-        debug_print("✅ Carga de colores completada")
+        debug_print("🏗️ Inicializando ProjectsPanel")
 
         # Estado
         self.proyectos_encontrados = []
