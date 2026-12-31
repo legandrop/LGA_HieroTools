@@ -318,7 +318,7 @@ class Pull(TwoAppsTest):
              mock.patch.object(pull, "validate_pull_preflight", lambda: (True, "", {})), \
              mock.patch.object(
                  pull, "_run_pull",
-                 lambda force, data: seen.append((ctx.get_backend_mode(), data)),
+                 lambda force, data: seen.append((ctx.get_backend_mode(), data)) or (lambda: None),
              ):
             pull.FPT_Hiero()
         for _backend, data in seen:

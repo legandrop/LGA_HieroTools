@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.70 | Lega
+  LGA_NKS_Flow_Panel v2.71 | Lega
 
   Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.71: El boton Pull Status dice en que anda el Pull: Reading... y Applying...
   v2.70: Clear Tag carga su script una vez por click y no una por clip.
   v2.69: El undo del Pull, de Clear Tag y del color del Push se abre en el proyecto
          del timeline (LGA_NKS_ActiveProject) y no en projects()[0].
@@ -515,10 +516,12 @@ class ColorChangeWidget(QtWidgets.QWidget):
                 )
             elif action == "fpt_pull":
                 button.setCustomClickHandler(
-                    lambda b=button: self.pull_when_updated(b, self.run_FPT_pull_with_deselect)
+                    lambda b=button: self.pull_when_updated(
+                        b, lambda: self.run_FPT_pull_with_deselect(b)
+                    )
                 )
                 button.setShiftClickHandler(
-                    lambda b=button: self.pull_when_updated(b, self.run_FPT_pull)
+                    lambda b=button: self.pull_when_updated(b, lambda: self.run_FPT_pull(b))
                 )
                 button.setToolTip(PUSH_TOOLTIPS["fpt_pull"])
             elif action == "review_pic":
@@ -619,68 +622,50 @@ class ColorChangeWidget(QtWidgets.QWidget):
             by_user=True,
         )
 
-    def run_FPT_pull_with_deselect(self):
-
-        """Version del FPT Pull que procesa todos los clips"""
-        debug_print("Ejecutando Flow Pull forzando procesamiento de todos los clips...")
-
-        # Obtener el proyecto actual
-        project = active_project()
-        if project:
-            project.beginUndo("Run External Script")
-            try:
-                script_path = os.path.join(
-                    os.path.dirname(__file__), "LGA_NKS_Flow_Rev_Panel_py", "LGA_NKS_Flow_Pull.py"
-                )
-                if os.path.exists(script_path):
-                    try:
-                        import importlib.util
-
-                        spec = importlib.util.spec_from_file_location(
-                            "LGA_NKS_Flow_Pull", script_path
-                        )
-                        if spec is not None and spec.loader is not None:
-                            module = importlib.util.module_from_spec(spec)
-                            spec.loader.exec_module(module)
-                            # Llamar a FPT_Hiero con force_all_clips=True
-                            module.FPT_Hiero(force_all_clips=True)
-                    except Exception as e:
-                        debug_print(f"Error al ejecutar el script: {e}")
-                else:
-                    debug_print(f"Script no encontrado en la ruta: {script_path}")
-            finally:
-                project.endUndo()
-
     #### Pull
-    def run_FPT_pull(self):
-        # Los prerequisitos los chequea el Pull, que sabe de que app es el timeline.
-        # Obtener el proyecto actual
-        project = active_project()
-        if project:
-            project.beginUndo("Run External Script")
-            try:
-                # Importar y ejecutar el script de la subcarpeta
-                script_path = os.path.join(
-                    os.path.dirname(__file__), "LGA_NKS_Flow_Rev_Panel_py", "LGA_NKS_Flow_Pull.py"
-                )
-                if os.path.exists(script_path):
-                    try:
-                        import importlib.util
+    def run_FPT_pull_with_deselect(self, button):
+        """Click: el Pull de todos los clips."""
+        self._run_pull(button, force_all_clips=True)
 
-                        spec = importlib.util.spec_from_file_location(
-                            "LGA_NKS_Flow_Pull", script_path
-                        )
-                        if spec is not None and spec.loader is not None:
-                            module = importlib.util.module_from_spec(spec)
-                            spec.loader.exec_module(module)
-                            module.FPT_Hiero()
-                            # debug_print("Script ejecutado correctamente.")
-                    except Exception as e:
-                        debug_print(f"Error al ejecutar el script: {e}")
-                else:
-                    debug_print(f"Script no encontrado en la ruta: {script_path}")
-            finally:
-                project.endUndo()
+    def run_FPT_pull(self, button):
+        """Shift+Click: el Pull de los clips seleccionados."""
+        self._run_pull(button, force_all_clips=False)
+
+    def _run_pull(self, button, force_all_clips):
+        """Corre el Pull con el boton diciendo en que anda."""
+        # Los prerequisitos los chequea el Pull, que sabe de que app es el timeline.
+        project = active_project()
+        if not project:
+            return
+        label = button.text()
+
+        def stage(text):
+            """El texto del boton; "" es el suyo. Se pinta ya: el Pull no suelta la interfaz."""
+            if is_widget_alive(button):
+                button.setText(text or label)
+                button.repaint()
+
+        stage("Reading...")
+        project.beginUndo("Run External Script")
+        try:
+            self._load_pull_module().FPT_Hiero(force_all_clips=force_all_clips, stage=stage)
+        except Exception as e:
+            debug_print(f"Error al ejecutar el script: {e}")
+        finally:
+            project.endUndo()
+            stage("")
+
+    def _load_pull_module(self):
+        """El script del Pull, cargado de nuevo en cada click."""
+        import importlib.util
+
+        script_path = os.path.join(
+            os.path.dirname(__file__), "LGA_NKS_Flow_Rev_Panel_py", "LGA_NKS_Flow_Pull.py"
+        )
+        spec = importlib.util.spec_from_file_location("LGA_NKS_Flow_Pull", script_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        return module
 
     #### Shot info
     def run_shot_info_script(self):

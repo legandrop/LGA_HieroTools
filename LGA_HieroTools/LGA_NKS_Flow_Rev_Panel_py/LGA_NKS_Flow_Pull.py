@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.05 | Lega
+  LGA_NKS_Flow_Pull v4.06 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.06: FPT_Hiero() avisa en que etapa esta (stage), y los resultados se muestran
+         aparte (show_results), con los cambios ya aplicados.
   v4.05: Cada linea del log se escribe directo al archivo, sin cola ni hilo: cuesta
          menos y no se pierde ninguna si Nuke se cierra de golpe.
   v4.04: El contexto se mira una vez por etapa (fixed_context), no en cada nombre
@@ -2375,6 +2377,12 @@ class GUI_Table(QtWidgets.QDialog):
             _pull_stats["keyshot_s"] = time.perf_counter() - _t_keyshot
             debug_print(f"[Handles] fin Pull: {_handles_log_text()}")
             _write_pull_history()
+            self._changes_exist = changes_exist
+
+    def show_results(self):
+        """Muestra la ventana, o el cartel que corresponda, de un Pull ya aplicado."""
+        if self.hiero_ops:
+            changes_exist = self._changes_exist
 
             def show_pull_results():
                 self.update_title()
@@ -5107,13 +5115,14 @@ app = None
 window = None
 
 
-def FPT_Hiero(force_all_clips=False):
+def FPT_Hiero(force_all_clips=False, stage=lambda text: None):
     """
     Procesa los clips del timeline.
 
     Args:
         force_all_clips (bool): Si es True, procesa todos los clips independientemente
                                de la selección actual.
+        stage: recibe el texto de cada etapa, y "" antes de mostrar los resultados.
 
     Cada shot se compara contra la app de su proyecto (TimelineData). Lo demas, como
     el filtro de estados, corre con la del proyecto que mas clips tiene.
@@ -5121,13 +5130,18 @@ def FPT_Hiero(force_all_clips=False):
     data = TimelineData(resolve_timeline_targets())
     if data.main is None:
         data.close()
+        stage("")
         show_warning(None, "Pull Status", "\n\n".join(data.reasons))
         return
     with project_scope(data.main):
-        _run_pull(force_all_clips, data)
+        stage("Applying...")
+        show_results = _run_pull(force_all_clips, data)
+        stage("")
+        show_results()
 
 
 def _run_pull(force_all_clips, data):
+    """Aplica el Pull al timeline. Devuelve la funcion que muestra los resultados."""
     global app, window, hiero_ops, script_start_time
     # Reiniciar el tiempo de inicio para cada ejecución del pull
     script_start_time = time.time()
@@ -5142,3 +5156,4 @@ def _run_pull(force_all_clips, data):
     hiero_ops = HieroOperations(data, window)
     window.force_all_clips = force_all_clips
     window.set_hiero_ops(hiero_ops)
+    return window.show_results
