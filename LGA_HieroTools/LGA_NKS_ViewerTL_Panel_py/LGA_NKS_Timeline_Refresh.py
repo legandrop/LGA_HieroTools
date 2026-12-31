@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh v1.25 | Lega
+  LGA_NKS_Timeline_Refresh v1.26 | Lega
 
   Refresca el timeline cerrándolo y volviéndolo a abrir,
   manteniendo los ajustes del viewer:
@@ -10,6 +10,9 @@ ____________________________________________________________________
   3. Reabre la misma secuencia en un nuevo timeline viewer.
   4. Restaura los ajustes del viewer.
 
+  v1.26: Se conservan tambien el zoom, los canales, el modo de play, el salto de
+         cuadros, el proxy, el aviso de exposicion y la comparacion A/B con las
+         pistas elegidas en cada lado. Volvian siempre a su valor inicial.
   v1.25: Un cuadro invalido del viewer viejo no se le pasa al nuevo.
   v1.24: Vuelve a reabrir el timeline. main() recibe before_open para cerrar el
          Media Spreadsheet recien con el viewer leido: ese cierre se lo lleva y
@@ -133,6 +136,83 @@ def debug_print(*message, level="info"):
             script_start_time = time.time()
         print(f"[{time.time() - script_start_time:.3f}s] {msg}")
 
+def _read_tracks(viewer, index):
+    """Las pistas elegidas en A (0) o B (1). Una lista propia: la mascara es del viewer."""
+    mask = viewer.tracksMask(index)
+    return bool(mask.visibleByDefault()), list(mask.tracks())
+
+
+def _write_tracks(viewer, index, value):
+    mask = hiero.ui.TracksMask()
+    mask.setVisibleByDefault(value[0])
+    mask.setTracks(value[1])
+    viewer.setTracksMask(index, mask)
+
+
+def _read_zoom(viewer):
+    """Modo de zoom; con zoom libre, tambien centro, escala y paneo."""
+    mode = viewer.zoomMode()
+    if mode != hiero.ui.Viewer.ZoomMode.eZoomFixed:
+        return mode, None
+    center, moved = viewer.zoomCenter(), viewer.translation()
+    return mode, (center.x(), center.y(), viewer.zoom(), moved.x(), moved.y())
+
+
+def _write_zoom(viewer, value):
+    mode, fixed = value
+    if fixed is None:
+        viewer.setZoomMode(mode)
+    else:
+        viewer.zoomAbsolute(*fixed[:3])
+        viewer.pan(*fixed[3:])
+
+
+# Nombre, lectura y escritura, en el orden en que se aplican: el lado B antes que
+# sus pistas y que el modo de comparacion, y el zoom ultimo porque depende del layout.
+# Es lo que restaura Foundry en hiero/syncreview/viewsync.py.
+VIEWER_SETTINGS = (
+    # sendToViewerB() actua sobre el viewer activo, que tras abrir es el nuevo.
+    ("sequence_b", lambda v: v.player(1).sequence(), lambda v, x: hiero.ui.sendToViewerB(x)),
+    ("tracks_a", lambda v: _read_tracks(v, 0), lambda v, x: _write_tracks(v, 0, x)),
+    ("tracks_b", lambda v: _read_tracks(v, 1), lambda v, x: _write_tracks(v, 1, x)),
+    ("compare", lambda v: v.compareMode(), lambda v, x: v.setCompareMode(x)),
+    ("layout", lambda v: v.layoutMode(), lambda v, x: v.setLayoutMode(x)),
+    ("layer", lambda v: v.currentLayerName(), lambda v, x: v.setLayer(x)),
+    ("channels", lambda v: v.channels(), lambda v, x: v.setChannels(x)),
+    ("playback", lambda v: v.playbackMode(), lambda v, x: v.setPlaybackMode(x)),
+    ("increment", lambda v: v.frameIncrement(), lambda v, x: v.setFrameIncrement(x)),
+    ("proxy", lambda v: v.player(0).proxyResolution(),
+     lambda v, x: v.player(0).setProxyResolution(x)),
+    ("warning", lambda v: v.player(0).warningOverlay(),
+     lambda v, x: v.player(0).setWarningOverlay(x)),
+    ("zoom", _read_zoom, _write_zoom),
+)
+
+
+def get_viewer_settings(viewer):
+    """Lee cada ajuste por separado: el que falla no se guarda y no frena a los demas."""
+    settings = {}
+    for name, read, _write in VIEWER_SETTINGS:
+        try:
+            settings[name] = read(viewer)
+        except Exception as e:
+            debug_print(f"No se pudo leer {name} del viewer: {e}")
+    return settings
+
+
+def apply_viewer_settings(viewer, settings):
+    """Aplica solo los ajustes que el viewer nuevo trae distintos."""
+    for name, read, write in VIEWER_SETTINGS:
+        # Sin secuencia en B no hay nada que poner: el viewer nuevo abre asi.
+        if settings.get(name) is None:
+            continue
+        try:
+            if read(viewer) != settings[name]:
+                write(viewer, settings[name])
+        except Exception as e:
+            debug_print(f"No se pudo restaurar {name} del viewer: {e}")
+
+
 def get_viewer_state(viewer):
     """
     Captura el estado actual del viewer.
@@ -146,7 +226,8 @@ def get_viewer_state(viewer):
             'mask_style': viewer.maskOverlayStyle(),
             'mask_name': viewer.maskOverlayName(),
             'lut': viewer.player().LUT(),
-            'color': get_viewer_color(viewer)
+            'color': get_viewer_color(viewer),
+            'settings': get_viewer_settings(viewer)
         }
         debug_print("Estado del viewer capturado:")
         debug_print(f"- Tiempo: {state['time']}")
@@ -154,6 +235,7 @@ def get_viewer_state(viewer):
         debug_print(f"- Aspecto de máscara: {state['mask_name']}")
         debug_print(f"- LUT: {state['lut']}")
         debug_print(f"- Color: {state['color']}")
+        debug_print(f"- Ajustes: {state['settings']}")
         return state
     except Exception as e:
         debug_print(f"Error al capturar el estado del viewer: {e}")
@@ -187,6 +269,7 @@ def restore_viewer_state(viewer, state):
 
         debug_print(f"- Estableciendo color a: {state['color']}")
         apply_viewer_color(viewer, state['color'])
+        apply_viewer_settings(viewer, state['settings'])
 
         debug_print("Estado del viewer restaurado completamente")
     except Exception as e:

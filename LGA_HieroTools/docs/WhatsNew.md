@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] `TL | Refresh` conserva el zoom, los canales, el modo de play, el salto de cuadros, el proxy, el aviso de exposición y la comparación A/B del viewer.
 - [fixed] Cambiar de timeline, o usar `TL | Refresh`, con otro viewer reproduciendo de fondo ya no tarda 11 segundos.
 - [fixed] Cambiar de timeline, `TL | Refresh` y otras tools que buscan ventanas de Nuke Studio podían cerrarlo de golpe, muy de vez en cuando.
 - [fixed] `TL | Refresh` ya no puede cerrar el timeline sin reabrirlo: si el viewer activo es el de un clip, o no hay ninguno, avisa y deja todo como está.
