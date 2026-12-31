@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] `Check Frames` es más rápido, ya no usa los datos del timeline desde otro hilo (podía cerrar Nuke Studio) y el botón `Cancelar` ahora corta la revisión.
 - [improved] `ON Clips / OFF v00` se deshace entero con un solo undo y sólo toca los clips que cambian.
 - [fixed] Organize Project ordena el proyecto del timeline que tenés activo. Antes, con dos proyectos abiertos, podía ordenar el otro. Si no puede saber cuál es, avisa y no mueve nada.
 - [fixed] Clean Project ya no borra las versiones offline que están puestas en un timeline ni los clips que sólo se usan en tracks de audio.

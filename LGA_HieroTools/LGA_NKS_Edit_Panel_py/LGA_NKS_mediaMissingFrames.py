@@ -1,10 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_mediaMissingFrames v1.53 | Lega
+  LGA_NKS_mediaMissingFrames v1.54 | Lega
 
   Escanea los clips seleccionados en Hiero para secuencias EXR con frames faltantes o corruptos
 
+  v1.54: Los datos de los clips se leen en el hilo principal: el worker usaba
+         hiero. Los EXR se revisan de a BATCH_FILES por proceso, hasta
+         MAX_PROCESSES a la vez; lo que no sale limpio se vuelve a leer
+         solo, como antes, y esa lectura decide. Cancelar corta de verdad.
+         Volver a apretar el boton ya no destruye el hilo en marcha.
   v1.53: La accion y el menu "Herramientas" se registran una sola vez por
          sesion. El Edit Panel vuelve a ejecutar este archivo en cada click de
          Check Frames y cada click sumaba un menu y una accion a la barra de
@@ -26,41 +31,80 @@ import os
 import re
 import subprocess
 import traceback
-import hashlib
 import logging
+from concurrent.futures import ThreadPoolExecutor
 
 # Configurar el logging
 logging.basicConfig(level=logging.DEBUG, format='%(asctime)s - %(levelname)s - %(message)s')
 logger = logging.getLogger(__name__)
 
+EXRHEADER = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'LGA_NKS_Shared', 'OpenEXR_Win', 'exrheader.exe')
+MAX_PROCESSES = 4
+BATCH_FILES = 40
+READ_TIMEOUT = 5
+
+
+def run_exrheader(paths):
+    # Sin CREATE_NO_WINDOW, Windows abre una consola por cada proceso
+    return subprocess.run([EXRHEADER] + paths, capture_output=True, text=True, timeout=READ_TIMEOUT,
+                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
+def output_is_valid(result):
+    return result.returncode == 0 and "ERROR" not in result.stdout and "invalid" not in result.stdout.lower()
+
+
+def read_clip(item):
+    """(ruta, nombre, primer cuadro, ultimo cuadro) de un clip EXR; None si no lo es. Hilo principal."""
+    if not isinstance(item, hiero.core.TrackItem):
+        return None
+    try:
+        clip = item.source()
+        media = clip.mediaSource()
+        file_path = media.fileinfos()[0].filename()
+        if not file_path.endswith('.exr'):
+            return None
+        first_frame = int(media.startTime())
+        last_frame = int(media.startTime() + media.duration() - 1)
+        return file_path, clip.name(), first_frame, last_frame
+    except Exception as e:
+        print(f"Error procesando clip: {str(e)}")
+        print(traceback.format_exc())
+        return None
+
+
 class WorkerThread(QtCore.QThread):
+    """Revisa los clips ya leidos por read_clip(). Solo disco y procesos: aca no se usa hiero."""
+
     update_progress = QtCore.Signal(int)
     update_table = QtCore.Signal(list)
-    finished = QtCore.Signal()
 
-    def __init__(self, selected_items):
-        QtCore.QThread.__init__(self)
-        self.selected_items = selected_items
+    def __init__(self, clips, parent=None):
+        QtCore.QThread.__init__(self, parent)
+        self.clips = clips
         self.exr_cache = {}
+        self.cancelled = False
+
+    def cancel(self, *_args):
+        self.cancelled = True
 
     def run(self):
-        for index, item in enumerate(self.selected_items):
-            if isinstance(item, hiero.core.TrackItem):
+        for index, clip in enumerate(self.clips):
+            if clip is not None:
                 try:
-                    clip = item.source()
-                    file_path = clip.mediaSource().fileinfos()[0].filename()
-                    if file_path.endswith('.exr'):
-                        clip_info = self.process_clip(clip, file_path)
-                        self.update_table.emit(clip_info)
+                    clip_info = self.process_clip(*clip)
+                    # Un clip a medio revisar no se muestra: pareceria sano
+                    if self.cancelled:
+                        return
+                    self.update_table.emit(clip_info)
                 except Exception as e:
                     print(f"Error procesando clip: {str(e)}")
                     print(traceback.format_exc())
+            if self.cancelled:
+                return
             self.update_progress.emit(index + 1)
-        self.finished.emit()
 
-    def process_clip(self, clip, file_path):
-        first_frame = int(clip.mediaSource().startTime())
-        last_frame = int(clip.mediaSource().startTime() + clip.mediaSource().duration() - 1)
+    def process_clip(self, file_path, clip_name, first_frame, last_frame):
         total_frames = last_frame - first_frame + 1
         
         directory = os.path.dirname(file_path)
@@ -69,7 +113,7 @@ class WorkerThread(QtCore.QThread):
         
         missing_frames, corrupt_frames = self.check_frames(directory, filename_pattern, first_frame, last_frame)
         
-        return [file_path, clip.name(), str(first_frame), str(last_frame), str(total_frames),
+        return [file_path, clip_name, str(first_frame), str(last_frame), str(total_frames),
                 ", ".join(map(str, missing_frames)) if missing_frames else "Ninguno",
                 ", ".join(map(str, corrupt_frames)) if corrupt_frames else "Ninguno"]
 
@@ -77,12 +121,21 @@ class WorkerThread(QtCore.QThread):
         missing_frames = []
         corrupt_frames = []
         try:
+            present = []
             for frame in range(first_frame, last_frame + 1):
+                if self.cancelled:
+                    break
                 expected_filename = os.path.join(directory, filename_pattern % frame)
                 if not os.path.exists(expected_filename):
                     missing_frames.append(frame)
                     logger.warning(f"Frame faltante: {expected_filename}")
-                elif not self.is_exr_valid(expected_filename):
+                else:
+                    present.append((frame, expected_filename))
+            self.check_batches([path for _frame, path in present])
+            for frame, expected_filename in present:
+                if self.cancelled:
+                    break
+                if not self.is_exr_valid(expected_filename):
                     corrupt_frames.append(frame)
                     logger.warning(f"Frame corrupto: {expected_filename}")
         except Exception as e:
@@ -90,37 +143,58 @@ class WorkerThread(QtCore.QThread):
             logger.error(traceback.format_exc())
         return missing_frames, corrupt_frames
 
-    def is_exr_valid(self, file_path):
-        file_hash = hashlib.md5(file_path.encode()).hexdigest()
-        if file_hash in self.exr_cache:
-            return self.exr_cache[file_hash]
+    def check_batches(self, paths):
+        """Anota como validos los EXR de los lotes que salen limpios.
 
-        exrheader_path = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'LGA_NKS_Shared', 'OpenEXR_Win', 'exrheader.exe')
+        Un lote nunca decide que un cuadro esta roto. Ante cualquier duda no
+        anota nada, y is_exr_valid() lee esos cuadros de a uno.
+        """
+        paths = [path for path in dict.fromkeys(paths) if path not in self.exr_cache]
+        batches = [paths[i:i + BATCH_FILES] for i in range(0, len(paths), BATCH_FILES)]
+        with ThreadPoolExecutor(MAX_PROCESSES) as pool:
+            for batch, clean in zip(batches, pool.map(self.is_batch_clean, batches)):
+                if clean:
+                    self.exr_cache.update(dict.fromkeys(batch, True))
+
+    def is_batch_clean(self, paths):
+        if self.cancelled:
+            return False
         try:
-            result = subprocess.run([exrheader_path, file_path], capture_output=True, text=True, timeout=5)
-            
+            result = run_exrheader(paths)
+            # exrheader corta en el primer archivo que no puede abrir, y abre
+            # con "file <ruta>:" lo que imprime de cada uno
+            return (output_is_valid(result) and not result.stderr.strip()
+                    and result.stdout.count("\nfile ") >= len(paths))
+        except Exception as e:
+            logger.debug(f"Lote de {len(paths)} EXR sin resultado, se leen de a uno: {str(e)}")
+            return False
+
+    def is_exr_valid(self, file_path):
+        if file_path in self.exr_cache:
+            return self.exr_cache[file_path]
+
+        try:
+            result = run_exrheader([file_path])
+
             # Registrar la salida completa para depuracion
             logger.debug(f"Salida de exrheader para {file_path}:\n{result.stdout}")
-            
+
             # Verificar si hay errores especificos en la salida
-            is_valid = result.returncode == 0 and "ERROR" not in result.stdout and "invalid" not in result.stdout.lower()
-            
+            is_valid = output_is_valid(result)
+
             if not is_valid:
                 logger.warning(f"Archivo potencialmente corrupto: {file_path}")
                 logger.warning(f"Codigo de retorno: {result.returncode}")
                 logger.warning(f"Salida de error: {result.stderr}")
-            
-            self.exr_cache[file_hash] = is_valid
-            return is_valid
         except subprocess.TimeoutExpired:
             logger.error(f"Timeout al verificar el archivo: {file_path}")
-            self.exr_cache[file_hash] = False
-            return False
+            is_valid = False
         except Exception as e:
             logger.error(f"Error al verificar el archivo {file_path}: {str(e)}")
             logger.error(traceback.format_exc())
-            self.exr_cache[file_hash] = False
-            return False
+            is_valid = False
+        self.exr_cache[file_path] = is_valid
+        return is_valid
 
 class ClipMediaInfo(QtWidgets.QWidget):
     def __init__(self, parent=None):
@@ -165,10 +239,17 @@ class ClipMediaInfo(QtWidgets.QWidget):
                 cancel_button.setStyleSheet(Style.BTN_SECONDARY)
                 self.progress.setCancelButton(cancel_button)
 
-                self.worker = WorkerThread(selected_items)
+                # Hijo de la aplicacion y no de la ventana: si se vuelve a apretar
+                # el boton, la ventana anterior se destruye con el hilo en marcha,
+                # y Qt cierra Nuke Studio si se destruye un QThread que corre
+                self.worker = WorkerThread([read_clip(item) for item in selected_items],
+                                           QtWidgets.QApplication.instance())
+                self.progress.canceled.connect(self.worker.cancel)
+                self.destroyed.connect(self.worker.cancel)
                 self.worker.update_progress.connect(self.update_progress)
                 self.worker.update_table.connect(self.update_table)
                 self.worker.finished.connect(self.on_finished)
+                self.worker.finished.connect(self.worker.deleteLater)
                 self.worker.start()
 
         except Exception as e:
