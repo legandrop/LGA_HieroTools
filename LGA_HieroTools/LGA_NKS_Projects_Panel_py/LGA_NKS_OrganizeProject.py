@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_OrganizeProject v1.02 | Lega
+  LGA_NKS_OrganizeProject v1.03 | Lega
 
   Script para organizar clips en bins basado en rutas de archivos.
 
+  v1.03: Los bins de destino se buscan una vez por corrida y no por cada clip.
+         Organiza el proyecto de la secuencia activa y no projects()[0]; si no
+         se sabe cual es, avisa y no toca nada.
   v1.02: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.01: Movido al Projects Panel; la accion se ejecuta desde su barra lateral.
@@ -134,26 +137,46 @@ def debug_print(*message, level="info"):
         print(f"[{relative_time:.3f}s] {msg}")
 
 def get_active_project():
-    """
-    Obtiene el proyecto activo en Hiero.
+    """Proyecto de la secuencia activa; sin secuencia, el unico abierto.
 
-    Returns:
-    - hiero.core.Project o None: El proyecto activo, o None si no se encuentra ninguno.
+    Mismo criterio que LGA_NKS_RevealNKS_Project. Con varios proyectos abiertos y
+    ninguna secuencia activa devuelve None: no se adivina cual organizar.
     """
+    try:
+        sequence = hiero.ui.activeSequence()
+        if sequence is not None:
+            return sequence.project()
+    except Exception as exc:
+        debug_print(f"No se pudo resolver el proyecto de la secuencia activa: {exc}")
+
     projects = hiero.core.projects()
-    if projects:
-        return projects[0]  # Devuelve el primer proyecto en la lista
-    else:
-        return None
+    return projects[0] if len(projects) == 1 else None
 
 class OrganizeProject:
-    def find_or_create_bin(self, root_bin, bin_name):
-        for item in root_bin.items():
-            if isinstance(item, hiero.core.Bin) and item.name() == bin_name:
-                return item
-        new_bin = hiero.core.Bin(bin_name)
-        root_bin.addItem(new_bin)
-        return new_bin
+    def find_or_create_bin(self, path):
+        """Bin de destino (carpeta, shot). Lee cada bin padre una sola vez.
+
+        self._children vale solo durante el recorrido que mueve clips, donde no
+        se borra ni se renombra ningun bin.
+        """
+        *parent_path, bin_name = path
+        parent_path = tuple(parent_path)
+        parent = (
+            self.find_or_create_bin(parent_path)
+            if parent_path
+            else self.project.clipsBin()
+        )
+        children = self._children.get(parent_path)
+        if children is None:
+            children = self._children[parent_path] = {}
+            for item in parent.items():
+                if isinstance(item, hiero.core.Bin):
+                    children.setdefault(item.name(), item)
+        if bin_name not in children:
+            new_bin = hiero.core.Bin(bin_name)
+            parent.addItem(new_bin)
+            children[bin_name] = new_bin
+        return children[bin_name]
 
     def move_clips_from_bin(self, bin_item):
         if (
@@ -172,10 +195,7 @@ class OrganizeProject:
                     if len(parts) > 3:
                         folder_name = f"F {parts[2]}"
                         shot_name = parts[3]
-                        folder_bin = self.find_or_create_bin(
-                            self.project.clipsBin(), folder_name
-                        )
-                        shot_bin = self.find_or_create_bin(folder_bin, shot_name)
+                        shot_bin = self.find_or_create_bin((folder_name, shot_name))
                         clip_item = clip.binItem()
                         if clip_item.parentBin() != shot_bin:
                             clip_item.parentBin().removeItem(clip_item)
@@ -196,9 +216,11 @@ class OrganizeProject:
     def move_clips_based_on_path(self, project):
         self.project = project
         with project.beginUndo("Reorganize Clips Based on Path"):
+            self._children = {}
             for bin_item in project.clipsBin().items():
                 if isinstance(bin_item, hiero.core.Bin):
                     self.move_clips_from_bin(bin_item)
+            self._children = {}
 
             for bin_item in list(project.clipsBin().items()):
                 if isinstance(bin_item, hiero.core.Bin):
@@ -209,7 +231,12 @@ class OrganizeProject:
         if project:
             self.move_clips_based_on_path(project)
         else:
-            debug_print("No se encontro un proyecto abierto en Hiero.")
+            debug_print("No se pudo determinar el proyecto a organizar.")
+            # El Projects Panel muestra este texto como aviso
+            raise RuntimeError(
+                "Couldn't tell which project to organize. Nothing was changed.\n"
+                "Open a timeline of that project and try again."
+            )
 
 def main():
     """Función principal que ejecuta organize_project."""

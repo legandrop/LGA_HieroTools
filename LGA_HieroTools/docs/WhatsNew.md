@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Organize Project ordena el proyecto del timeline que tenés activo. Antes, con dos proyectos abiertos, podía ordenar el otro. Si no puede saber cuál es, avisa y no mueve nada.
 - [fixed] Clean Project ya no borra las versiones offline que están puestas en un timeline ni los clips que sólo se usan en tracks de audio.
 - [fixed] Clean Project limpia el proyecto del timeline que tenés activo. Antes, con dos proyectos abiertos, podía limpiar el otro. Si no puede saber cuál es, avisa y no borra nada.
 - [fixed] Después de usar `Reveal in Web`, otras herramientas (Push, Assign, Shot Info, las marcas, el refresco de proyectos) podían quedar más lentas hasta reiniciar Nuke Studio.

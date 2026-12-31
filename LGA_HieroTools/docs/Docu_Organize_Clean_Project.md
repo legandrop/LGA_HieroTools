@@ -14,7 +14,7 @@ Estas dos acciones viven en la barra lateral derecha del **Projects Panel** porq
 
 ## Organize Project
 
-Reorganiza clips dentro del `clipsBin()` del primer proyecto abierto devuelto por `hiero.core.projects()`. La estructura destino se deriva del path del media:
+Reorganiza clips dentro del `clipsBin()` del proyecto de la secuencia activa. Sin secuencia activa usa el único proyecto abierto; si hay varios, avisa y no toca nada (mismo criterio que Reveal NKS Project). La estructura destino se deriva del path del media:
 
 ```text
 Clips
@@ -30,6 +30,7 @@ Reglas y limites:
 - Usa el primer `fileinfo()` y divide el path por `/`; paths con menos de cuatro partes no se organizan.
 - Crea o reutiliza `F <parts[2]>/<parts[3]>`, no renombra clips ni cambia media, timeline, versiones, tags o metadata.
 - Al final elimina bins vacios, salvo `Published`.
+- `find_or_create_bin()` lee los hijos de cada bin de destino una sola vez por corrida. Si hay dos bins hermanos con el mismo nombre, usa el primero.
 - Los clips ubicados directamente en la raiz de `clipsBin()` no entran al recorrido inicial.
 
 La accion abre un undo `Reorganize Clips Based on Path` y deja su diagnostico en `logs/DebugPy_OrganizeProject.log`.
