@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [improved] `TL | Refresh` ya no muestra saltos mientras trabaja: se ve sólo el resultado final.
 - [fixed] `TL | Refresh` vuelve a reabrir el timeline, y conserva la saturación y el aspecto de la máscara del viewer.
 - [fixed] Al abrir desde el Projects Panel un timeline que nunca habías visitado, el playhead queda en el mismo cuadro que tenías en el anterior.
 - [fixed] Con dos proyectos abiertos, deshacer un Pull, un Reconnect o un cambio del Edit Panel vuelve atrás la acción entera. `Self ReplaceClip` ya no deja el clip en el bin `Conform`.

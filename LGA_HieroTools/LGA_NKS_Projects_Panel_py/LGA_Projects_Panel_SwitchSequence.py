@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.44 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.45 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,10 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.45: Los viewers y timelines se buscan por nombre con LGA_NKS_HostWindows, los tabs
+         de spreadsheet se cuentan solo si el destino ya esta activo, y no se
+         procesan eventos por un cierre que no cerro nada.
 
   v2.44: Leer y aplicar gain/gamma/saturation pasa a LGA_NKS_ViewerColor, que tambien
          usa TL Refresh.

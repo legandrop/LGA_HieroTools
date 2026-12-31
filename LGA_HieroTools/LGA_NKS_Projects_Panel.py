@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.64 | Lega
+  LGA_NKS_Projects_Panel v2.65 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,7 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.65: Cerrar el proyecto del timeline activo frena antes la reproduccion.
   v2.64: Se va la linea de los cambios que no se copiaron a PipeSync, con la copia.
   v2.63: Se va el selector PipeSync | ShotSync: studio es siempre ShotSync. El login
          del toggle studio | client es el de ShotSync.

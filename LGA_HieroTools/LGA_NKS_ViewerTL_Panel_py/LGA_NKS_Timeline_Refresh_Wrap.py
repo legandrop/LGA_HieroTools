@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.47 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.48 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,9 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.48: Las esperas fijas (230 ms) pasan a esperar que la vista se asiente, con el
+         mismo tope. Se va el analisis previo al cierre, que solo escribia en el
+         log, y la ventana principal no repinta durante el refresh.
   v1.47: El Media Spreadsheet se cierra desde LGA_NKS_Timeline_Refresh, con el
          viewer ya leido: cerrarlo antes impedia reabrir el timeline.
   v1.46: Se frena la reproduccion antes de empezar: cerrar el Media Spreadsheet

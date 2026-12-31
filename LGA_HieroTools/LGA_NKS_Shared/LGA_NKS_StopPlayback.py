@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_StopPlayback v1.00 | Lega
+  LGA_NKS_StopPlayback v1.01 | Lega
 
   Frena la reproduccion de todos los visores antes de cerrar paneles.
 
@@ -12,6 +12,7 @@ ____________________________________________________________________
   hiero.ui solo da el visor activo. Los demas se buscan como widgets de Qt y
   se frenan con stopPlaying(), un slot propio del visor en NKS 16 y 17.
 
+  v1.01: La busqueda de visores pasa a LGA_NKS_HostWindows.
   v1.00: Version inicial.
 ____________________________________________________________________
 """

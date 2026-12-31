@@ -1,13 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_MediaSpreadsheetColumns v1.06 | Lega
+  LGA_NKS_MediaSpreadsheetColumns v1.07 | Lega
 
   Ajusta las columnas del Media Spreadsheet abierto de Hiero/Nuke Studio.
   La API de SpreadsheetView no expone este control, pero su tabla interna
   usa un QHeaderView; se identifica por clase y cabeceras para no tocar
   otras tablas del host. Solo modifica la vista, nunca los clips.
 
+  v1.07: refresh() busca el Spreadsheet una sola vez.
   v1.06: close_for_refresh() frena antes la reproducción: cerrar el tab con un
          visor reproduciendo congelaba NKS unos 20 segundos.
   v1.05: Módulo compartido de TL Refresh y Projects Panel. Cierra los tabs
