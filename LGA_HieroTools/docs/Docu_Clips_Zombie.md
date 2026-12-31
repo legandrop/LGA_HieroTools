@@ -93,6 +93,9 @@ color, vuelve a medir el clip y muestra un resumen.
 con una ruta sin media no arregla nada. El cartel los lista y hay que
 arreglarlos a mano con Replace Clip, eligiendo el archivo.
 
+Fix Zombies y Replace Clip escriben su log con `flush()` en cada línea, sin `os.fsync()`: alcanza para que
+quede la última línea si NKS se cae, y `fsync` por línea congelaba (0,48 s con 341 líneas).
+
 ## Sondas
 
 En `+Building_Blocks/` (solo lectura, log crash-safe línea por línea):

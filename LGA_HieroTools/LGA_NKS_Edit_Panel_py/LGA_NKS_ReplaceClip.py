@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ReplaceClip v1.00 | Lega
+  LGA_NKS_ReplaceClip v1.01 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel.py (boton Replace Clip)
@@ -16,6 +16,8 @@ ____________________________________________________________________
   replace restaura los trims, el color del clip y el bin, igual que
   Self ReplaceClip.
 
+  v1.01: El log ya no fuerza el disco (fsync) en cada linea. Cada linea se
+         sigue entregando a Windows en el acto (flush): queda si NKS se cae.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -40,13 +42,12 @@ _log_file = None
 
 
 def debug_print(*message):
-    """Escribe al log y lo fuerza a disco: si NKS se cae, queda la ultima linea."""
+    """Escribe al log. El flush por linea deja la ultima aunque NKS se caiga; fsync no hace falta."""
     msg = " ".join(str(m) for m in message)
     if _log_file is not None:
         try:
             _log_file.write(msg + "\n")
             _log_file.flush()
-            os.fsync(_log_file.fileno())
         except Exception:
             pass
     if DEBUG:
@@ -57,7 +58,7 @@ def _abrir_log():
     global _log_file
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
     _log_file = open(LOG_PATH, "w", newline="\n", encoding="utf-8")
-    debug_print(f"LGA_NKS_ReplaceClip v1.00 - {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    debug_print(f"LGA_NKS_ReplaceClip v1.01 - {time.strftime('%Y-%m-%d %H:%M:%S')}")
 
 
 def _cerrar_log():

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_FixZombieClips v1.00 | Lega
+  LGA_NKS_FixZombieClips v1.01 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel.py (boton Fix Zombies)
@@ -20,6 +20,10 @@ ____________________________________________________________________
   "Model is null" y activeItem() CRASHEA NKS (medido con una sonda). Por
   eso solo se llaman parentBin() y project(), que son seguras.
 
+  v1.01: El log ya no fuerza el disco (fsync) en cada linea: con 341 lineas
+         eran 0,48 s con Nuke Studio duro. Cada linea se sigue entregando
+         a Windows en el acto (flush), y eso alcanza para que quede si NKS
+         se cae. fsync solo agregaba algo si se caia Windows.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -43,13 +47,12 @@ _log_file = None
 
 
 def debug_print(*message):
-    """Escribe al log y lo fuerza a disco: si NKS se cae, queda la ultima linea."""
+    """Escribe al log. El flush por linea deja la ultima aunque NKS se caiga; fsync no hace falta."""
     msg = " ".join(str(m) for m in message)
     if _log_file is not None:
         try:
             _log_file.write(msg + "\n")
             _log_file.flush()
-            os.fsync(_log_file.fileno())
         except Exception:
             pass
     if DEBUG:
@@ -60,7 +63,7 @@ def _abrir_log():
     global _log_file
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
     _log_file = open(LOG_PATH, "w", newline="\n", encoding="utf-8")
-    debug_print(f"LGA_NKS_FixZombieClips v1.00 - {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    debug_print(f"LGA_NKS_FixZombieClips v1.01 - {time.strftime('%Y-%m-%d %H:%M:%S')}")
 
 
 def _cerrar_log():
