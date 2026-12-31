@@ -1,0 +1,67 @@
+"""
+El cambio de timeline hereda el playhead del visor anterior.
+
+Cerrar el Media Spreadsheet se lleva el visor activo, y hiero.ui.currentViewer()
+crea entonces uno vacio cuyo cuadro no es valido: hay que leer el playhead antes.
+"""
+
+import unittest
+
+import test_stop_playback as base
+
+INVALID = -9223372036854775808
+
+
+class PlayheadTest(base.Case):
+    def run_switch(self, has_view):
+        world = self.world
+        self.viewer("sequenceviewer.1", current=True).frame = 1234
+        world.add_sheet()
+        switch = self.load("switch_bajo_test", base.SWITCH)
+        self.blank = []
+        self.restored = []
+
+        def closed(widget):  # la planilla se lleva el visor activo
+            world.current.widget.alive = False
+            world.main.kids.remove(world.current.widget)
+            world.current = None
+
+        def current_viewer():
+            if world.current is None:
+                world.current = self.viewer("viewer.9")
+                world.current.frame = INVALID
+                self.blank.append(world.current)
+            return world.current
+
+        def open_in_timeline(sequence):
+            self.active = sequence
+            self.viewer("sequenceviewer.2", current=True).frame = 0
+
+        class Corte(BaseException):
+            pass
+
+        def stop_here(_name):
+            raise Corte
+
+        world.closed = closed
+        ui = base.sys.modules["hiero.ui"]
+        ui.currentViewer = current_viewer
+        ui.openInTimeline = open_in_timeline
+        ui.getTimelineEditor = lambda _s: None
+        switch.timeline_memory.has_view = lambda _s: has_view
+        switch._restore_playhead = self.restored.append
+        switch.import_script = stop_here
+        with self.assertRaises(Corte):
+            switch._switch_to_sequence_impl("105", self.project)
+
+    def test_inherits_the_real_frame(self):
+        self.run_switch(has_view=False)
+        self.assertEqual(self.restored, [1234])
+
+    def test_no_blank_viewer_is_created(self):
+        self.run_switch(has_view=True)
+        self.assertEqual((self.blank, self.restored), ([], []))
+
+
+if __name__ == "__main__":
+    unittest.main()

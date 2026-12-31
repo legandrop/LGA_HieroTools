@@ -1291,7 +1291,12 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
     open_time = 0
     close_time = 0
 
+    playhead_original = None
     if not reuse_active:
+        # Antes de cerrar la planilla: ese cierre se lleva el visor activo, y
+        # currentViewer() crearia uno vacio con un cuadro invalido.
+        playhead_original = _get_current_playhead()
+        debug_print(f"   [Playhead] Original: {playhead_original}")
         closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
         debug_print(f"   Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
 
@@ -1303,10 +1308,6 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
         closed_viewers, closed_timelines, scheduled_original_names = 0, 0, []
         debug_print("   [Stage] Reuso del timeline activo: sin cerrar ni reabrir")
     elif CLOSE_BEFORE_OPEN:
-        # Playhead del viewer viejo, antes de destruirlo
-        playhead_original = _get_current_playhead()
-        debug_print(f"   [Playhead] Original: {playhead_original}")
-
         step_start = time.time()
         closed_viewers, closed_timelines, scheduled_original_names = (
             _cerrar_par_original()
