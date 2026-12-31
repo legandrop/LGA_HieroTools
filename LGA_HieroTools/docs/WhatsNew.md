@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Clean Project limpia el proyecto del timeline que tenés activo. Antes, con dos proyectos abiertos, podía limpiar el otro. Si no puede saber cuál es, avisa y no borra nada.
 - [fixed] Después de usar `Reveal in Web`, otras herramientas (Push, Assign, Shot Info, las marcas, el refresco de proyectos) podían quedar más lentas hasta reiniciar Nuke Studio.
 - [improved] La ventana de Bulk Import con muchos shots se abre mucho más rápido y ya no congela Nuke Studio al aparecer. Cambiar de un shot a otro y abrir Preview también es más ágil.
 - [improved] Import Shot ya no congela Nuke Studio mientras lee las carpetas, y con varios shots tarda menos. Si tarda, muestra una espera con `Cancel`, y abre la ventana de import cuando está todo listo.

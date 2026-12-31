@@ -36,12 +36,16 @@ La accion abre un undo `Reorganize Clips Based on Path` y deja su diagnostico en
 
 ## Clean Project
 
-Combina dos limpiezas del proyecto activo:
+Limpia el proyecto de la secuencia activa. Sin secuencia activa usa el único proyecto abierto; si hay varios, avisa y no borra nada (mismo criterio que Reveal NKS Project, en `get_active_project()`).
+
+Combina dos limpiezas:
 
 - elimina BinItems que considera sin uso en las secuencias;
 - elimina versiones offline de clips que tienen multiples versiones.
 
 Conserva la proteccion contra items que sean secuencias y presenta al usuario un resumen final. No elimina tags del proyecto, por eso los settings de LGA BurnIn guardados en `tagsBin()` sobreviven a esta accion.
+
+`build_used_names()` lee una sola vez los nombres de las fuentes de todos los tracks de video, y cada BinItem se busca ahí por su nombre y por el de sus versiones. Si un solo clip del timeline no se puede leer, se conservan todos. Si no se pueden listar las secuencias, la limpieza se corta. El estado offline de una versión se confirma dos veces antes de borrarla.
 
 La limpieza actual decide si un BinItem esta en uso comparando nombres. Esa limitacion esta documentada tambien en `Docu_Clips_Zombie.md`: si el nombre del BinItem y el de la fuente del timeline difieren, puede interpretar mal el uso. No cambiar esa logica sin medir primero en Nuke Studio, porque `activeItem()` sobre un BinItem huerfano puede cerrar el host.
 
@@ -50,6 +54,6 @@ La limpieza actual decide si un BinItem esta en uso comparando nombres. Esa limi
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel.py`: `ProjectsPanel._run_project_tool()`, `ProjectsPanel.organize_project()`, `ProjectsPanel.clean_project()`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel_py\LGA_NKS_UIManager.py`: `UIManager.setup_ui()`, `UIManager._add_project_action_button()`, `UIManager.setup_connections()`, `UIManager.eventFilter()`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel_py\LGA_NKS_OrganizeProject.py`: `OrganizeProject`, `get_active_project()`, `main()`.
-- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel_py\LGA_NKS_CleanProject.py`: `cleanAllUnusedClips()`, `cleanOfflineVersions()`, `main()`.
+- `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel_py\LGA_NKS_CleanProject.py`: `get_active_project()`, `build_used_names()`, `is_bin_item_used_in_sequences()`, `cleanAllUnusedClips()`, `cleanOfflineVersions()`, `main()`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Shared\icons\trash.svg`: icono normal de Clean Project.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Projects_Panel_py\organize_project.svg`: icono normal de Organize Project, basado en Lucide Folder Input (licencia ISC incluida en el SVG).

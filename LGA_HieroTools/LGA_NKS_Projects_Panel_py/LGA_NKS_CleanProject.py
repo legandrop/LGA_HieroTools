@@ -1,12 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CleanProject v2.05 | Lega
+  LGA_NKS_CleanProject v2.06 | Lega
 
   Main automatic cleaning script that combines both objectives:
   1. Removal of unused clips in sequences
   2. Cleaning of offline versions in clips with multiple versions
 
+  v2.06: Lo usado en las secuencias se lee una sola vez, y el bin de cada clip
+         sale de parentBin(). isMediaPresent() ya no se pide en clips de una
+         version. Limpia el proyecto de la secuencia activa y no projects()[0];
+         si no se sabe cual es, avisa y no borra.
   v2.05: Sin la barra invertida suelta del resumen final, que Python marcaba
          como secuencia de escape invalida al compilar.
   v2.04: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -28,6 +32,7 @@ ____________________________________________________________________
 
 import hiero
 import hiero.core.find_items
+import hiero.ui
 import nuke
 import os
 import logging
@@ -149,67 +154,78 @@ def debug_print(*message, level="info"):
         print(f"[{relative_time:.3f}s] {msg}")
 
 
-def get_all_sequences(project):
-    """Obtiene todas las secuencias del proyecto para verificar uso de clips"""
-    sequences = []
+def get_active_project():
+    """Proyecto de la secuencia activa; sin secuencia, el unico abierto.
+
+    Mismo criterio que LGA_NKS_RevealNKS_Project. Con varios proyectos abiertos y
+    ninguna secuencia activa devuelve None: no se adivina cual limpiar.
+    """
     try:
-        sequences = hiero.core.findItems(project, "Sequences")
-        debug_print(f"📋 Found {len(sequences)} sequences to verify usage")
-    except Exception as e:
-        debug_print(f"⚠️ Error getting sequences: {e}")
+        sequence = hiero.ui.activeSequence()
+        if sequence is not None:
+            return sequence.project()
+    except Exception as exc:
+        debug_print(f"⚠️ Could not resolve the active sequence project: {exc}")
+
+    projects = hiero.core.projects()
+    return projects[0] if len(projects) == 1 else None
+
+
+def get_all_sequences(project):
+    """Secuencias del proyecto. Si falla, la excepcion corta la limpieza.
+
+    Devolver una lista vacia haria pasar todos los clips por no usados.
+    """
+    sequences = hiero.core.findItems(project, "Sequences")
+    debug_print(f"📋 Found {len(sequences)} sequences to verify usage")
     return sequences
 
 
-def is_bin_item_used_in_sequences(bin_item, sequences):
-    """
-    Verifica si un BinItem está siendo usado en alguna secuencia
-    Retorna True si se usa, False si no se usa
-    """
-    if not sequences:
-        return False
+def build_used_names(sequences):
+    """Nombres de las fuentes usadas en los tracks de video, en una sola pasada.
 
+    Devuelve None si algun item no se pudo leer: no se sabe que esta en uso y hay
+    que conservar todo.
+    """
+    names = set()
     try:
-        bin_name = bin_item.name() if hasattr(bin_item, "name") else ""
-
-        # Verificar si el BinItem completo se usa en secuencias
         for sequence in sequences:
             if hasattr(sequence, "videoTracks"):
                 for track in sequence.videoTracks():
                     for track_item in track.items():
                         if hasattr(track_item, "source"):
                             source = track_item.source()
-                            if source:
-                                # Comparar por nombre del BinItem (más confiable)
-                                if (
-                                    hasattr(source, "name")
-                                    and source.name() == bin_name
-                                ):
-                                    return True
+                            if source and hasattr(source, "name"):
+                                names.add(source.name())
+    except Exception as e:
+        debug_print(f"⚠️ Error reading the clips used in sequences: {e}")
+        return None
+    return names
 
-                                # También verificar si es el mismo objeto
-                                if source == bin_item:
-                                    return True
+
+def is_bin_item_used_in_sequences(bin_item, sequences, used_names):
+    """
+    Verifica si un BinItem está siendo usado en alguna secuencia
+    used_names: resultado de build_used_names(sequences)
+    Retorna True si se usa, False si no se usa
+    """
+    if not sequences:
+        return False
+    if used_names is None:
+        return True
+
+    try:
+        bin_name = bin_item.name() if hasattr(bin_item, "name") else ""
+
+        # Verificar si el BinItem completo se usa en secuencias
+        if bin_name in used_names:
+            return True
 
         # Para BinItems con versiones, verificar si alguna versión se usa
         if hasattr(bin_item, "items"):
-            versions = bin_item.items()
-            for version in versions:
-                if hasattr(version, "name"):
-                    version_name = version.name()
-
-                    # Verificar si esta versión aparece en secuencias
-                    for sequence in sequences:
-                        if hasattr(sequence, "videoTracks"):
-                            for track in sequence.videoTracks():
-                                for track_item in track.items():
-                                    if hasattr(track_item, "source"):
-                                        source = track_item.source()
-                                        if (
-                                            source
-                                            and hasattr(source, "name")
-                                            and source.name() == version_name
-                                        ):
-                                            return True
+            for version in bin_item.items():
+                if hasattr(version, "name") and version.name() in used_names:
+                    return True
 
         # Para clips .nk (composiciones), ser más conservador
         if bin_name.endswith(".nk"):
@@ -235,15 +251,9 @@ def is_bin_item_used_in_sequences(bin_item, sequences):
     return False
 
 
-def cleanAllUnusedClips():
+def cleanAllUnusedClips(proj):
     """OBJETIVO 1: Elimina TODOS los clips del proyecto que NO se usan en secuencias"""
 
-    projects = hiero.core.projects()
-    if not projects:
-        debug_print("❌ ERROR: No active project")
-        return 0, 0, 0
-
-    proj = projects[0]
     debug_print(f"🧹 DELETING ALL UNUSED CLIPS - PART 1")
     debug_print(f"📂 Project: {proj.name()}")
     debug_print(f"🎯 Processing ALL project clips")
@@ -252,6 +262,7 @@ def cleanAllUnusedClips():
 
     # Obtener todas las secuencias para verificación de uso
     sequences = get_all_sequences(proj)
+    used_names = build_used_names(sequences)
 
     # DEBUG: Mostrar nombres de secuencias y crear lista negra
     known_sequences = set()
@@ -319,7 +330,9 @@ def cleanAllUnusedClips():
                 pass
 
             # VERIFICAR SI EL CLIP SE USA EN SECUENCIAS
-            is_used = is_bin_item_used_in_sequences(bin_item, sequences)
+            is_used = is_bin_item_used_in_sequences(
+                bin_item, sequences, used_names
+            )
 
             if is_used:
                 debug_print(f"✅ {bin_name} ({file_type}): KEPT (used in sequences)")
@@ -328,14 +341,7 @@ def cleanAllUnusedClips():
                 # ELIMINAR CLIP NO UTILIZADO
                 try:
                     # Obtener el bin contenedor para eliminar el item
-                    parent_bin = None
-                    for bin_container in hiero.core.findItems(proj, "Bins"):
-                        if (
-                            hasattr(bin_container, "items")
-                            and bin_item in bin_container.items()
-                        ):
-                            parent_bin = bin_container
-                            break
+                    parent_bin = bin_item.parentBin()
 
                     if parent_bin:
                         parent_bin.removeItem(bin_item)
@@ -375,15 +381,9 @@ import hiero.core.find_items
 import os
 
 
-def cleanOfflineVersions():
+def cleanOfflineVersions(proj):
     """Detect online/offline versions and remove offline ones safely"""
 
-    projects = hiero.core.projects()
-    if not projects:
-        debug_print("ERROR: No active project found.")
-        return 0, 0
-
-    proj = projects[0]
     debug_print(f"🧽 CLEANING OFFLINE VERSIONS - ENTIRE PROJECT")
     debug_print(f"📂 Project: {proj.name()}")
     debug_print(f"🎯 Processing ALL project clips")
@@ -422,7 +422,7 @@ def cleanOfflineVersions():
             # Quick analysis without verbose logging
             online_count = 0
             offline_count = 0
-            offline_to_remove = 0
+            offline_candidates = []
 
             # Get active version
             active_version = None
@@ -433,7 +433,8 @@ def cleanOfflineVersions():
 
             bin_item_name = main_bin_item.name()
 
-            for version in versions:
+            # Con una sola version no se borra nada: no hace falta mirar el disco
+            for version in versions if total_versions > 1 else ():
                 if hasattr(version, "name") and version.name().startswith(
                     bin_item_name
                 ):
@@ -454,7 +455,7 @@ def cleanOfflineVersions():
                                     else:
                                         offline_count += 1
                                         if not is_active:
-                                            offline_to_remove += 1
+                                            offline_candidates.append(version)
                     except:
                         offline_count += 1
 
@@ -492,25 +493,14 @@ def cleanOfflineVersions():
                 )
             else:
                 # Safe to remove offline versions
+                # (se confirma por segunda vez que cada una sigue offline)
                 versions_to_remove = []
-                for version in versions:
-                    if hasattr(version, "name") and version.name().startswith(
-                        bin_item_name
-                    ):
-                        is_active = active_version and version == active_version
-                        if not is_active:
-                            try:
-                                clip_item = version.item()
-                                if clip_item and hasattr(clip_item, "mediaSource"):
-                                    media_source = clip_item.mediaSource()
-                                    if (
-                                        media_source
-                                        and hasattr(media_source, "isMediaPresent")
-                                        and not media_source.isMediaPresent()
-                                    ):
-                                        versions_to_remove.append(version)
-                            except:
-                                pass
+                for version in offline_candidates:
+                    try:
+                        if not version.item().mediaSource().isMediaPresent():
+                            versions_to_remove.append(version)
+                    except:
+                        pass
 
                 if versions_to_remove:
                     # Remove offline versions
@@ -553,15 +543,23 @@ def main():
     debug_print("🚀 STARTING COMPLETE PROJECT CLEANING")
     debug_print("=" * 60)
 
+    proj = get_active_project()
+    if proj is None:
+        # El Projects Panel muestra este texto como aviso
+        raise RuntimeError(
+            "Couldn't tell which project to clean. Nothing was removed.\n"
+            "Open a timeline of that project and try again."
+        )
+
     # Ejecutar limpieza de clips no utilizados
-    processed_clips, used_clips, deleted_clips = cleanAllUnusedClips()
+    processed_clips, used_clips, deleted_clips = cleanAllUnusedClips(proj)
 
     debug_print()
     debug_print("-" * 60)
     debug_print()
 
     # Ejecutar limpieza de versiones offline
-    processed_versions, deleted_versions = cleanOfflineVersions()
+    processed_versions, deleted_versions = cleanOfflineVersions(proj)
 
     debug_print()
     debug_print("=" * 60)
