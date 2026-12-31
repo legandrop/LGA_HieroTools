@@ -1,10 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_mediaMissingFrames v1.54 | Lega
+  LGA_NKS_mediaMissingFrames v1.55 | Lega
 
   Escanea los clips seleccionados en Hiero para secuencias EXR con frames faltantes o corruptos
 
+  v1.55: El numero de cuadro lleva los ceros del nombre: se los sacaba, y una
+         secuencia que arranca en el cuadro 1 salia entera como faltante. Un
+         EXR suelto se revisa: siempre salia sano, aunque estuviera roto.
   v1.54: Los datos de los clips se leen en el hilo principal: el worker usaba
          hiero. Los EXR se revisan de a BATCH_FILES por proceso, hasta
          MAX_PROCESSES a la vez; lo que no sale limpio se vuelve a leer
@@ -109,7 +112,7 @@ class WorkerThread(QtCore.QThread):
         
         directory = os.path.dirname(file_path)
         filename_pattern = os.path.basename(file_path)
-        filename_pattern = re.sub(r'%0\d+d', r'%d', filename_pattern)
+        filename_pattern = re.sub(r'#+', lambda match: '%%0%dd' % len(match.group()), filename_pattern)
         
         missing_frames, corrupt_frames = self.check_frames(directory, filename_pattern, first_frame, last_frame)
         
@@ -125,7 +128,7 @@ class WorkerThread(QtCore.QThread):
             for frame in range(first_frame, last_frame + 1):
                 if self.cancelled:
                     break
-                expected_filename = os.path.join(directory, filename_pattern % frame)
+                expected_filename = os.path.join(directory, filename_pattern % frame if '%' in filename_pattern else filename_pattern)
                 if not os.path.exists(expected_filename):
                     missing_frames.append(frame)
                     logger.warning(f"Frame faltante: {expected_filename}")

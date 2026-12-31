@@ -196,6 +196,14 @@ class CheckFramesTest(unittest.TestCase):
         for name in names:
             (self.folder / name).write_bytes(b"x")
 
+    def test_padded_numbers_and_single_files(self):
+        self.shot(["a.%04d.exr" % frame for frame in (1, 2, 4, 1000)] + ["still.exr", "broken.exr"])
+        for pattern in ("a.%04d.exr", "a.####.exr"):
+            row = self.rows([TrackItem(str(self.folder / pattern), 1, 4)])[0]
+            self.assertEqual(row[5:], ["3", NONE])
+        single = [TrackItem(str(self.folder / name), 1, 1) for name in ("still.exr", "broken.exr", "gone.exr")]
+        self.assertEqual([row[5:] for row in self.rows(single)], [[NONE, NONE], [NONE, "1"], ["1", NONE]])
+
     def test_healthy_sequence_uses_batches(self):
         for frame in range(1001, 1101):
             (self.folder / ("a.%d.exr" % frame)).write_bytes(b"x")
