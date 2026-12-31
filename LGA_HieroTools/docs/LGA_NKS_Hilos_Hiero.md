@@ -278,6 +278,7 @@ def mi_funcion():
 - ✅ Usa señales para comunicar resultados
 - ✅ Maneja UI en el hilo principal cuando lleguen los resultados
 - ❌ NO uses `thread.join()` - bloquea el hilo principal
+- ❌ NO llames a `setMaxThreadCount()` sobre `QThreadPool.globalInstance()`: es uno solo para todo el pack y queda cambiado hasta cerrar NKS. Si una tool necesita un tope, usa un pool propio guardado en `hiero.core` (ejemplo: `_thread_pool()` de `LGA_NKS_Flow_ShowInFlow.py`), nunca en un global de un script que se recarga por click
 - ❌ NO accedas a objetos de Hiero desde el worker
 
 Siguiendo este patrón, tus scripts no bloquearán la UI y funcionarán de forma fluida incluso con múltiples operaciones en paralelo.

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShowInFlow v1.34 | Lega
+  LGA_NKS_Flow_ShowInFlow v1.35 | Lega
 
   Abre la URL de la task del shot que corresponde al contexto (Comp en studio;
   Comp o, si no existe, CG en client), tomando información del clip en
@@ -10,6 +10,9 @@ ____________________________________________________________________
   Verifica si existe más de un shot con el mismo nombre y te pide que selecciones uno.
   Usa el módulo utilitario LGA_NKS_GetClip para obtener clips.
 
+  v1.35: El limite de 2 hilos va en un pool propio (_thread_pool). Antes se
+         lo ponia al pool global de Qt, y Push, Assign, Shot Info, las
+         marcas y el refresco de Projects quedaban de a 2 toda la sesion.
   v1.34: El boton pasa a llamarse Reveal in Web.
   v1.33: Abre el shot en la app que tiene el proyecto. Con un solo clip, el
          error se muestra: antes quedaba solo en el log.
@@ -65,6 +68,23 @@ DEBUG = False  # Poner en False para desactivar los mensajes de debug
 
 # Limitar threads simultáneos para evitar cuelgues de ShotGrid/navegador
 MAX_CONCURRENT_THREADS = 2
+
+
+def _thread_pool():
+    """Pool propio de Reveal in Web, uno por sesion. Hilo principal.
+
+    Nunca cambiar el tope de QThreadPool.globalInstance(): lo comparte todo el pack.
+    El panel vuelve a ejecutar este archivo en cada click, asi que el pool se guarda en
+    hiero.core y es hijo de la aplicacion. Si fuera un global del modulo, Python lo
+    destruiria al terminar el click y el destructor de QThreadPool espera a los workers
+    con la interfaz congelada. Ademas, el tope de 2 vale entre clicks seguidos.
+    """
+    pool = getattr(hiero.core, "_lga_reveal_in_web_pool", None)
+    if pool is None:
+        pool = QThreadPool(QtCore.QCoreApplication.instance())
+        pool.setMaxThreadCount(MAX_CONCURRENT_THREADS)
+        hiero.core._lga_reveal_in_web_pool = pool
+    return pool
 
 
 # Funcion debug_print
@@ -642,9 +662,7 @@ def show_in_flow_from_selected_clip():
             worker.signals.error.connect(handle_error)
 
             # Ejecutar en hilo separado sin bloquear (con límite de threads)
-            thread_pool = QThreadPool.globalInstance()
-            thread_pool.setMaxThreadCount(MAX_CONCURRENT_THREADS)
-            thread_pool.start(worker)
+            _thread_pool().start(worker)
         except Exception as e:
             debug_print(f"Error procesando clip {clip.name()}: {e}")
             continue
@@ -723,9 +741,7 @@ def show_shot_in_flow_from_selected_clip():
             worker.signals.error.connect(handle_error)
 
             # Ejecutar en hilo separado sin bloquear (con límite de threads)
-            thread_pool = QThreadPool.globalInstance()
-            thread_pool.setMaxThreadCount(MAX_CONCURRENT_THREADS)
-            thread_pool.start(worker)
+            _thread_pool().start(worker)
         except Exception as e:
             debug_print(f"Error procesando clip {clip.name()}: {e}")
             continue
