@@ -174,6 +174,9 @@ def load_modules(estado):
     shared_pkg.LGA_NKS_MediaSpreadsheetColumns = columns_mod
     stop_mod = types.ModuleType("LGA_NKS_Shared.LGA_NKS_StopPlayback")
     stop_mod.stop_all_viewers = lambda *args: False
+    color_mod = types.ModuleType("LGA_NKS_Shared.LGA_NKS_ViewerColor")
+    color_mod.get_viewer_color = lambda viewer: None
+    color_mod.apply_viewer_color = lambda viewer, state: None
 
     viewer_pkg = types.ModuleType("LGA_NKS_ViewerTL_Panel_py")
     viewer_pkg.__path__ = []
@@ -190,6 +193,7 @@ def load_modules(estado):
         "LGA_NKS_Shared.LGA_QtAdapter_HieroTools": qt_mod,
         "LGA_NKS_Shared.LGA_NKS_MediaSpreadsheetColumns": columns_mod,
         "LGA_NKS_Shared.LGA_NKS_StopPlayback": stop_mod,
+        "LGA_NKS_Shared.LGA_NKS_ViewerColor": color_mod,
         "LGA_NKS_ViewerTL_Panel_py": viewer_pkg,
     }
     previos = {nombre: sys.modules.get(nombre) for nombre in stubs}

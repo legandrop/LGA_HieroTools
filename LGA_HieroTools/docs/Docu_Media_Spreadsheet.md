@@ -116,6 +116,15 @@ de 100 a 51 px sin hacerlo visible.
 Las sondas quedan en `+Building_Blocks/explore_spreadsheet_tabs.py`; el módulo
 runtime ya no vive en Building Blocks.
 
+## Leer el visor antes de cerrar
+
+Cerrar la planilla se lleva también el visor y el timeline activos (medido en
+17.0v4). Después de eso `hiero.ui.currentViewer()` crea un visor vacío, sin
+secuencia y con un cuadro inválido (-9223372036854775808). Todo lo que haga
+falta del visor se lee antes de `close_for_refresh()`: el switch lee el playhead
+primero, y TL Refresh cierra la planilla desde `before_open`, con el estado ya
+guardado.
+
 ## Frenar la reproducción antes de cerrar
 
 Cerrar un tab de Media Spreadsheet con un visor reproduciendo congela Nuke

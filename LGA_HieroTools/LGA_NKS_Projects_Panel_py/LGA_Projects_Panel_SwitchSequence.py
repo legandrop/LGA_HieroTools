@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.43 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.44 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.44: Leer y aplicar gain/gamma/saturation pasa a LGA_NKS_ViewerColor, que tambien
+         usa TL Refresh.
 
   v2.43: El playhead del timeline anterior se lee antes de cerrar el Media Spreadsheet.
          Ese cierre se lleva el viewer: leerlo despues daba un cuadro invalido y
@@ -77,6 +80,10 @@ from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import (
 from LGA_NKS_Projects_Panel_py import LGA_NKS_TimelineMemory as timeline_memory
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
+from LGA_NKS_Shared.LGA_NKS_ViewerColor import (
+    apply_viewer_color as _apply_viewer_settings,
+    get_viewer_color as _get_viewer_state,
+)
 
 # Segundo intento de restaurar la vista guardada. openInTimeline deja el layout
 # del timeline a medio armar y Hiero lo sigue ajustando en eventos posteriores,
@@ -346,36 +353,6 @@ def _wait_for_scheduled_widget_cleanup(widget_names, timeout, interval, log_inte
             level="warning",
         )
     return elapsed, ok, pending
-
-
-def _get_viewer_state(viewer):
-    """Captura estado del viewer (gain/gamma/saturation para transferir, sin time)."""
-    if not viewer:
-        return None
-    try:
-        return {
-            "gain": viewer.gain(),
-            "gamma": viewer.gamma(),
-            "saturation": viewer.saturation(),
-        }
-    except Exception:
-        return None
-
-
-def _apply_viewer_settings(viewer, state):
-    """Aplica ajustes del viewer (gain/gamma/saturation) - playhead lo maneja Hiero automáticamente."""
-    if not viewer or not state:
-        return
-    try:
-        # Aplicamos gain/gamma/saturation - el playhead lo preserva Hiero automáticamente
-        if "gain" in state:
-            viewer.setGain(state["gain"])
-        if "gamma" in state:
-            viewer.setGamma(state["gamma"])
-        if "saturation" in state:
-            viewer.setSaturation(state["saturation"])
-    except Exception:
-        pass
 
 
 def _get_available_luts(player):

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh v1.23 | Lega
+  LGA_NKS_Timeline_Refresh v1.24 | Lega
 
   Refresca el timeline cerrándolo y volviéndolo a abrir,
   manteniendo los ajustes del viewer:
@@ -10,6 +10,10 @@ ____________________________________________________________________
   3. Reabre la misma secuencia en un nuevo timeline viewer.
   4. Restaura los ajustes del viewer.
 
+  v1.24: Vuelve a reabrir el timeline. main() recibe before_open para cerrar el
+         Media Spreadsheet recien con el viewer leido: ese cierre se lo lleva y
+         despues no habia secuencia que abrir. Se conservan tambien la saturation
+         y el aspecto de la mascara, que volvia siempre a 3:2.
   v1.23: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.22: El aspecto que se restaura despues del refresh pasa de 2.35:1 a 3:2,
@@ -25,6 +29,7 @@ import logging
 import queue
 from logging.handlers import QueueHandler, QueueListener
 import time
+from LGA_NKS_Shared.LGA_NKS_ViewerColor import apply_viewer_color, get_viewer_color
 
 DEBUG = True
 DEBUG_CONSOLE = False
@@ -138,16 +143,16 @@ def get_viewer_state(viewer):
         state = {
             'time': viewer.time(),
             'mask_style': viewer.maskOverlayStyle(),
+            'mask_name': viewer.maskOverlayName(),
             'lut': viewer.player().LUT(),
-            'gain': viewer.gain(),
-            'gamma': viewer.gamma()
+            'color': get_viewer_color(viewer)
         }
         debug_print("Estado del viewer capturado:")
         debug_print(f"- Tiempo: {state['time']}")
         debug_print(f"- Estilo de máscara: {state['mask_style']}")
+        debug_print(f"- Aspecto de máscara: {state['mask_name']}")
         debug_print(f"- LUT: {state['lut']}")
-        debug_print(f"- Gain: {state['gain']}")
-        debug_print(f"- Gamma: {state['gamma']}")
+        debug_print(f"- Color: {state['color']}")
         return state
     except Exception as e:
         debug_print(f"Error al capturar el estado del viewer: {e}")
@@ -169,19 +174,17 @@ def restore_viewer_state(viewer, state):
         debug_print(f"- Estableciendo estilo de máscara a: {state['mask_style']}")
         viewer.setMaskOverlayStyle(state['mask_style'])
 
-        # Si había un aspecto 3:2, lo restauramos
-        if state['mask_style'] != hiero.ui.Player.MaskOverlayStyle.eMaskOverlayNone:
-            debug_print("- Estableciendo aspecto 3:2")
-            viewer.setMaskOverlayFromRemote("3:2")
+        # Con la máscara a la vista, el mismo aspecto que tenía
+        if (state['mask_style'] != hiero.ui.Player.MaskOverlayStyle.eMaskOverlayNone
+                and state['mask_name']):
+            debug_print(f"- Estableciendo aspecto {state['mask_name']}")
+            viewer.setMaskOverlayFromRemote(state['mask_name'])
 
         debug_print(f"- Estableciendo LUT a: {state['lut']}")
         viewer.player().setLUT(state['lut'])
 
-        debug_print(f"- Estableciendo Gain a: {state['gain']}")
-        viewer.setGain(state['gain'])  # Cambiado de setDisplayGain a setGain
-
-        debug_print(f"- Estableciendo Gamma a: {state['gamma']}")
-        viewer.setGamma(state['gamma'])  # Cambiado de setDisplayGamma a setGamma
+        debug_print(f"- Estableciendo color a: {state['color']}")
+        apply_viewer_color(viewer, state['color'])
 
         debug_print("Estado del viewer restaurado completamente")
     except Exception as e:
