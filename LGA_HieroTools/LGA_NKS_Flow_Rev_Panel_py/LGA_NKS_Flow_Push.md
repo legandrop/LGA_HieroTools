@@ -242,7 +242,7 @@ Esta integración permite a los usuarios revisar visualmente las imágenes captu
 
 Después de actualizar exitosamente un estado en ShotGrid y la base de datos local, el sistema aplica automáticamente el tag correspondiente en xyplorer para mantener sincronizados los colores de las carpetas con los estados de las tareas:
 
-1. **Cálculo de Ruta:** Calcula `shot_base_path` desde el `file_path` del clip, subiendo 4 niveles en la jerarquía de directorios.
+1. **Cálculo de Ruta:** Calcula `shot_base_path` desde el `file_path` del clip, subiendo 4 niveles en la jerarquía de directorios. Es la ruta que se leyó en el hilo principal al empezar el Push: el `Worker` no usa la API de Hiero.
 
 2. **Obtención del Tag:** Obtiene el tag de xyplorer correspondiente al estado desde el diccionario `task_status_dict`. Los tags disponibles son:
    - `"Corrections"` para estado `corr`

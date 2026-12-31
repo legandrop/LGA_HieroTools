@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.31 | Lega
+  LGA_NKS_Flow_Push v4.32 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.32: El tag de XYplorer usa la ruta del clip que se pusheo, leida en el
+         hilo principal al empezar. Antes el Worker recorria el timeline con
+         la API de Hiero desde su hilo, buscandola por nombre de archivo.
   v4.31: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v4.30: Ofrecer solo la task se decide por error_code y no por el texto del
          error. Los avisos pasan a Push Status.
@@ -2931,37 +2934,11 @@ class Worker(QRunnable):
                 debug_print(f"Worker: No hay tag de xyplorer para el estado '{sg_status}'")
                 return
             
-            # Obtener el file_path del clip para calcular shot_base_path
-            if not hasattr(self, 'original_file_name') or not self.original_file_name:
-                debug_print("Worker: No se tiene original_file_name para calcular shot_base_path")
-                return
-            
-            # Buscar el clip en el timeline para obtener su file_path completo
-            seq = hiero.ui.activeSequence()
-            if not seq:
-                debug_print("Worker: No hay secuencia activa")
-                return
-            
-            # Buscar el clip que coincida con original_file_name
-            file_path = None
-            for track in seq.videoTracks():
-                for clip in track.items():
-                    if isinstance(clip, hiero.core.EffectTrackItem):
-                        continue
-                    try:
-                        if not clip.source().mediaSource().isMediaPresent():
-                            continue
-                        clip_file_path = clip.source().mediaSource().fileinfos()[0].filename()
-                        if self.original_file_name in clip_file_path or os.path.basename(clip_file_path) == self.original_file_name:
-                            file_path = clip_file_path
-                            break
-                    except Exception:
-                        continue
-                if file_path:
-                    break
-            
+            # La ruta del clip llega leida desde el hilo principal: aca, en el
+            # hilo del Worker, no se puede usar la API de Hiero.
+            file_path = self.file_path
             if not file_path:
-                debug_print(f"Worker: No se pudo encontrar el file_path para {self.original_file_name}")
+                debug_print("Worker: No se tiene file_path para calcular shot_base_path")
                 return
             
             # Calcular shot_base_path (igual que en Pull)
