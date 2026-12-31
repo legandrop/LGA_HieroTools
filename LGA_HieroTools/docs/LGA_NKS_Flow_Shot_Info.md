@@ -39,7 +39,7 @@ Reglas, iguales para las tres (Lega, 2026-11-24):
 
 ### Detalles que costo resolver
 
-- ViewerTL y Pull corren con un `QTimer.singleShot(0)` encolado despues del `Zoom to Fit` que deja la navegacion, asi el Shot Info lee el playhead ya movido.
+- ViewerTL y Pull corren con un `QTimer.singleShot(0)` encolado despues del `Zoom to Fit` que deja la navegacion, asi el Shot Info lee el playhead ya movido. En ViewerTL, si se acumularon varios saltos antes de abrirlo, se arma una sola vez, despues del ultimo (`_shot_info_pending`).
 - **Sin foco hacen falta dos cosas:** `WA_ShowWithoutActivating` **antes del primer `show()`** y `SWP_NOACTIVATE` en el `SetWindowPos` del topmost. Hasta v2.05 el atributo se ponia despues de `display_results`, que es donde ocurre el primer `show()`: no tenia efecto, y desde el Pull no se notaba porque el Pull se reactiva solo despues. Medido en NKS 17 por dev-link: la ventana queda topmost y `GetForegroundWindow()` sigue en NKS, en la apertura y en la recarga.
 - **Recarga sin parpadeo:** al agregar widgets a una ventana ya visible, Qt los muestra recien en el ciclo siguiente, y ocultos no ocupan lugar en el layout: la ventana se achicaba vacia un instante. `_open_fitted` los muestra antes de medir.
 - El topmost es nativo (`_set_topmost_native`, `SetWindowPos`) porque una ventana normal nunca queda arriba de otra topmost como el Pull. Fuera de Windows se usa `WindowStaysOnTopHint` y la ventana se vuelve a mostrar sin activar. La recarga reafirma el topmost por si el Pull quedo arriba.

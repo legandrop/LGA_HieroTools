@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PrevNext_Rev v1.30 | Lega
+  LGA_NKS_PrevNext_Rev v1.31 | Lega
 
   Busca el clip anterior o siguiente con estado Review Dir, Rev Lega, Rev Sebas, Rev Charly, Rev Juano o Rev Javi
   y ajusta la vista:
@@ -16,6 +16,8 @@ ____________________________________________________________________
   main() devuelve True si efectivamente saltó a un clip, para que el panel
   pueda encadenar acciones solo cuando hubo salto.
 
+  v1.31: Mira la posicion antes que el color y va del clip mas cercano al mas
+         lejano: deja de pedir el BinItem y el color de todo el timeline.
   v1.30: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.29: Busca Review Dir con el color del catálogo de estados de Flow.
@@ -190,7 +192,6 @@ def find_clip_with_color(direction, rev_type):
         return None
 
     target_clip = None
-    min_distance = float("inf")
     target_color = COLORS.get(rev_type)
     debug_print(
         f"Buscando clip con color rev_type='{rev_type}' en dirección '{direction}' desde playhead={playhead_pos}"
@@ -200,46 +201,35 @@ def find_clip_with_color(direction, rev_type):
         debug_print(f"No existe color configurado para rev_type='{rev_type}'")
         return None
 
-    # Buscar en todas las pistas de video
+    # Primero la posicion, que es barata: quedan los clips que estan en la
+    # direccion pedida. El clip bajo el playhead no entra en ninguna de las dos.
+    candidates = []
     for track in seq.videoTracks():
         for item in track.items():
             if isinstance(item, hiero.core.EffectTrackItem):
                 continue
-
-            if not item.source():
-                debug_print(f"Clip sin source, se omite: {item.name()}")
+            if direction == "next":
+                distance = item.timelineIn() - playhead_pos
+            elif direction == "prev":
+                distance = playhead_pos - item.timelineOut()
+            else:
                 continue
+            if distance > 0:
+                candidates.append((distance, item))
 
-            # Verificar si el clip tiene el color buscado
-            bin_item = item.source().binItem()
-            if bin_item and bin_item.color() == target_color:
-                clip_start = item.timelineIn()
-                clip_end = item.timelineOut()
-
-                # Ignorar el clip si el playhead está sobre él
-                if clip_start <= playhead_pos < clip_end:
-                    debug_print(f"Ignorando clip actual: {item.name()}")
-                    continue
-
-                # Para dirección "next", buscar clips después del playhead
-                if direction == "next" and clip_start > playhead_pos:
-                    distance = clip_start - playhead_pos
-                    if distance < min_distance:
-                        min_distance = distance
-                        target_clip = item
-                        debug_print(
-                            f"Encontrado clip siguiente: {item.name()} a distancia {distance}"
-                        )
-
-                # Para dirección "prev", buscar clips antes del playhead
-                elif direction == "prev" and clip_end < playhead_pos:
-                    distance = playhead_pos - clip_end
-                    if distance < min_distance:
-                        min_distance = distance
-                        target_clip = item
-                        debug_print(
-                            f"Encontrado clip anterior: {item.name()} a distancia {distance}"
-                        )
+    # Del mas cercano al mas lejano: el primero con el color buscado es el
+    # destino. El sort es estable, asi que un empate lo gana el primer track.
+    candidates.sort(key=lambda candidate: candidate[0])
+    for distance, item in candidates:
+        source = item.source()
+        if not source:
+            debug_print(f"Clip sin source, se omite: {item.name()}")
+            continue
+        bin_item = source.binItem()
+        if bin_item and bin_item.color() == target_color:
+            target_clip = item
+            debug_print(f"Encontrado clip: {item.name()} a distancia {distance}")
+            break
 
     if target_clip:
         debug_print(

@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_ViewerPanel v1.83 | Lega
+  LGA_ViewerPanel v1.84 | Lega
 
   Panel con herramientas para el viewer y el timeline de Hiero
 
+  v1.84: Varios saltos Prev/Next Rev seguidos arman el Shot Info una sola vez,
+         despues del ultimo.
   v1.83: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.82: Shift+Click y Ctrl+Alt+coma/punto recorren Review Dir con Shot Info.
@@ -858,13 +860,22 @@ class ViewerPanel(QtWidgets.QWidget):
             debug_print(f"Error al ejecutar el script PrevNext Rev: {e}")
         return False
 
+    # Aperturas de Shot Info encoladas por saltos Prev/Next Rev
+    _shot_info_pending = 0
+
     def _schedule_shot_info_after_rev(self):
         # PrevNext deja encolado el Zoom to Fit con un singleShot(0); este va
         # detras, asi el Shot Info corre con el salto ya asentado y lee el
         # clip del playhead nuevo.
+        self._shot_info_pending += 1
         QtCore.QTimer.singleShot(0, self._open_shot_info_after_rev)
 
     def _open_shot_info_after_rev(self):
+        # Con otro salto ya hecho, esta apertura leeria el mismo playhead que la
+        # del ultimo: se deja solo esa.
+        self._shot_info_pending -= 1
+        if self._shot_info_pending > 0:
+            return
         # Reemplaza la ventana del salto anterior en la misma posicion (ver helper).
         open_shot_info_on_review("ViewerTL")
 
