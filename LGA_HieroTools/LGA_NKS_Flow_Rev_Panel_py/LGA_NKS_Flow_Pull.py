@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.97 | Lega
+  LGA_NKS_Flow_Pull v3.98 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.98: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
+         v1.02).
   v3.97: Encuentra las versiones con y sin vendor en el nombre del render
          (LGA_NKS_VersionScan).
   v3.96: Cada shot se compara con la base de la app de su proyecto (TimelineData).
@@ -1090,7 +1092,7 @@ def close_previous_flow_pull_windows():
     app = QApplication.instance()
     if app is not None:
         try:
-            for win in list(app.topLevelWidgets()):
+            for win in _qt_adapter.live_top_level_widgets():
                 if not _is_widget_alive(win):
                     continue
                 if type(win).__name__ == "GUI_Table" and id(win) not in seen:

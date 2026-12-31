@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_QtAdapter_HieroTools v1.01 | Lega
+  LGA_QtAdapter_HieroTools v1.02 | Lega
 
   Compatibilidad Qt para Hiero Panels - Nuke 15/16.
 
@@ -42,6 +42,9 @@ ____________________________________________________________________
   - primary_screen_geometry() para geometría de pantalla
   - set_layout_margin() para márgenes de layout
 
+  v1.02: live_top_level_widgets(): topLevelWidgets() con el recolector de
+         Python en pausa. Si corre mientras PySide arma la lista, puede
+         destruir un widget que la lista esta por nombrar (0xC0000005).
   v1.01: Expone QtNetwork (QTcpServer/QTcpSocket) para el server local
          LGA_NKS_RemoteNav. Solo esta copia del adapter lo trae: los
          packs de Nuke no tienen ningun server Qt.
@@ -55,6 +58,7 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
+import gc
 from typing import Optional
 
 try:  # PySide6 primero (Nuke 16)
@@ -196,6 +200,28 @@ def widget_property(widget, name, default=""):
         return default
     return default if value is None else str(value)
 
+def live_top_level_widgets() -> list:
+    """
+    Las ventanas vivas. Usar esto y no topLevelWidgets() directo.
+
+    PySide arma esa lista creando un objeto Python por ventana, y crear objetos
+    puede disparar el recolector: si justo destruye una ventana que falta poner,
+    PySide lee memoria liberada. Fue la causa de un 0xC0000005 en NukeX. Se lo
+    pausa solo para armar la lista, y se lo deja como estaba.
+    """
+    if QtWidgets.QApplication.instance() is None:
+        return []
+    was_enabled = gc.isenabled()
+    gc.disable()
+    try:
+        return [w for w in QtWidgets.QApplication.topLevelWidgets() if is_widget_alive(w)]
+    except Exception:
+        return []
+    finally:
+        if was_enabled:
+            gc.enable()
+
+
 def iter_live_widgets(only_top_level: bool = False):
     """
     Itera los widgets de la aplicacion descartando los que ya murieron en C++.
@@ -211,14 +237,7 @@ def iter_live_widgets(only_top_level: bool = False):
     desciende de uno, asi que el conjunto es el mismo, pero se arma de a poco y
     validando cada paso.
     """
-    app = QtWidgets.QApplication.instance()
-    if app is None:
-        return
-    try:
-        raices = list(QtWidgets.QApplication.topLevelWidgets())
-    except Exception:
-        return
-    for raiz in raices:
+    for raiz in live_top_level_widgets():
         if not is_widget_alive(raiz):
             continue
         if only_top_level:
@@ -268,6 +287,7 @@ __all__ = [
     "is_widget_alive",
     "safe_widget_call",
     "widget_property",
+    "live_top_level_widgets",
     "iter_live_widgets",
     "iter_live_children",
 ]

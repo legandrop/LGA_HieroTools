@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Find v1.08 | Lega
+  LGA_NKS_ShotMarks_Find v1.09 | Lega
 
   Find Shot Mark: Shift+Click en Shot Marks del panel Review. Una
   ventanita con un campo de texto que busca entre las marcas de Shot
@@ -23,6 +23,8 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Find.log.
 
+  v1.09: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
+         v1.02).
   v1.08: WA_DeleteOnClose en ShotMarkFindWindow y cleanup en closeEvent;
          find_window() ignora ventanas en cierre pendiente.
   v1.07: Busca tambien en Keyshot ("found in Keyshot").
@@ -460,7 +462,7 @@ def _result_html(shot, field, position, total, wrapped):
 def find_window(create=True):
     """La ventana existente, o una nueva en el mismo lugar si cambio la API."""
     old = None
-    for widget in QtWidgets.QApplication.topLevelWidgets():
+    for widget in _qt_adapter.live_top_level_widgets():
         if not _is_widget_alive(widget) or getattr(widget, "_closing", False):
             continue
         if widget.objectName() == WINDOW_NAME:

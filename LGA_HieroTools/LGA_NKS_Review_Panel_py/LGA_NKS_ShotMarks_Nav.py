@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Nav v1.19 | Lega
+  LGA_NKS_ShotMarks_Nav v1.20 | Lega
 
   Previous / Next Mark: Click en Previous / Next Mark del panel Review
   (con Shift esos botones navegan anotaciones). Salta el playhead a la
@@ -18,6 +18,8 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Nav.log.
 
+  v1.20: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
+         v1.02).
   v1.19: Al pasar de una marca a otra la foto cambia. _scale_thumb se salta
          el reescalado si el ancho es el mismo (v1.16) y dejaba la foto de
          la primera marca en todas las siguientes.
@@ -1630,7 +1632,7 @@ def _brief_html(text):
 def info_window(create=True):
     """La ventana existente, o una nueva en el mismo lugar si cambio la API."""
     old = None
-    for widget in QtWidgets.QApplication.topLevelWidgets():
+    for widget in _qt_adapter.live_top_level_widgets():
         if not _is_widget_alive(widget) or getattr(widget, "_closing", False):
             continue
         if widget.objectName() == WINDOW_NAME:

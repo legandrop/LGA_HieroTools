@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Locate v1.07 | Lega
+  LGA_NKS_ShotMarks_Locate v1.08 | Lega
 
   Shot Marks sin columna de timecode: ubica el thumbnail de cada fila
   de la planilla en el video del timeline y deja revisar los dudosos
@@ -31,6 +31,8 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Locate.log.
 
+  v1.08: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
+         v1.02).
   v1.07: Las decisiones se guardan por corte (store_decision): revisar
          un corte nuevo del mismo proyecto ya no pisa las confirmaciones
          del anterior.
@@ -81,6 +83,7 @@ from pathlib import Path
 import hiero.core
 import hiero.ui
 
+from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtGui, QtWidgets, Qt
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Color,
@@ -1403,8 +1406,8 @@ def _duration(seconds):
 
 def open_window(sequence, timeline, table, columns, skip_omit, on_done, edl=""):
     """Abre la ventana (una sola) y arranca el motor."""
-    for widget in QtWidgets.QApplication.topLevelWidgets():
-        if widget.objectName() == WINDOW_NAME:
+    for widget in _qt_adapter.live_top_level_widgets():
+        if _qt_adapter.safe_widget_call(widget, "objectName") == WINDOW_NAME:
             widget.close()
     _logger()
     window = LocateWindow(sequence, timeline, table, columns, skip_omit, on_done,
