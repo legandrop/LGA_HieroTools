@@ -572,7 +572,8 @@ def _close_old_viewer_and_timeline_safe(old_viewer_object_name, old_timeline_obj
                     send_deferred_delete=True,
                 )
 
-        _process_events("close originals immediate", send_deferred_delete=True)
+        if scheduled_widget_names:
+            _process_events("close originals immediate", send_deferred_delete=True)
 
     except Exception:
         return closed_viewers, closed_timelines, scheduled_widget_names
@@ -644,7 +645,8 @@ def _close_all_other_viewers_and_timelines_safe(
             except Exception:
                 continue
 
-        _process_events("close all old widgets immediate", send_deferred_delete=True)
+        if scheduled_widget_names:
+            _process_events("close all old widgets immediate", send_deferred_delete=True)
 
     except Exception:
         return closed_viewers, closed_timelines, scheduled_widget_names
