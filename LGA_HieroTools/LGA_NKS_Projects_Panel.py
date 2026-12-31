@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.69 | Lega
+  LGA_NKS_Projects_Panel v2.70 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.70: Save antes de cerrar o de subir comprueba que se haya guardado: con el .hrox en
+         solo lectura save() falla callado, y el proyecto se cerraba igual.
   v2.69: Update cierra el proyecto con close_project(), que pregunta si hay cambios sin
          guardar: los descartaba en silencio.
   v2.68: Durante un cambio de timeline no se cierra un proyecto, y el final de una
@@ -1575,6 +1577,7 @@ class ProjectsPanel(QtWidgets.QWidget):
         project.close() desde Python NO pregunta ni guarda: descarta los cambios
         en silencio (medido con explore_project_close). Por eso se pregunta aca,
         con modifiedSinceLastSave(); si esa llamada falla, se pregunta igual.
+        Con Save, cierra solo si el guardado quedo comprobado.
         """
         if in_progress():
             debug_print("[Cerrar] Hay un cambio de timeline en curso: se ignora")
@@ -1616,9 +1619,13 @@ class ProjectsPanel(QtWidgets.QWidget):
                     return False
                 if answer == "save":
                     try:
-                        project.save()
+                        failed = row_actions.save_project(project, debug_print)
                     except Exception as e:
-                        show_warning(self, "Close project", f"Couldn't save {name}:\n{e}")
+                        failed = str(e) or type(e).__name__
+                    if failed:
+                        show_warning(
+                            self, "Update project" if opening else "Close project",
+                            f"{name} is still open, nothing was closed: {failed}.")
                         return False
 
             try:
@@ -2186,9 +2193,11 @@ class ProjectsPanel(QtWidgets.QWidget):
                 return
             if answer == "save":
                 try:
-                    project.save()
+                    failed = row_actions.save_project(project, debug_print)
                 except Exception as e:
-                    show_warning(self, "Upload to Wasabi", f"Couldn't save {name}:\n{e}")
+                    failed = str(e) or type(e).__name__
+                if failed:
+                    show_warning(self, "Upload to Wasabi", f"{name} wasn't uploaded: {failed}.")
                     return
 
         file_name = os.path.basename(path)

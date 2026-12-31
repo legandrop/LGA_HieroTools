@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectRowActions v1.01 | Lega
+  LGA_NKS_ProjectRowActions v1.02 | Lega
 
   Logica de los dos iconos de la fila de proyecto del Projects Panel:
   Save incremental (guarda el .hrox abierto como version +1) y Upload to
@@ -12,6 +12,7 @@ ____________________________________________________________________
   No importa hiero ni Qt: es logica de rutas, de comando y de marcadores,
   testeable sin host. La parte que toca el proyecto vive en el panel.
 
+  v1.02: save_project(): guarda y comprueba en el disco que se haya guardado.
   v1.01: suggest_copy_name() y timeline_name_error(), para Duplicate y Rename
          Timeline.
   v1.00: Version inicial. Plan de version incremental que detecta versiones
@@ -20,6 +21,7 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
+import hashlib
 import json
 import os
 import re
@@ -44,6 +46,45 @@ ORPHAN_MARKER_TTL_SECONDS = 600
 # Si FileManager S3 no escribe el marcador (se cerro, crasheo o es una version
 # vieja sin --upload-file), la fila deja de mostrar la subida pasado este tiempo.
 UPLOAD_TIMEOUT_SECONDS = 2 * 60 * 60
+
+
+def _file_state(path):
+    """(fecha, tamano, contenido) del archivo; None si no se puede leer."""
+    try:
+        with open(path, "rb") as file:
+            digest = hashlib.md5(file.read()).hexdigest()
+        info = os.stat(path)
+    except OSError:
+        return None
+    return info.st_mtime_ns, info.st_size, digest
+
+
+def save_project(project, log=lambda _text: None):
+    """
+    Guarda el proyecto. Devuelve "" solo si quedo comprobado; si no, el motivo.
+
+    project.save() no avisa si falla: con el .hrox en solo lectura Nuke muestra su
+    cartel y vuelve sin excepcion (medido en 17.0v4). Se piden las dos cosas:
+    - modifiedSinceLastSave() en False.
+    - El archivo distinto de como estaba: fecha, tamano o contenido. La fecha sola
+      no alcanza si el disco la redondea y el guardado anterior es de recien.
+    Ante la duda no esta guardado: el proyecto queda abierto y no se pierde nada.
+    """
+    path = project.path()
+    if not path:
+        return "it has never been saved to a file"
+    before = _file_state(path)
+    result = project.save()
+    after = _file_state(path)
+    try:
+        modified = bool(project.modifiedSinceLastSave())
+    except Exception as e:
+        modified = e
+    log(f"[Guardar] {path} | save()={result!r} | modifiedSinceLastSave={modified!r} "
+        f"| antes={before} | despues={after}")
+    if modified is not False or not after or not after[1] or after == before:
+        return "the file wasn't saved"
+    return ""
 
 
 def suggest_copy_name(name, taken):

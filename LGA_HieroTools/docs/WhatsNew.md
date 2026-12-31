@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Si elegís Save al cerrar o actualizar un proyecto y Nuke no lo puede guardar, el proyecto queda abierto. Antes se cerraba y se perdían los cambios. `Upload to Wasabi` tampoco sube el archivo viejo.
 - [fixed] El botón `Update` del Projects Panel ya no descarta los cambios sin guardar: pregunta antes de abrir la versión nueva.
 - [fixed] `TL | Refresh` ya no puede cerrar otro viewer o timeline que tengas abierto.
 - [fixed] `TL | Refresh` conserva el zoom, los canales, el modo de play, el salto de cuadros, el proxy, el aviso de exposición y la comparación A/B del viewer.

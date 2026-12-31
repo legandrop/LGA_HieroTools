@@ -13,6 +13,7 @@ import unittest
 from unittest import mock
 
 import test_stop_playback as base
+from test_projects_panel_row_actions import actions as row_actions
 
 PANEL = base.PACK / "LGA_NKS_Projects_Panel.py"
 HANDLER = base.PACK / "LGA_NKS_Projects_Panel_py" / "LGA_NKS_ProjectHandler.py"
@@ -43,6 +44,7 @@ class Project:
         self.test.log.append("guardar " + self.name())
         if self.save_error:
             raise self.save_error
+        self.modified = False
 
     def close(self):
         self.test.log.append("cerrar " + self.name())
@@ -50,6 +52,8 @@ class Project:
 
 
 class UpdateCase(base.Case):
+    real_disk = False
+
     def setUp(self):
         super().setUp()
         self.log, self.questions, self.warnings = [], [], []
@@ -80,7 +84,13 @@ class UpdateCase(base.Case):
             end_project_open=lambda: self.log.append("descongelar"),
             after_project_open=self.after_open)
         warn = lambda _parent, _title, text: self.warnings.append(text)
-        close = self.function(PANEL, "close_project", ask_save_discard_cancel=ask, show_warning=warn,
+        # El disco se prueba en test_save_before_close.py; aca todo guardado lo cambia.
+        if not self.real_disk:
+            states = iter(range(1, 1000))
+            patch = mock.patch.object(row_actions, "_file_state", lambda _path: (next(states), 1, ""))
+            patch.start()
+            self.addCleanup(patch.stop)
+        close = self.function(PANEL, "close_project", row_actions=row_actions, ask_save_discard_cancel=ask, show_warning=warn,
                               stop_all_viewers=lambda _log: self.log.append("frenar"))
         self.panel.close_project = lambda *args, **options: close(self.panel, *args, **options)
         self.update = self.function(
