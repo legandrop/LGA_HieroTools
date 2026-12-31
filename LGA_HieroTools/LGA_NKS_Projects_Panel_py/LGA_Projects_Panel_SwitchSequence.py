@@ -149,6 +149,8 @@ SWITCH_CLEANUP_WAIT_TIMEOUT = 8.0
 SWITCH_CLEANUP_WAIT_INTERVAL = 0.10
 SWITCH_CLEANUP_LOG_INTERVAL = 0.50
 
+from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows
+
 # Qt import (según entorno)
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtWidgets,
@@ -516,9 +518,8 @@ def _close_old_viewer_and_timeline_safe(old_viewer_object_name, old_timeline_obj
 
         widgets_to_close = []
 
-        # iter_live_widgets no llama a allWidgets(), que es la llamada que
-        # corrompia el heap, y ademas saltea los wrappers ya invalidados.
-        for widget in iter_live_widgets():
+        # Qt filtra por nombre: no se crea un wrapper por cada widget del proceso.
+        for widget in find_host_windows():
             try:
                 obj_name = widget.objectName() if hasattr(widget, "objectName") else ""
                 if not obj_name:
@@ -602,9 +603,8 @@ def _close_all_other_viewers_and_timelines_safe(
 
         widgets_to_close = []
 
-        # iter_live_widgets no llama a allWidgets(), que es la llamada que
-        # corrompia el heap, y ademas saltea los wrappers ya invalidados.
-        for widget in iter_live_widgets():
+        # Qt filtra por nombre: no se crea un wrapper por cada widget del proceso.
+        for widget in find_host_windows():
             try:
                 obj_name = widget.objectName() if hasattr(widget, "objectName") else ""
                 if not obj_name:
@@ -658,9 +658,8 @@ def _collect_viewers():
     try:
         from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
 
-        # iter_live_widgets no llama a allWidgets(), que es la llamada que
-        # corrompia el heap, y ademas saltea los wrappers ya invalidados.
-        for widget in iter_live_widgets():
+        # Qt filtra por nombre: no se crea un wrapper por cada widget del proceso.
+        for widget in find_host_windows(VIEWER):
             try:
                 class_name = (
                     widget.metaObject().className()
