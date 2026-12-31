@@ -174,6 +174,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
+from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     get_backend_label,
     get_backend_mode,
@@ -1621,6 +1622,10 @@ class ProjectsPanel(QtWidgets.QWidget):
                         was_active = (a_proj.guid() == proj_guid)
             except Exception:
                 was_active = False
+
+            if was_active:
+                # Destruir la planilla o el visor reproduciendo puede congelar NKS 20 s.
+                stop_all_viewers(debug_print)
 
             has_other_open = self._has_other_open_project_target(project)
             has_other_panel_target = (
