@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.51 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.52 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,8 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.52: El viewer y el timeline viejos se cierran los dos o ninguno. Con uno reusado
+         se pasaba None en su lugar, que queria decir "cerrar todos los demas".
   v1.51: El viewer y el timeline viejos se cierran solo si se abrio uno nuevo, y nunca
          uno con el nombre del nuevo. Si el viewer activo no muestra el timeline
          activo (el de un clip, por ejemplo) avisa y no toca nada. Durante otro
@@ -346,7 +348,7 @@ def get_window_name(host_object):
         return ""
 
 
-def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name=None, old_timeline_object_name=None):
+def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name, old_timeline_object_name):
     """
     Cierra viewers Y timelines viejos de forma SEGURA usando deleteLater() (no close()).
     Mantiene el EQUILIBRIO DELICADO de Hiero cerrando ambos simultáneamente.
@@ -357,37 +359,17 @@ def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name=None, o
     Args:
         old_viewer_object_name: objectName del viewer que era activo ANTES del refresh.
         old_timeline_object_name: objectName del timeline que era activo ANTES del refresh.
-                                Si se proporcionan, solo cierra los widgets específicos.
-                                Si son None, cierra todos los que NO sean los actuales.
+
+    Cierra solo esos dos. Si falta un nombre no cierra ninguno: cerrar uno solo del
+    par puede tirar Hiero, y un viewer de más se cierra a mano.
     """
+    if not old_viewer_object_name or not old_timeline_object_name:
+        debug_print("⚠️ Falta el nombre del viewer o del timeline viejo: no se cierra ninguno")
+        return False
     try:
-        # Obtener viewers/timelines actualmente activos
-        current_viewer = hiero.ui.currentViewer()
-        current_viewer_obj_name = ""
-        if current_viewer:
-            try:
-                current_window = current_viewer.window()
-                if current_window and hasattr(current_window, 'objectName'):
-                    current_viewer_obj_name = current_window.objectName()
-            except Exception as e:
-                debug_print(f"Error obteniendo current viewer objectName: {e}")
-
-        # Obtener timeline activo
-        active_seq = hiero.ui.activeSequence()
-        current_timeline_obj_name = ""
-        if active_seq:
-            try:
-                current_timeline = hiero.ui.getTimelineEditor(active_seq)
-                if current_timeline:
-                    current_window = current_timeline.window()
-                    if current_window and hasattr(current_window, 'objectName'):
-                        current_timeline_obj_name = current_window.objectName()
-            except Exception as e:
-                debug_print(f"Error obteniendo current timeline objectName: {e}")
-
         debug_print(f"\n🔍 Buscando viewers y timelines viejos para cerrar simultáneamente")
-        debug_print(f"   Current viewer: {current_viewer_obj_name}")
-        debug_print(f"   Current timeline: {current_timeline_obj_name}")
+        debug_print(f"   Viewer viejo: {old_viewer_object_name}")
+        debug_print(f"   Timeline viejo: {old_timeline_object_name}")
 
         # Buscar TODOS los widgets usando metaObject().className()
         from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
@@ -424,23 +406,12 @@ def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name=None, o
                     if 'contactsheet' in obj_name.lower():
                         continue  # Saltar Contact Sheet
 
-                    if old_viewer_object_name:
-                        # Cerrar viewer específico identificado antes del refresh
-                        should_close = (obj_name == old_viewer_object_name)
-                    else:
-                        # Cerrar todos viewers que NO sean currentViewer
-                        should_close = (obj_name != current_viewer_obj_name)
+                    should_close = (obj_name == old_viewer_object_name)
 
                 # Identificar TIMELINES
                 elif "TimelineEditor" in class_name:
                     widget_type = "timeline"
-
-                    if old_timeline_object_name:
-                        # Cerrar timeline específico identificado antes del refresh
-                        should_close = (obj_name == old_timeline_object_name)
-                    else:
-                        # Cerrar todos timelines que NO sean el currentTimeline
-                        should_close = (obj_name != current_timeline_obj_name)
+                    should_close = (obj_name == old_timeline_object_name)
 
                 if should_close:
                     widgets_to_close.append({
@@ -589,7 +560,7 @@ def main():
     with timeline_change(debug_print):
         reopened = _refresh(viewers)
     if reopened is False:
-        _warn("The timeline couldn't be reopened. The one you had is still open.")
+        _warn("The timeline couldn't be reopened. If it's no longer on screen, open it from the Projects Panel.")
 
 
 def _warn(text):
@@ -758,20 +729,14 @@ def _refresh(viewers=None):
         # 7. Cerrar JUNTOS el viewer y el timeline viejos: cerrar uno solo crashea Hiero.
         # Nunca el nuevo: Hiero puede reusar la ventana o su nombre. Se compara contra
         # lo que devolvio la apertura, porque la secuencia es la misma en los dos.
+        # Si uno se reuso tampoco se cierra el otro: quedaria la mitad de un par.
         new_timeline_name = get_window_name(new_timeline)
-        if old_viewer_object_name in (get_window_name(new_viewer), get_window_name(hiero.ui.currentViewer())):
-            debug_print(f"El viewer nuevo se llama igual que el viejo: no se cierra ({old_viewer_object_name})")
-            old_viewer_object_name = None
-        if not new_timeline_name or old_timeline_object_name == new_timeline_name:
-            debug_print(f"El timeline viejo no se distingue del nuevo: no se cierra ({old_timeline_object_name})")
-            old_timeline_object_name = None
-        if old_viewer_object_name or old_timeline_object_name:
-            find_and_close_old_viewers_and_timelines_safe(
-                old_viewer_object_name=old_viewer_object_name,
-                old_timeline_object_name=old_timeline_object_name
-            )
+        if (old_viewer_object_name in (get_window_name(new_viewer), get_window_name(hiero.ui.currentViewer()))
+                or not new_timeline_name or old_timeline_object_name == new_timeline_name):
+            debug_print("⚠️ El viewer o el timeline viejo no se distingue del nuevo: no se cierra ninguno "
+                        f"({old_viewer_object_name}, {old_timeline_object_name})")
         else:
-            debug_print("⚠️ No se identificaron widgets viejos específicos, omitiendo cierre automático")
+            find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name, old_timeline_object_name)
 
         # El refresh y sus cierres ya terminaron: el header nuevo queda definitivo.
         adjusted_sheets = spreadsheet_columns.refresh()

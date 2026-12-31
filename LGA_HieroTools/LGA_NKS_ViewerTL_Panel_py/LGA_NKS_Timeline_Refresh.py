@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh v1.26 | Lega
+  LGA_NKS_Timeline_Refresh v1.27 | Lega
 
   Refresca el timeline cerrándolo y volviéndolo a abrir,
   manteniendo los ajustes del viewer:
@@ -10,6 +10,8 @@ ____________________________________________________________________
   3. Reabre la misma secuencia en un nuevo timeline viewer.
   4. Restaura los ajustes del viewer.
 
+  v1.27: Si la secuencia del lado B no quedo puesta, no se aplican sus pistas ni la
+         comparacion. El cuadro se repone si algun ajuste lo movio.
   v1.26: Se conservan tambien el zoom, los canales, el modo de play, el salto de
          cuadros, el proxy, el aviso de exposicion y la comparacion A/B con las
          pistas elegidas en cada lado. Volvian siempre a su valor inicial.
@@ -33,6 +35,7 @@ import logging
 import queue
 from logging.handlers import QueueHandler, QueueListener
 import time
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import same_sequence
 from LGA_NKS_Shared.LGA_NKS_ViewerColor import apply_viewer_color, get_viewer_color, valid_frame
 
 DEBUG = True
@@ -189,6 +192,20 @@ VIEWER_SETTINGS = (
 )
 
 
+# Sin su secuencia en B dejarian el viewer comparando contra nada.
+NEED_SEQUENCE_B = ("tracks_b", "compare", "layout")
+
+
+def _missing_sequence_b(viewer, settings):
+    wanted = settings.get("sequence_b")
+    if wanted is None:
+        return False
+    try:
+        return not same_sequence(viewer.player(1).sequence(), wanted)
+    except Exception:
+        return True
+
+
 def get_viewer_settings(viewer):
     """Lee cada ajuste por separado: el que falla no se guarda y no frena a los demas."""
     settings = {}
@@ -205,6 +222,9 @@ def apply_viewer_settings(viewer, settings):
     for name, read, write in VIEWER_SETTINGS:
         # Sin secuencia en B no hay nada que poner: el viewer nuevo abre asi.
         if settings.get(name) is None:
+            continue
+        if name in NEED_SEQUENCE_B and _missing_sequence_b(viewer, settings):
+            debug_print(f"Sin la secuencia de B no se restaura {name}")
             continue
         try:
             if read(viewer) != settings[name]:
@@ -270,6 +290,11 @@ def restore_viewer_state(viewer, state):
         debug_print(f"- Estableciendo color a: {state['color']}")
         apply_viewer_color(viewer, state['color'])
         apply_viewer_settings(viewer, state['settings'])
+
+        # Poner la secuencia en B o la comparacion puede mover el playhead
+        if state['time'] is not None and viewer.time() != state['time']:
+            debug_print(f"- El cuadro cambio a {viewer.time()}: se repone")
+            viewer.setTime(state['time'])
 
         debug_print("Estado del viewer restaurado completamente")
     except Exception as e:

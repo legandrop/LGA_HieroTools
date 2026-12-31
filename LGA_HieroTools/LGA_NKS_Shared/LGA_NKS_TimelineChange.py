@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineChange v1.02 | Lega
+  LGA_NKS_TimelineChange v1.03 | Lega
 
   Marca que hay un cambio de timeline en curso, con la ventana principal
   congelada. El cambio procesa eventos con el viewer y el timeline a medio
   cerrar: lo que corre por timer o por red mira window_frozen() y espera.
 
+  v1.03: same_sequence(), para quien vuelve de una espera y mira si el timeline
+         sigue siendo el suyo.
   v1.02: Si alguno de los cambios anidados congelo, el de mas afuera descongela.
   v1.01: run_after() guarda el ultimo pedido que llego durante un cambio y lo corre
          cuando termina.
@@ -86,6 +88,20 @@ def _set_updates(enabled, log):
 def in_progress():
     """True dentro de un timeline_change()."""
     return _depth > 0
+
+
+def same_sequence(one, other):
+    """
+    True si son la misma secuencia: el mismo objeto, o igual nombre y proyecto,
+    que es como la busca el cambio de timeline. False si no se puede saber.
+    """
+    if one is None or other is None:
+        return False
+    try:
+        return bool(one == other or (
+            one.name() == other.name() and one.project() == other.project()))
+    except Exception:
+        return False
 
 
 def window_frozen():

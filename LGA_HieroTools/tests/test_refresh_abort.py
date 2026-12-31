@@ -95,6 +95,7 @@ class AbortTest(base.Case):
         self.assertEqual(self.refresh(opens=False), [])
         self.assertEqual(self.sheets_back, [self.active])
         self.assertEqual(len(self.warnings), 1)
+        self.assertNotIn("still open", self.warnings[0])  # no se comprobo
         self.assertNotIn("LGA_NKS_Reduce_SeqWin", self.scripts)
 
     def test_if_opening_fails_nothing_is_closed_and_the_sheet_comes_back(self):
@@ -105,11 +106,27 @@ class AbortTest(base.Case):
         self.wrap.main()
         self.assertEqual((self.deleted, self.sheets_back, len(self.warnings)), ([], [self.active], 1))
 
-    def test_a_reused_timeline_is_not_closed(self):
-        self.assertEqual(self.refresh("sequenceviewer.2"), ["sequenceviewer.1"])
+    def another_pair(self):
+        """Otro timeline abierto con su visor, que no tiene nada que ver."""
+        self.viewer("sequenceviewer.7")
+        self.timeline("timeline.7")
 
-    def test_a_reused_viewer_is_not_closed(self):
-        self.assertEqual(self.refresh(None, "timeline.2"), ["timeline.1"])
+    def test_another_open_pair_is_never_closed(self):
+        self.another_pair()
+        self.assertEqual(self.refresh("sequenceviewer.2", "timeline.2"), ["sequenceviewer.1", "timeline.1"])
+
+    def test_with_a_reused_timeline_neither_is_closed(self):
+        self.another_pair()
+        self.assertEqual(self.refresh("sequenceviewer.2"), [])
+
+    def test_with_a_reused_viewer_neither_is_closed(self):
+        self.another_pair()
+        self.assertEqual(self.refresh(None, "timeline.2"), [])
+
+    def test_without_the_old_name_nothing_is_closed(self):
+        self.another_pair()
+        self.old_viewer.window = lambda: None
+        self.assertEqual(self.refresh("sequenceviewer.2", "timeline.2"), [])
 
     def test_nothing_new_nothing_closed(self):
         self.assertEqual(self.refresh(), [])

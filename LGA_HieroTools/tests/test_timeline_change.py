@@ -9,7 +9,10 @@ timeline en curso (LGA_NKS_TimelineChange).
   - TL Refresh sin viewer avisa y no toca nada;
   - un segundo cambio espera a que termine el primero, y gana el ultimo pedido;
   - TL Refresh, cerrar un proyecto y un click del Pull se ignoran en el medio;
-  - abrir un proyecto y terminar de abrirlo esperan, con tope.
+  - abrir un proyecto y terminar de abrirlo esperan, con tope;
+  - abrir o actualizar un proyecto desde el panel se ignora en el medio;
+  - el foco de RemoteNav espera, y no toca nada si el timeline ya es otro;
+  - el click del Pull no toca un timeline que no es el de la fila.
 """
 
 import ast
@@ -225,6 +228,128 @@ class PanelTest(ChangeCase):
         self.assertEqual((ensure.mock_calls, warning.mock_calls), ([], []))
         go({})
         self.assertEqual(len(ensure.mock_calls), 1)
+
+
+    def pull(self, active):
+        """Click en una fila de la secuencia 101; `active` es la que queda activa."""
+        source = base.PACK / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
+        wanted = types.SimpleNamespace(name=lambda: "101", project=lambda: self.project)
+        self.ui.activeSequence = lambda: active
+        find, warning = mock.Mock(return_value=(None, None)), mock.Mock()
+        go = self.method("navigate_to_pull_result", source=source, show_warning=warning,
+                         _ensure_pull_result_sequence_active=lambda _d: True,
+                         _find_clip_for_navigation=find)
+        self.assertFalse(go({"sequence": wanted}))
+        return len(find.mock_calls), len(warning.mock_calls)
+
+    def test_a_click_in_the_pull_does_not_touch_another_timeline(self):
+        same = types.SimpleNamespace(name=lambda: "101", project=lambda: self.project)
+        other = types.SimpleNamespace(name=lambda: "102", project=lambda: self.project)
+        namesake = types.SimpleNamespace(name=lambda: "101", project=lambda: "otro")
+        self.assertEqual(self.pull(same), (1, 1))
+        self.assertEqual([self.pull(s) for s in (other, namesake, None)], [(0, 0)] * 3)
+
+    def test_the_switch_of_the_pull_leaves_the_user_events_out(self):
+        qtcore = sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].QtCore
+        seen = []
+        qtcore.QCoreApplication.processEvents = lambda *args: seen.append(args)
+        self.ui.activeSequence = lambda: None
+        source = base.PACK / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
+        ensure = self.method("_ensure_pull_result_sequence_active", source=source, QtCore=qtcore,
+                             switch_to_sequence=lambda *_a, **_k: True)
+        self.assertTrue(ensure({"sequence": types.SimpleNamespace(name=lambda: "101"),
+                                "project": self.project}))
+        self.assertEqual(seen, [(qtcore.QEventLoop.ExcludeUserInputEvents,)])
+
+    def test_opening_or_updating_a_project_during_a_change_is_ignored(self):
+        source = base.PACK / "LGA_NKS_Projects_Panel_py" / "LGA_NKS_ProjectHandler.py"
+        core = sys.modules["hiero.core"]
+        core.openProject = mock.Mock()
+        current = mock.Mock()
+        info = {"proyecto_abierto": current, "ruta_version_nueva": __file__, "ruta_hrox": "x.hrox"}
+        for name in ("on_project_click", "on_update_project_click"):
+            click = self.method(name, source=source, os=os, staticmethod=lambda f: f,
+                                show_warning=mock.Mock(), print=lambda *_a: None)
+            panel = mock.Mock()
+            with self.change.timeline_change():
+                click(panel, info)
+            self.assertEqual((panel.mock_calls, current.mock_calls, core.openProject.mock_calls),
+                             ([], [], []), name)
+            click(panel, info)
+            core.openProject.assert_called_once()
+            core.openProject.reset_mock()
+        current.close.assert_called_once()
+
+
+class FocusTest(ChangeCase):
+    """El foco al clip, que corre un rato despues de cambiar de timeline."""
+
+    def setUp(self):
+        super().setUp()
+        self.timers, self.results, self.now, self.current = [], [], 0.0, True
+        self.seq = types.SimpleNamespace(name=lambda: "101", project=lambda: self.project)
+        self.now_active = self.seq
+        self.ui.activeSequence = lambda: self.now_active
+        clip = types.SimpleNamespace(name=lambda: "clip")
+        self.focus = mock.Mock(return_value=(clip, 1, 2))
+        source = base.SHARED / "LGA_NKS_ShotNavigation.py"
+        node = next(n for n in ast.parse(source.read_text(encoding="utf-8")).body
+                    if getattr(n, "name", "") == "_navigate")
+        scope = dict(
+            traceback=mock.Mock(), hiero=sys.modules["hiero"],
+            time=types.SimpleNamespace(monotonic=lambda: self.now),
+            MAX_WAIT_S=self.change.MAX_WAIT_S, in_progress=self.change.in_progress,
+            same_sequence=self.change.same_sequence, debug_print=lambda *_a: None,
+            QtCore=types.SimpleNamespace(QTimer=types.SimpleNamespace(
+                singleShot=lambda _ms, slot: self.timers.append(slot))),
+            open_projects_for=lambda _p: [self.project], _fold=str,
+            find_shot=lambda *_a: (self.seq, clip, "Comp", 1, 1),
+            _projects_panel_module=lambda _n: types.SimpleNamespace(
+                switch_to_sequence_hybrid=lambda *_a, **_k: True),
+            _find_shot_in_sequence=lambda *_a: (None, None, 0), _task_track_for=lambda _t: None,
+            _focus_delay_ms=lambda: 250, _focus_clip=self.focus,
+            STATUS_ERROR="error", STATUS_OK="ok", _result=lambda status, *_a, **_k: status)
+        self.project.name = lambda: "PROJA"
+        exec(compile(ast.Module([node], []), str(source), "exec"), scope)
+        scope["_navigate"]("PROJA", "0100", None, None, False, self.results.append,
+                           lambda: self.current)
+
+    def step(self):
+        self.timers.pop(0)()
+
+    def test_without_a_change_it_goes_right_away(self):
+        self.step()
+        self.assertEqual((len(self.focus.mock_calls), self.results, self.timers), (1, ["ok"], []))
+
+    def test_it_waits_for_a_change(self):
+        with self.change.timeline_change():
+            self.step()
+            self.step()
+            self.focus.assert_not_called()
+        self.step()
+        self.assertEqual((len(self.focus.mock_calls), self.results, self.timers), (1, ["ok"], []))
+
+    def test_the_wait_has_a_limit(self):
+        with self.change.timeline_change():
+            self.step()
+            self.now = self.change.MAX_WAIT_S
+            self.step()
+        self.focus.assert_not_called()
+        self.assertEqual((self.results, self.timers), (["error"], []))
+
+    def test_an_expired_request_does_not_wait(self):
+        self.current = False
+        with self.change.timeline_change():
+            self.step()
+        self.assertEqual((self.results, self.timers), (["error"], []))
+
+    def test_another_timeline_is_not_touched(self):
+        for active in (None, types.SimpleNamespace(name=lambda: "102", project=lambda: self.project)):
+            self.setUp()
+            self.now_active = active
+            self.step()
+            self.focus.assert_not_called()
+            self.assertEqual((self.results, self.timers), (["error"], []))
 
 
 class OpenProjectTest(ChangeCase):

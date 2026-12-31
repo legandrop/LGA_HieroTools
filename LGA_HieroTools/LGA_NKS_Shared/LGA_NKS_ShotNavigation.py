@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotNavigation v1.01 | Lega
+  LGA_NKS_ShotNavigation v1.02 | Lega
 
   Lleva el timeline de Hiero/NKS hasta un shot pedido por nombre: busca el
   clip en los proyectos abiertos, cambia de secuencia con el switch del
@@ -20,6 +20,8 @@ ____________________________________________________________________
   Nunca muestra carteles en NKS: devuelve un resultado explicito (dict con
   "status" y "detail") y el que llamo decide como avisar.
 
+  v1.02: El foco al clip espera si hay un cambio de timeline en curso, con tope. Si
+         al volver el timeline activo es otro, no toca nada y contesta error.
   v1.01: No abre un proyecto en medio de un cambio de timeline: espera, con tope.
   v1.00: Primera version.
 ____________________________________________________________________
@@ -43,7 +45,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_NamingUtils import (
     extract_task_name,
     normalize_task_name,
 )
-from LGA_NKS_Shared.LGA_NKS_TimelineChange import MAX_WAIT_S, in_progress
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import MAX_WAIT_S, in_progress, same_sequence
 from LGA_NKS_Shared.LGA_NKS_GetClip import TASK_EXR_TRACKS, TRACK_comp_EXR
 
 DEBUG = False
@@ -477,7 +479,15 @@ def _navigate(project_name, shot, sequence_hint, task, opened_project, finish, i
         ))
         return
 
+    asked_at = time.monotonic()
+
     def _focus_later():
+        if is_current() and in_progress():
+            if time.monotonic() - asked_at < MAX_WAIT_S:
+                QtCore.QTimer.singleShot(50, _focus_later)
+            else:
+                finish(_result(STATUS_ERROR, "Hay un cambio de timeline que no termina."))
+            return
         if not is_current():
             debug_print("El pedido ya no es el vigente: no se mueve el timeline")
             finish(_result(STATUS_ERROR, "Pedido vencido antes de navegar."))
@@ -485,7 +495,11 @@ def _navigate(project_name, shot, sequence_hint, task, opened_project, finish, i
         try:
             # El switch reabre el timeline: se vuelve a buscar el clip en la
             # secuencia ya activa en vez de confiar en el objeto de antes.
-            active = hiero.ui.activeSequence() or seq
+            active = hiero.ui.activeSequence()
+            if not same_sequence(active, seq):
+                # In/Out sobre una secuencia que no esta abierta cierra NKS.
+                finish(_result(STATUS_ERROR, "Se paso a otro timeline antes de llegar al shot."))
+                return
             found, found_track, _count = _find_shot_in_sequence(
                 active,
                 _fold(project_name),

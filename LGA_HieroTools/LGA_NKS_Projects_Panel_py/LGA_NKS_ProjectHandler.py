@@ -3,10 +3,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectHandler v1.11 | Lega
+  LGA_NKS_ProjectHandler v1.12 | Lega
 
   Gestor de manejo de proyectos para el panel de proyectos LGA.
 
+  v1.12: Abrir o actualizar un proyecto durante un cambio de timeline se ignora: el
+         update cierra el proyecto que puede tener la secuencia que se esta abriendo.
   v1.11: El contador de abajo pasa por set_info_text() del panel, que mientras
          ShotSync sincroniza muestra eso.
   v1.10: La lista vacia dice que carpeta se miro: decia T: tambien en client.
@@ -34,6 +36,7 @@ ____________________________________________________________________
 import os
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress
 import hiero.core
 
 # Importar funciones necesarias del módulo principal
@@ -258,6 +261,9 @@ class ProjectHandler:
     @staticmethod
     def on_project_click(panel, proyecto_info):
         """Manejar el click en un proyecto para abrirlo"""
+        if in_progress():
+            debug_print("[Abrir] Hay un cambio de timeline en curso: se ignora")
+            return
         ruta_hrox = proyecto_info.get("ruta_hrox", "")
         nombre_base = proyecto_info.get("nombre_base", "")
         version = proyecto_info.get("version", "")
@@ -294,6 +300,9 @@ class ProjectHandler:
     @staticmethod
     def on_update_project_click(panel, newer_version_info):
         """Manejar el click en el botón de update para actualizar proyecto a versión más nueva"""
+        if in_progress():
+            debug_print("[Update] Hay un cambio de timeline en curso: se ignora")
+            return
         proyecto_actual = newer_version_info.get("proyecto_abierto")
         ruta_nueva_version = newer_version_info.get("ruta_version_nueva")
         version_actual = newer_version_info.get("version_actual")

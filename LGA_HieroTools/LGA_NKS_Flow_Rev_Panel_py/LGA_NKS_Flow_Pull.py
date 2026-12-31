@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.02 | Lega
+  LGA_NKS_Flow_Pull v4.03 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.03: Si al terminar el cambio de timeline ya se paso a otro, no toca la
+         seleccion, el In/Out ni el playhead.
   v4.02: Un click en una fila durante un cambio de timeline se ignora.
   v4.01: No repite carpetas en sys.path en cada click.
   v4.00: Cada shot se lee de la base una sola vez por Pull, aunque tenga varios
@@ -656,7 +658,9 @@ def _ensure_pull_result_sequence_active(nav_data):
         switched = bool(switch_to_sequence(seq.name(), target_project=target_project))
         if switched:
             try:
-                QtCore.QCoreApplication.processEvents()
+                QtCore.QCoreApplication.processEvents(
+                    QtCore.QEventLoop.ExcludeUserInputEvents
+                )
             except Exception:
                 pass
         return switched
@@ -667,7 +671,7 @@ def _ensure_pull_result_sequence_active(nav_data):
 
 def navigate_to_pull_result(nav_data):
     """Abre/enfoca el timeline y ubica el playhead en el clip de la fila."""
-    from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress
+    from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, same_sequence
 
     if in_progress():
         debug_print("Hay un cambio de timeline en curso: se ignora el click")
@@ -678,6 +682,12 @@ def navigate_to_pull_result(nav_data):
             "Timeline switch failed",
             "No se pudo cambiar al proyecto/secuencia correspondiente.",
         )
+        return False
+
+    # Un pedido que esperaba corre en el processEvents() de arriba: ya es otro timeline.
+    wanted = nav_data.get("sequence")
+    if wanted and not same_sequence(hiero.ui.activeSequence(), wanted):
+        debug_print("El timeline activo ya no es el de la fila: no se navega")
         return False
 
     target_clip, seq = _find_clip_for_navigation(nav_data)

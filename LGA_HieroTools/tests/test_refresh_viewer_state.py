@@ -174,7 +174,7 @@ class ViewerStateTest(base.Case):
             compareMode="difference", layoutMode="wipe", currentLayerName="depth",
             channels="r", playbackMode="bounce", frameIncrement=5,
             proxyResolution="full", warningOverlay="exposure")
-        old.sequence_b = "101"
+        old.sequence_b = types.SimpleNamespace(name=lambda: "101", project=lambda: "PROJA")
         old.masks[0].data = (False, [Track("EditRef"), Track("Comp")])
         old.masks[1].data = (False, [Track("Plate")])
         old.view = (FIXED, (0.3, 0.4, 1.0, 25, -8))
@@ -216,6 +216,38 @@ class ViewerStateTest(base.Case):
         old.masks[0].data = (True, [])  # el visor viejo ya se cerro
         self.refresh.apply_viewer_settings(new, settings)
         self.assertEqual(new.masks[0].data, wanted)
+
+    def test_without_the_sequence_in_b_there_is_no_comparison(self):
+        def fails(_sequence):
+            raise RuntimeError
+
+        for send in (fails, lambda _sequence: None):
+            old, new = self.changed_viewer(), SettingsViewer()
+            base.sys.modules["hiero.ui"].sendToViewerB = send
+            self.refresh.apply_viewer_settings(new, self.refresh.get_viewer_settings(old))
+            self.assertEqual((new.values["compareMode"], new.values["layoutMode"], new.masks[1].data),
+                             ("under", "free", (True, [])))
+            self.assertEqual((new.values["channels"], new.masks[0].data, new.view),
+                             ("r", old.masks[0].data, old.view))
+
+    def test_a_viewer_that_never_had_b_keeps_its_layout(self):
+        old, new = SettingsViewer(layoutMode="wipe"), SettingsViewer()
+        self.move_settings(old, new)
+        self.assertEqual((new.values["layoutMode"], new.sequence_b), ("wipe", None))
+
+    def test_another_wrapper_of_the_sequence_in_b_is_enough(self):
+        old, new = self.changed_viewer(), SettingsViewer()
+        base.sys.modules["hiero.ui"].sendToViewerB = lambda _sequence: new.send_to_b(
+            types.SimpleNamespace(name=lambda: "101", project=lambda: "PROJA"))
+        self.refresh.apply_viewer_settings(new, self.refresh.get_viewer_settings(old))
+        self.assertEqual(new.values["compareMode"], "difference")
+
+    def test_the_frame_is_put_back_if_a_setting_moved_it(self):
+        for wanted, final in ((1234, 1234), (-9223372036854775808, 77)):
+            old, new = StateViewer(time=wanted), StateViewer()
+            self.refresh.apply_viewer_settings = lambda viewer, _value: viewer.setTime(77)
+            self.refresh.restore_viewer_state(new, self.refresh.get_viewer_state(old))
+            self.assertEqual(new.values["time"], final)
 
     def test_one_failure_does_not_stop_the_rest(self):
         for broken in ("channels", "setChannels"):

@@ -44,6 +44,8 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
   proyecto, no se rechaza: espera a que termine (`window_frozen()`, cada 100 ms) y
   despues navega. La espera cuenta para los 170 s. Abrir el proyecto tambien espera a
   que no haya un cambio en curso, hasta 30 s (`MAX_WAIT_S`); si no termina, `error`.
+  El foco al clip hace la misma espera; si al volver el timeline activo es
+  otro timeline, no toca nada y contesta `error`.
 
 ## Como se busca el shot
 
