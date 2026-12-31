@@ -136,6 +136,9 @@ def path_after_each_run(script, runs=3):
                 sys.modules[script.stem] = module
                 exec(code, module.__dict__)
                 sizes.append(list(sys.path))
+                # Pull deja abierto su log: sin cerrarlo no se puede borrar la carpeta.
+                logger = vars(module).get("debug_logger")
+                getattr(logger, "_lga_pull_file", Fake()).close()
         return sizes
 
 

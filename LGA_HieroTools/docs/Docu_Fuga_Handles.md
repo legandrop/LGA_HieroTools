@@ -460,7 +460,8 @@ y para saber quién está sentado (`_current_flow_user()`). Ahora todo lo que
 LEE la sesión sin escribir usa `get_session_snapshot()`: sólo la primera
 consulta espera; las siguientes devuelven lo último que se supo y lo renuevan en
 un hilo aparte. Un Push sigue pidiendo la sesión del momento con
-`get_session_info(force_refresh=True)`, porque escribe.
+`get_session_info(force_refresh=True)`, porque escribe; desde `LGA_NKS_Flow_Push
+v4.34` lo hace en su propio hilo (`PushPreflight`) y no frena la interfaz.
 
 **2. El contexto y el backend se releían del disco en cada consulta.** Un Pull
 de 95 clips pregunta el backend 867 veces y el contexto 1.914. Cada una abría y

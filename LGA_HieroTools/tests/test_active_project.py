@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, project_of_clip  # noqa: E402
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, is_open, project_of_clip  # noqa: E402
 
 FILES = (
     "LGA_NKS_Flow_Panel.py",
@@ -47,6 +47,10 @@ class ActiveProjectTest(unittest.TestCase):
         for sequence in (None, owner(None), owner("cerrado")):
             self.assertEqual(self.run_with(["A", "B"], sequence), "A")
             self.assertIsNone(self.run_with([], sequence))
+
+    def test_is_open(self):
+        for project, expected in (("A", True), ("cerrado", False), (None, False)):
+            self.assertIs(self.run_with(["A", "B"], None, lambda: is_open(project)), expected)
 
     def test_el_del_clip_aunque_haya_otro_activo(self):
         clip = types.SimpleNamespace(source=lambda: owner("B"))

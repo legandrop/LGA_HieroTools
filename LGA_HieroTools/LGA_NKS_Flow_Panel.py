@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.72 | Lega
+  LGA_NKS_Flow_Panel v2.73 | Lega
 
   Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.73: Mientras Push hace su chequeo previo, el boton dice "Checking..." y los de
+         estado quedan apagados. Un segundo click no lanza otro Push. Clear Tag usa
+         los clips del click y sigue corriendo al final.
   v2.72: El undo del Pull lo abre el Pull, cuando hay algo para aplicar.
   v2.71: El boton Pull Status dice en que anda el Pull: Reading... y Applying...
   v2.70: Clear Tag carga su script una vez por click y no una por clip.
@@ -93,7 +96,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     is_widget_alive,
 )
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
-from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, project_of_clip
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, is_open, project_of_clip
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import get_push_buttons, is_note_capable
@@ -354,6 +357,8 @@ class ColorChangeWidget(QtWidgets.QWidget):
         # tienen la misma lista de statuses y empujar uno que no existe falla.
         self.context_mode = get_context_mode()
         self.buttons = self.build_buttons(self.context_mode)
+        self._push_waiting = False  # un Push espera su chequeo previo
+        self._push_module = None
 
         self.num_columns = 1  # Inicialmente una columna
         self.button_width_hint = 0
@@ -440,6 +445,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
             if widget:
                 widget.deleteLater()
 
+        self.status_buttons = {}
         max_button_width = 0
         for index, button_info in enumerate(self.buttons):
             name = button_info["name"]
@@ -498,6 +504,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
             button.setStyleSheet(button_stylesheet)
             if action == "color":
+                self.status_buttons[name] = button
                 button.setCustomClickHandler(self.handle_color_button_click(color, name))
                 button.setShiftClickHandler(
                     self.handle_color_button_shift_click(color, name)
@@ -682,46 +689,51 @@ class ColorChangeWidget(QtWidgets.QWidget):
                 project.endUndo()
 
     #### Clear Tag
-    def run_clear_tag_script(self):
+    @staticmethod
+    def selected_clips():
+        """Los clips seleccionados en el timeline, sin los efectos."""
+        seq = hiero.ui.activeSequence()
+        if not seq:
+            return []
+        return [
+            item for item in hiero.ui.getTimelineEditor(seq).selection()
+            if not isinstance(item, hiero.core.EffectTrackItem)
+        ]
+
+    def clear_tags(self, project, clips):
+        """Borra los tags de esos clips, en un undo de su proyecto."""
         import importlib.util
 
-        project = active_project()
-        if project:
-            project.beginUndo("Run External Script")
-            try:
-                seq = hiero.ui.activeSequence()
-                if seq:
-                    te = hiero.ui.getTimelineEditor(seq)
-                    clips = [
-                        item for item in te.selection()
-                        if not isinstance(item, hiero.core.EffectTrackItem)
-                    ]
+        if not is_open(project):
+            return
+        project.beginUndo("Run External Script")
+        try:
+            module = None
+            if clips:
+                # Se carga una vez por click: el script no guarda nada entre clips.
+                script_path = os.path.join(
+                    os.path.dirname(__file__),
+                    "LGA_NKS_Shared",
+                    "LGA_NKS_Delete_ClipTags.py",
+                )
+                try:
+                    spec = importlib.util.spec_from_file_location(
+                        "LGA_H_DeleteClipTags", script_path
+                    )
+                    module = importlib.util.module_from_spec(spec)
+                    spec.loader.exec_module(module)
+                except Exception as e:
                     module = None
-                    if clips:
-                        # Se carga una vez por click: el script no guarda nada entre clips.
-                        script_path = os.path.join(
-                            os.path.dirname(__file__),
-                            "LGA_NKS_Shared",
-                            "LGA_NKS_Delete_ClipTags.py",
-                        )
-                        try:
-                            spec = importlib.util.spec_from_file_location(
-                                "LGA_H_DeleteClipTags", script_path
-                            )
-                            module = importlib.util.module_from_spec(spec)
-                            spec.loader.exec_module(module)
-                        except Exception as e:
-                            module = None
-                            debug_print(f"No se pudo cargar {script_path}: {e}")
-                    for item in clips if module is not None else ():
-                        try:
-                            module.delete_tags_from_clip(item)
-                        except Exception as e:
-                            debug_print(
-                                f"Error al ejecutar el script para el clip {item}: {e}"
-                            )
-            finally:
-                project.endUndo()
+                    debug_print(f"No se pudo cargar {script_path}: {e}")
+            for item in clips if module is not None else ():
+                try:
+                    module.delete_tags_from_clip(item)
+                except Exception as e:
+                    debug_print(
+                        f"Error al ejecutar el script para el clip {item}: {e}"
+                    )
+        finally:
+            project.endUndo()
 
     #### Review Pic - Copiado de ViewerPanel SnapShot
     def run_review_pic_script(self):
@@ -752,27 +764,58 @@ class ColorChangeWidget(QtWidgets.QWidget):
     # y Rev Dir jamas limpio tags; con Corrections si funcionaba.
     CLEAR_TAG_BUTTONS = ("Rev Dir", "Corrections")
 
+    def set_push_waiting(self, button_name, waiting):
+        """Apaga los botones de estado mientras Push espera su chequeo previo."""
+        self._push_waiting = waiting
+        if not is_widget_alive(self):
+            return
+        for name, button in self.status_buttons.items():
+            if is_widget_alive(button):
+                button.setText("Checking..." if waiting and name == button_name else name)
+                button.setEnabled(not waiting)
+
+    def push_waiting(self):
+        """Hay un Push esperando. Cubre los botones que se rearman en el medio por un
+        cambio de contexto."""
+        if self._push_waiting:
+            debug_print("Click ignorado: hay un Push esperando su chequeo")
+        return self._push_waiting
+
+    def push_and_clear_tags(self, color, button_name, **options):
+        """Push y, en los estados que lo piden, Clear Tag al terminar, salga como salga.
+
+        Los clips de Clear Tag son los seleccionados en el click. Si Nuke Studio se
+        cierra durante la espera no se borra ningun tag.
+        """
+        clear = None
+        if button_name in self.CLEAR_TAG_BUTTONS:
+            project, clips = active_project(), self.selected_clips()
+            clear = lambda: self.clear_tags(project, clips)
+        started = self.change_clip_color_and_push_status(
+            color, button_name, on_end=clear, **options
+        )
+        if clear and not started:
+            clear()
+
     def handle_color_button_click(self, color, button_name):
         def button_click_handler(_=None):
+            if self.push_waiting():
+                return
             confirmation = self.confirm_status_application(button_name)
             if confirmation:
-                self.change_clip_color_and_push_status(color, button_name)
-                if button_name in self.CLEAR_TAG_BUTTONS:
-                    self.run_clear_tag_script()
+                self.push_and_clear_tags(color, button_name)
 
         return button_click_handler
 
     def handle_color_button_shift_click(self, color, button_name):
         def button_shift_click_handler():
+            if self.push_waiting():
+                return
             confirmation = self.confirm_status_application(button_name)
             if confirmation:
-                self.change_clip_color_and_push_status(
-                    color,
-                    button_name,
-                    flow_target_version_mode=True,
+                self.push_and_clear_tags(
+                    color, button_name, flow_target_version_mode=True
                 )
-                if button_name in self.CLEAR_TAG_BUTTONS:
-                    self.run_clear_tag_script()
 
         return button_shift_click_handler
 
@@ -780,6 +823,8 @@ class ColorChangeWidget(QtWidgets.QWidget):
         """Ctrl+Alt+Click en Rev Dir: Submission Note del slate de entrega."""
 
         def submission_click_handler():
+            if self.push_waiting():
+                return
             # Los campos del slate existen solo en el sitio studio de Flow.
             if self.context_mode != SLATE_CONTEXT_MODE:
                 show_warning(
@@ -897,6 +942,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
         button_name,
         flow_target_version_mode=False,
         submission_mode=False,
+        on_end=None,
     ):
         """
         Ejecuta el push usando el método centralizado. La resolución de task y la
@@ -1001,15 +1047,20 @@ class ColorChangeWidget(QtWidgets.QWidget):
                         ),
                     )
 
+            # El Push sigue despues de volver de aca, y a este modulo no lo guarda nadie mas.
+            self._push_module = module
             # La task se resuelve internamente en push_from_selected_clips
             result = module.push_from_selected_clips(
                 button_name,
                 change_color_callback,
                 flow_target_version_mode=flow_target_version_mode,
                 submission_mode=submission_mode,
+                on_wait=lambda waiting: self.set_push_waiting(button_name, waiting),
+                on_end=on_end,
             )
             if not result:
                 debug_print("Push cancelado o fallido")
+            return result
 
         except Exception as e:
             debug_print(f"Error durante la operacion: {e}")

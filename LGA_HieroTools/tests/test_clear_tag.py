@@ -63,7 +63,9 @@ def run(panel, selection, pack=ROOT):
     world = World()
     project = world if panel == "LGA_NKS_Edit_Panel.py" else FlowProject(world.log)
     tree = ast.parse((ROOT / panel).read_text(encoding="utf-8"))
-    method = next(n for n in ast.walk(tree) if getattr(n, "name", "") == "run_clear_tag_script")
+    # Rev Status guarda los clips en el click y borra al terminar el Push.
+    names = ("run_clear_tag_script", "selected_clips", "clear_tags")
+    methods = [n for n in ast.walk(tree) if getattr(n, "name", "") in names]
     core = types.ModuleType("hiero.core")
     core.EffectTrackItem = Effect
     ui = types.ModuleType("hiero.ui")
@@ -74,9 +76,9 @@ def run(panel, selection, pack=ROOT):
     warnings, loads = [], []
     space = {
         "__file__": str(Path(pack) / panel), "os": os, "importlib": importlib, "hiero": hiero,
-        "active_project": lambda: project, "get_active_project": lambda: project,
+        "active_project": lambda: project, "is_open": lambda p: p is project, "get_active_project": lambda: project,
         "debug_print": warnings.append, "debug_print_b": warnings.append}
-    exec(compile(ast.Module(body=[method], type_ignores=[]), panel, "exec"), space)
+    exec(compile(ast.Module(body=methods, type_ignores=[]), panel, "exec"), space)
     real = importlib.machinery.SourceFileLoader.exec_module
 
     def counted(loader, module):
@@ -86,7 +88,10 @@ def run(panel, selection, pack=ROOT):
     modules = {"hiero": hiero, "hiero.core": core, "hiero.ui": ui}
     with mock.patch.dict(sys.modules, modules), \
          mock.patch.object(importlib.machinery.SourceFileLoader, "exec_module", counted):
-        space["run_clear_tag_script"](None)
+        if "clear_tags" in space:
+            space["clear_tags"](None, project, space["selected_clips"]())
+        else:
+            space["run_clear_tag_script"](None)
     return world.log, loads.count("LGA_H_DeleteClipTags"), warnings
 
 

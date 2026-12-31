@@ -28,7 +28,9 @@ HieroTools, qué scripts quedaron adaptados y cuáles requieren revisión adicio
 
 - Si falta `config.secure` o `pipesync.db`, Pull y Push muestran error claro.
 - Push además valida `Flow.Url`, `Flow.Login`, `Flow.Password`, o la sesión y la
-  aprobación del equipo si el proyecto es de ShotSync.
+  aprobación del equipo si el proyecto es de ShotSync. Lo hace en otro hilo, y hasta
+  que contesta no abre ni escribe nada. Si en el medio cambia el contexto, o la sesión
+  con la nota abierta, no escribe y avisa.
 - En client no se debe caer en DB studio como fallback funcional.
 - El switch Studio/Client actualiza INI, fuerza recarga del Projects Panel y
   avisa por el bus a los paneles suscriptos.

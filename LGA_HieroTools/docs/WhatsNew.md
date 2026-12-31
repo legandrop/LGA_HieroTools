@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [improved] Los botones de estado de `Rev Status` ya no congelan Nuke Studio casi un segundo en cada click: el botón muestra `Checking...` mientras consulta la sesión. La ventana de la nota dice la versión en el título.
 - [fixed] `Pull Status` ya no cambia clips de un proyecto que acabás de cerrar: avisa que no hay un timeline abierto.
 - [improved] El botón `Pull Status` avisa que está trabajando: dice `Reading...` y después `Applying...`.
 - [improved] Clean Project se deshace entero con un solo undo. Antes había que deshacer clip por clip.
