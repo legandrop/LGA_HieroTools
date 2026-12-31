@@ -41,7 +41,8 @@ No cambia el espacio de color: solo cambia la compresion. Los atributos del head
 6. Al terminar cada job (bien o mal) se le pide a NKS que vuelva a leer esos clips con
    `clip.rescan()`, y nada mas (ver "Nunca `viewer.flushCache()`").
 7. Un clip seleccionado que en disco ya es DWAA no se convierte, pero se le corrige el texto
-   `compressionName` si quedo viejo (ver abajo) y se rescanea. Si era lo unico seleccionado,
+   `compressionName` si quedo viejo (ver abajo) y se rescanea; si son varios, todos en un
+   solo recorrido de los proyectos. Si era lo unico seleccionado,
    el cartel lo informa: `already DWAA, old compression name fixed in N frames`.
 
 La conversion la hace `TranscodeWorker` con `move_originals=True` y `delete_originals=True`:
@@ -124,6 +125,11 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
   tambien corrige un clip que quedo con la compresion vieja (por eso el paso 7 del flujo).
   Con el visor ya contaminado por un `flushCache()`, `clip.refresh()`, `MediaSource.refresh()`,
   `reconnectMedia()` y un `MediaSource` nuevo de la misma ruta no arreglan nada.
+- **El refresco de cada job no se agrupa con el siguiente.** Buscar los clips de una carpeta
+  recorre los bins de todos los proyectos (`refresh_clips_for_folders()`), pero la cola
+  convierte de a uno: entre dos finales pasa una conversion entera (15 s con 123 cuadros 4K).
+  Juntarlos obligaria a que el clip ya convertido espere al siguiente, y una espera corta no
+  juntaria nada. Se agrupa solo lo que esta listo a la vez: los clips que ya eran DWAA.
 - **Sin confirmacion antes de encolar.** La primera version preguntaba, porque DWAA es con
   perdida y los originales se borran. Se saco a pedido de Lega: el boton se usa para ir
   seleccionando y sumando a la cola, y el cartel frenaba ese ritmo. No volver a ponerlo.
@@ -143,7 +149,7 @@ Todas las protecciones estan en `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcod
 | Archivo | Clases / funciones clave |
 |---|---|
 | `LGA_HieroTools/LGA_NKS_Edit_Panel.py` | boton `Convert to DWAA`, `convert_to_dwaa()`, `TOOLTIP_CONVERT_TO_DWAA`. Color propio `#266612`, el verde de `Delivery Apr` del Flow Panel, porque es el unico boton del panel que borra originales |
-| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py` | `main()`, `_selected_exr_folders()`, `_check_folder()`, `_read_header()`, `_fix_stale_label()`, `_ScanTask`, `ConvertCoordinator` (`start()`, `_on_scan_done()`, `_enqueue()`, `_on_sequence_done()`), `refresh_clips_for_folder()`, `_coordinator()` |
+| `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py` | `main()`, `_selected_exr_folders()`, `_check_folder()`, `_read_header()`, `_fix_stale_label()`, `_ScanTask`, `ConvertCoordinator` (`start()`, `_on_scan_done()`, `_enqueue()`, `_on_sequence_done()`), `refresh_clips_for_folders()`, `_coordinator()` |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py` | `TranscodeQueueManager` (`enqueue_jobs()`, `is_busy()`, `skip_active_job()`), `get_manager()` (`from LGA_NKS_Edit_Panel_py.LGA_import_shots_transcode_queue import get_manager`) |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue_ui.py` | `TranscodeQueueWindow`, `show_queue_window()`, estado `⚠ DONE` |
 | `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py` | `TranscodeWorker` (`_transcode_sequence()`, `_move_one_exr_patient()`, `_move_exrs()`, `_restore_exrs()`, `_remove_empty_buffer_dirs()`), `_cleanup_after_success()` |

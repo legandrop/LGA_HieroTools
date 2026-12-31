@@ -657,7 +657,7 @@ terminar, con `handles=<N> hilos_python=<M>`:
 |---|---|---|
 | Pull | `logs/debugPy_FlowPull.log` | `FPT_Hiero()` (inicio) y `GUI_Table.update_table()` después de `pintar_markers_keyshot()` (fin) |
 | Push | `logs/debugPy_FlowPush.log` | `push_from_selected_clips()` (inicio) y el `finally` de `Worker.run()` (fin de cada clip) |
-| Convert to DWAA | `logs/DebugPy_ConvertToDWAA.log` | `refresh_clips_for_folder()` (inicio y fin, por carpeta) |
+| Convert to DWAA | `logs/DebugPy_ConvertToDWAA.log` | `refresh_clips_for_folders()` (inicio y fin, por carpeta) |
 
 **Historial de Pulls.** `debugPy_FlowPull.log` se pisa en cada Pull: de una
 sesión con varios Pulls sólo queda el último. Por eso cada Pull agrega además
@@ -1014,7 +1014,7 @@ Lo anterior:
   `fallback_color_from_track()`, `setup_debug_logging()`, `_stop_previous_listener()`.
   Import: `from LGA_NKS_Edit_Panel_py import LGA_NKS_Reconnect`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_NKS_ConvertToDWAA.py`:
-  `_handles_log_text()`, `refresh_clips_for_folder()`, `_read_header()`.
+  `_handles_log_text()`, `refresh_clips_for_folders()`, `_read_header()`.
   Import: `from LGA_NKS_Edit_Panel_py import LGA_NKS_ConvertToDWAA`.
 - `LGA_HieroTools/LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py`:
   `TranscodeQueueManager.set_held_paused()`, `held_paused()`, `has_held_jobs()`,

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ConvertToDWAA v1.05 | Lega
+  LGA_NKS_ConvertToDWAA v1.06 | Lega
 
   Convierte a DWAA las secuencias EXR de los clips seleccionados en el
   timeline, en su misma carpeta, y borra los originales al terminar bien.
@@ -16,6 +16,9 @@ ____________________________________________________________________
 
   Detalle, decisiones y mediciones: docs/Docu_ConvertToDWAA.md
 
+  v1.06: Los clips seleccionados que ya eran DWAA se refrescan juntos, con
+         un solo recorrido del bin (refresh_clips_for_folders) y no uno por
+         carpeta. Al terminar cada job se sigue refrescando en el momento.
   v1.05: Los jobs entran a la Transcode Queue en pausa (flag start_paused):
          encolar no mueve originales, no convierte ni hace rescan hasta que
          Lega aprieta Play en la ventana de la cola. Pedido de Lega: juntar
@@ -350,8 +353,8 @@ class ConvertCoordinator(QtCore.QObject):
         # Un clip que en disco ya es DWA puede seguir mostrando en NKS la
         # compresion vieja (metadata leida antes de convertir): se le pide que
         # relea. Es barato y deja el burn-in diciendo la verdad.
-        for folder in already_dwa:
-            refresh_clips_for_folder(folder)
+        if already_dwa:
+            refresh_clips_for_folders(already_dwa)
         rejected = list(self._rejected_before_scan) + list(rejected)
         for name, reason in rejected:
             debug_print("descartado:", name, "|", reason)
@@ -415,19 +418,30 @@ class ConvertCoordinator(QtCore.QObject):
         debug_print("job terminado row=%s ok=%s carpeta=%s stats=%s" % (row_i, ok, folder, stats))
         if folder:
             # Con exito o con fallo los archivos cambiaron (convertidos, o
-            # restaurados): el host tiene que volver a leerlos.
-            refresh_clips_for_folder(folder)
+            # restaurados): el host tiene que volver a leerlos. Va en el momento:
+            # la cola convierte de a uno y entre dos finales pasa una conversion
+            # entera, asi que no hay otra carpeta con la que juntarlo sin que el
+            # clip espere a la siguiente.
+            refresh_clips_for_folders([folder])
 
     def _on_job_cancelled(self, window_id, row_i, _result):
         if window_id == WINDOW_ID:
             self.pending.pop(row_i, None)
 
 
-def refresh_clips_for_folder(folder):
-    """Hace que NKS vuelva a leer del disco los clips de esa carpeta. Hilo principal."""
-    key = os.path.normcase(os.path.normpath(folder))
-    refreshed = 0
-    debug_print("[Handles] inicio refresh carpeta=%s: %s" % (folder, _handles_log_text()))
+def _folder_key(folder):
+    return os.path.normcase(os.path.normpath(folder))
+
+
+def refresh_clips_for_folders(folders):
+    """Hace que NKS vuelva a leer del disco los clips de esas carpetas. Hilo principal.
+
+    Un solo recorrido por proyecto para todas: cada recorrido del bin deja en memoria
+    objetos que NKS no libera (docs/Docu_Fuga_Handles.md).
+    """
+    refreshed = {_folder_key(folder): 0 for folder in folders}
+    text = ", ".join(folders)
+    debug_print("[Handles] inicio refresh carpeta=%s: %s" % (text, _handles_log_text()))
     for project in hiero.core.projects():
         try:
             clips = hiero.core.findItemsInProject(project, hiero.core.Clip)
@@ -437,19 +451,21 @@ def refresh_clips_for_folder(folder):
         for clip in clips:
             try:
                 filename = clip.mediaSource().fileinfos()[0].filename()
-                if os.path.normcase(os.path.normpath(os.path.dirname(filename))) != key:
+                key = _folder_key(os.path.dirname(filename))
+                if key not in refreshed:
                     continue
                 clip.rescan()
-                refreshed += 1
+                refreshed[key] += 1
             except Exception as exc:
                 debug_print("refresh: fallo en clip", clip.name(), exc)
     # NO llamar viewer.flushCache() aca: deja el visor clavado en el ultimo cuadro
     # (no vuelve a leer nada hasta cambiar de secuencia) y ademas impide que el
     # rescan actualice la metadata. El rescan solo alcanza: el visor relee los
     # cuadros nuevos. Medido en NKS 17.0v4, ver docs/Docu_ConvertToDWAA.md.
-    debug_print("refresh carpeta=%s clips=%d" % (folder, refreshed))
-    debug_print("[Handles] fin refresh carpeta=%s: %s" % (folder, _handles_log_text()))
-    return refreshed
+    for folder in folders:
+        debug_print("refresh carpeta=%s clips=%d" % (folder, refreshed[_folder_key(folder)]))
+    debug_print("[Handles] fin refresh carpeta=%s: %s" % (text, _handles_log_text()))
+    return sum(refreshed.values())
 
 
 def _coordinator():
