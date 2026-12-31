@@ -8,7 +8,8 @@ Lo que tiene que seguir siendo cierto, en el cambio de timeline y en TL Refresh:
   - la vista guardada lleva el cuadro donde freno;
   - un visor activo quieto no recibe stop();
   - nadie reanuda la reproduccion;
-  - si stop() tarda en hacer efecto se espera, con tope.
+  - si stop() tarda en hacer efecto se espera, con tope;
+  - los visores de fondo frenan recien al procesar eventos: tambien se los espera.
 
 Corre el codigo real de los cuatro modulos contra un Hiero y un Qt falsos.
 """
@@ -199,12 +200,12 @@ class Case(unittest.TestCase):
                iter_live_widgets=lambda only_top_level=False: iter([world.main]))
         self.windows = self.load("LGA_NKS_Shared.LGA_NKS_HostWindows",
                                  SHARED / "LGA_NKS_HostWindows.py")
+        self.change = self.load("LGA_NKS_Shared.LGA_NKS_TimelineChange",
+                                SHARED / "LGA_NKS_TimelineChange.py")
         self.stop = self.load("LGA_NKS_Shared.LGA_NKS_StopPlayback",
                               SHARED / "LGA_NKS_StopPlayback.py")
         self.stop.time = Clock()
         self.load("LGA_NKS_Shared.LGA_NKS_ViewerColor", SHARED / "LGA_NKS_ViewerColor.py")
-        self.change = self.load("LGA_NKS_Shared.LGA_NKS_TimelineChange",
-                                SHARED / "LGA_NKS_TimelineChange.py")
         self.sheets = self.load("LGA_NKS_Shared.LGA_NKS_MediaSpreadsheetColumns",
                                 SHARED / "LGA_NKS_MediaSpreadsheetColumns.py")
         self.sheets._start_log = self.sheets._log = lambda _text: None
@@ -276,13 +277,48 @@ class StopTest(Case):
         self.stop.stop_all_viewers()
         self.assertEqual(viewer.speed, 0)
 
+    def pumps(self):
+        """Cada processEvents(): sus argumentos y si hay un cambio marcado."""
+        seen, core = [], sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].QtCore.QCoreApplication
+
+        def process(*args):
+            seen.append((args[0] if args else None, self.change.in_progress()))
+            self.world.process()
+
+        core.processEvents = process
+        return seen
+
+    def test_waits_for_a_late_viewer_in_the_background(self):
+        self.viewer("sequenceviewer.1", current=True)
+        others = [self.viewer("viewer.%d" % n, playing=True, lag=2) for n in (2, 3)]
+        seen = self.pumps()
+        self.stop.stop_all_viewers()
+        self.assertEqual([v.speed for v in others], [0, 0])
+        self.assertEqual(set(seen), {(1, True)})  # sin los del usuario y con el cambio marcado
+        self.assertFalse(self.change.in_progress())
+
+    def test_a_quiet_viewer_alone_does_not_wait(self):
+        self.viewer("sequenceviewer.1", current=True)
+        self.viewer("viewer.contactsheet.1").widget.visible = False
+        seen = self.pumps()
+        self.stop.stop_all_viewers()
+        self.assertEqual(seen, [])
+
+    def test_the_background_wait_has_a_limit(self):
+        self.viewer("sequenceviewer.1", current=True)
+        self.viewer("viewer.2", playing=True, lag=10 ** 6)
+        lines, started = [], Clock.now
+        self.stop.stop_all_viewers(lines.append)
+        self.assertLess(Clock.now - started, 0.2)
+        self.assertIn("1 visor(es) de fondo", " ".join(lines))
+
     def test_the_wait_has_a_limit(self):
         self.viewer("sequenceviewer.1", current=True, playing=True, lag=10 ** 6)
         lines = []
         started = Clock.now
         self.stop.stop_all_viewers(lines.append)
         self.assertLess(Clock.now - started, 1)
-        self.assertIn("sigue reproduciendo", lines[0])
+        self.assertIn("sigue reproduciendo", " ".join(lines))
 
     def test_unreadable_speed_still_stops(self):
         viewer = self.viewer("sequenceviewer.1", current=True, playing=True)
@@ -343,6 +379,13 @@ class CallersTest(Case):
     def test_switch_with_another_viewer_playing(self):
         self.viewer("sequenceviewer.1", current=True)
         self.viewer("sequenceviewer.2", playing=True)
+        self.world.add_sheet()
+        self.run_switch()
+        self.assert_closed_quiet()
+
+    def test_switch_with_a_background_viewer_that_stops_late(self):
+        self.viewer("sequenceviewer.1", current=True)
+        self.viewer("viewer.2", playing=True, lag=2)
         self.world.add_sheet()
         self.run_switch()
         self.assert_closed_quiet()

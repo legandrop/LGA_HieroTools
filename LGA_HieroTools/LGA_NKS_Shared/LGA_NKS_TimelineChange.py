@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineChange v1.01 | Lega
+  LGA_NKS_TimelineChange v1.02 | Lega
 
   Marca que hay un cambio de timeline en curso, con la ventana principal
   congelada. El cambio procesa eventos con el viewer y el timeline a medio
   cerrar: lo que corre por timer o por red mira window_frozen() y espera.
 
+  v1.02: Si alguno de los cambios anidados congelo, el de mas afuera descongela.
   v1.01: run_after() guarda el ultimo pedido que llego durante un cambio y lo corre
          cuando termina.
   v1.00: Version inicial, con el congelado que tenian por separado
@@ -20,6 +21,7 @@ from contextlib import contextmanager
 MAX_WAIT_S = 30
 
 _depth = 0
+_froze = False
 _after = None
 
 
@@ -32,17 +34,19 @@ def timeline_change(log=None, freeze=True):
     el de mas afuera descongela. Y descongela siempre, aunque la ventana ya
     viniera congelada, para que un congelado perdido no quede para siempre.
     """
-    global _depth
+    global _depth, _froze
     log = log or (lambda _text: None)
     _depth += 1
     try:
         if freeze:
+            _froze = True
             _set_updates(False, log)
         yield
     finally:
         _depth -= 1
         if not _depth:
-            if freeze:
+            if _froze:
+                _froze = False
                 _set_updates(True, log)
             _schedule_after(log)
 

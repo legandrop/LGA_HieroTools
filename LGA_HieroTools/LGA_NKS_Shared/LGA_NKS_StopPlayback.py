@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_StopPlayback v1.03 | Lega
+  LGA_NKS_StopPlayback v1.04 | Lega
 
   Frena la reproduccion de todos los visores antes de cerrar paneles.
 
@@ -12,6 +12,9 @@ ____________________________________________________________________
   hiero.ui solo da el visor activo. Los demas se buscan como widgets de Qt y
   se frenan con stopPlaying(), un slot propio del visor en NKS 16 y 17.
 
+  v1.04: Tambien espera a los visores de fondo. stopPlaying() vuelve antes de que
+         frenen: necesitan procesar eventos, y cerrar la planilla en ese momento
+         tardaba 10 s. Las esperas van adentro de timeline_change().
   v1.03: El Contact Sheet a la vista se frena, pero no cuenta como visor abierto.
   v1.02: Con el Contact Sheet oculto como unico visor no se pide currentViewer().
          stop_all_viewers() acepta los visores ya buscados.
@@ -26,11 +29,15 @@ import hiero.ui
 from LGA_NKS_Shared.LGA_NKS_HostWindows import (
     VIEWER, find_host_windows, is_contact_sheet, open_viewers,
 )
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import timeline_change
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, is_widget_alive
 
 
 # Tope para que el visor activo informe velocidad 0 despues de stop().
 STOP_TIMEOUT = 0.5
+# Cuanto se procesan eventos para que frenen los visores de fondo. Su velocidad no
+# se puede leer: hiero.ui solo da el visor activo. Medido en 17.0v4: 4 a 16 ms.
+BACKGROUND_SETTLE = 0.05
 
 
 def _speed(viewer):
@@ -57,6 +64,18 @@ def _stop_current(viewer, log):
     return True
 
 
+def _settle_background(count, log):
+    """Procesa eventos, sin los del usuario, hasta que los visores de fondo frenen."""
+    started = time.perf_counter()
+    while time.perf_counter() - started < BACKGROUND_SETTLE:
+        QtCore.QCoreApplication.processEvents(
+            QtCore.QEventLoop.ExcludeUserInputEvents, 5
+        )
+        QtCore.QThread.msleep(1)
+    log("StopPlayback: %d visor(es) de fondo frenados, %.0f ms de eventos"
+        % (count, (time.perf_counter() - started) * 1000))
+
+
 def stop_all_viewers(log=None, widgets=None):
     """
     Frena todos los visores. Llamar ANTES de leer el playhead y de cerrar nada.
@@ -66,7 +85,13 @@ def stop_all_viewers(log=None, widgets=None):
     widgets: resultado reciente de find_host_windows(VIEWER), para no buscar de nuevo.
     """
     log = log or (lambda _text: None)
-    stopped = False
+    # Las esperas procesan eventos: que no entre otro cambio ni el vigia de mascara.
+    with timeline_change(log):
+        return _stop_all(log, widgets)
+
+
+def _stop_all(log, widgets):
+    stopped, background = False, 0
     try:
         widgets = find_host_windows(VIEWER) if widgets is None else widgets
 
@@ -92,6 +117,10 @@ def stop_all_viewers(log=None, widgets=None):
             QtCore.QMetaObject.invokeMethod(
                 widget, "stopPlaying", QtCore.Qt.DirectConnection
             )
+            background += 1
+        # Con un solo visor, que es lo comun, no hay nada que esperar.
+        if background:
+            _settle_background(background, log)
     except Exception as exc:
         log("StopPlayback: ERROR %s" % exc)
     return stopped

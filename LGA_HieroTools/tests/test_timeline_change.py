@@ -61,6 +61,17 @@ class FreezeTest(ChangeCase):
         self.assertTrue(self.window.enabled)
         self.assertFalse(self.change.in_progress())
 
+    def test_whoever_froze_the_outer_one_thaws(self):
+        with self.change.timeline_change(freeze=False):
+            with self.change.timeline_change():
+                pass
+            self.assertFalse(self.window.enabled)
+        self.assertTrue(self.window.enabled)
+        self.window.enabled = False  # congelada por otro: sin freeze no se toca
+        with self.change.timeline_change(freeze=False):
+            pass
+        self.assertFalse(self.window.enabled)
+
     def test_a_lost_freeze_is_healed(self):
         self.window.enabled = False
         with self.change.timeline_change():
