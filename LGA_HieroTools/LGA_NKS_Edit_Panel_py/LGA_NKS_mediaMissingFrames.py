@@ -12,7 +12,8 @@ ____________________________________________________________________
          hiero. Los EXR se revisan de a BATCH_FILES por proceso, hasta
          MAX_PROCESSES a la vez; lo que no sale limpio se vuelve a leer
          solo, como antes, y esa lectura decide. Cancelar corta de verdad.
-         Volver a apretar el boton ya no destruye el hilo en marcha.
+         Volver a apretar el boton ya no destruye el hilo en marcha, y al
+         cerrar Nuke Studio se lo corta y se lo espera.
   v1.53: La accion y el menu "Herramientas" se registran una sola vez por
          sesion. El Edit Panel vuelve a ejecutar este archivo en cada click de
          Check Frames y cada click sumaba un menu y una accion a la barra de
@@ -35,6 +36,7 @@ import re
 import subprocess
 import traceback
 import logging
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 # Configurar el logging
@@ -45,12 +47,8 @@ EXRHEADER = os.path.join(os.path.dirname(os.path.dirname(__file__)), 'LGA_NKS_Sh
 MAX_PROCESSES = 4
 BATCH_FILES = 40
 READ_TIMEOUT = 5
-
-
-def run_exrheader(paths):
-    # Sin CREATE_NO_WINDOW, Windows abre una consola por cada proceso
-    return subprocess.run([EXRHEADER] + paths, capture_output=True, text=True, timeout=READ_TIMEOUT,
-                          creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+EXTRA_FILE_TIMEOUT = 0.5  # por cada EXR de mas en el lote
+QUIT_WAIT_MS = 3000
 
 
 def output_is_valid(result):
@@ -87,9 +85,46 @@ class WorkerThread(QtCore.QThread):
         self.clips = clips
         self.exr_cache = {}
         self.cancelled = False
+        self.lock = threading.Lock()
+        self.processes = set()
 
     def cancel(self, *_args):
-        self.cancelled = True
+        # Los procesos matados dan mal, pero run() ya no muestra ese clip
+        with self.lock:
+            self.cancelled = True
+            for process in self.processes:
+                process.kill()
+
+    def on_quit(self):
+        # Qt aborta si destruye la aplicacion con el hilo vivo
+        self.cancel()
+        self.wait(QUIT_WAIT_MS)
+
+    def forget_quit(self):
+        try:
+            QtWidgets.QApplication.instance().aboutToQuit.disconnect(self.on_quit)
+        except Exception:
+            pass
+
+    def run_exrheader(self, paths):
+        """Como subprocess.run(), pero cancel() puede matar el proceso."""
+        # Sin CREATE_NO_WINDOW, Windows abre una consola por cada proceso
+        with subprocess.Popen([EXRHEADER] + paths, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
+            with self.lock:
+                self.processes.add(process)
+                if self.cancelled:
+                    process.kill()
+            try:
+                stdout, stderr = process.communicate(
+                    timeout=READ_TIMEOUT + EXTRA_FILE_TIMEOUT * (len(paths) - 1))
+            except BaseException:
+                process.kill()
+                raise
+            finally:
+                with self.lock:
+                    self.processes.discard(process)
+        return subprocess.CompletedProcess(process.args, process.returncode, stdout, stderr)
 
     def run(self):
         for index, clip in enumerate(self.clips):
@@ -163,7 +198,7 @@ class WorkerThread(QtCore.QThread):
         if self.cancelled:
             return False
         try:
-            result = run_exrheader(paths)
+            result = self.run_exrheader(paths)
             # exrheader corta en el primer archivo que no puede abrir, y abre
             # con "file <ruta>:" lo que imprime de cada uno
             return (output_is_valid(result) and not result.stderr.strip()
@@ -177,7 +212,7 @@ class WorkerThread(QtCore.QThread):
             return self.exr_cache[file_path]
 
         try:
-            result = run_exrheader([file_path])
+            result = self.run_exrheader([file_path])
 
             # Registrar la salida completa para depuracion
             logger.debug(f"Salida de exrheader para {file_path}:\n{result.stdout}")
@@ -252,6 +287,8 @@ class ClipMediaInfo(QtWidgets.QWidget):
                 self.worker.update_progress.connect(self.update_progress)
                 self.worker.update_table.connect(self.update_table)
                 self.worker.finished.connect(self.on_finished)
+                QtWidgets.QApplication.instance().aboutToQuit.connect(self.worker.on_quit)
+                self.worker.finished.connect(self.worker.forget_quit)
                 self.worker.finished.connect(self.worker.deleteLater)
                 self.worker.start()
 

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import types
 import unittest
 from unittest import mock
@@ -185,11 +186,19 @@ class CheckFramesTest(unittest.TestCase):
 
     def rows(self, items, run=fake_exrheader):
         worker = self.worker(items)
-        with mock.patch.object(self.module.subprocess, "run", side_effect=run) as calls:
+        self.calls = []
+        with self.exrheader(run):
             worker.run()
-        self.calls = [call.args[0] for call in calls.call_args_list]
         self.progress = [args[0] for args in worker.update_progress.sent]
         return [args[0] for args in worker.update_table.sent]
+
+    def exrheader(self, run):
+        def call(_worker, paths):
+            command = ["exrheader"] + paths
+            self.calls.append(command)
+            return run(command)
+
+        return mock.patch.object(self.module.WorkerThread, "run_exrheader", call)
 
     def shot(self, names):
         """Un cuadro por clip, para poder nombrar cada archivo."""
@@ -213,7 +222,6 @@ class CheckFramesTest(unittest.TestCase):
         self.assertEqual(sorted(len(call) - 1 for call in self.calls), [20, 40, 40])
 
     def test_missing_and_bad_frames_keep_their_verdict_and_order(self):
-        module = self.module
         bad = {1003: "broken", 1010: "flagged", 1050: "slow", 1090: "broken"}
         missing = {1005, 1060}
         for frame in range(1001, 1101):
@@ -233,7 +241,6 @@ class CheckFramesTest(unittest.TestCase):
         # Lo dudoso lo decide siempre una lectura de a uno.
         alone = {int(call[1].split(".")[-2]) for call in self.calls if len(call) == 2}
         self.assertTrue(set(bad) <= alone)
-        self.assertIs(module.subprocess.run, REAL_RUN)
 
     def test_a_batch_that_skips_a_file_is_not_trusted(self):
         for frame in range(1001, 1004):
@@ -271,7 +278,8 @@ class CheckFramesTest(unittest.TestCase):
         self.shot(["a.1.exr"])
         clip = TrackItem(str(self.folder / "a.%d.exr"), 1, 1)
         worker = self.worker([clip])
-        with mock.patch.object(self.module.subprocess, "run", side_effect=fake_exrheader):
+        self.calls = []
+        with self.exrheader(fake_exrheader):
             thread = threading.Thread(target=worker.run)
             thread.start()
             thread.join(20)
@@ -287,10 +295,11 @@ class CheckFramesTest(unittest.TestCase):
             worker.cancel()
             return fake_exrheader(command, **kwargs)
 
-        with mock.patch.object(self.module.subprocess, "run", side_effect=run) as calls:
+        self.calls = []
+        with self.exrheader(run):
             worker.run()
         self.assertEqual(worker.update_table.sent, [])
-        self.assertLessEqual(calls.call_count, 4)
+        self.assertLessEqual(len(self.calls), 4)
 
     def test_window_does_not_own_the_thread(self):
         module = self.module
@@ -300,8 +309,53 @@ class CheckFramesTest(unittest.TestCase):
         window.load_data()
         self.assertIs(window.worker.qt_parent, module.QtWidgets.QApplication.instance())
         self.assertTrue(window.worker.started)
-        self.assertEqual(window.worker.finished.slots, [window.on_finished, window.worker.deleteLater])
+        self.assertEqual(window.worker.finished.slots, [
+            window.on_finished, window.worker.forget_quit, window.worker.deleteLater])
+        quitting = module.QtWidgets.QApplication.instance().aboutToQuit
+        quitting.connect.assert_called_with(window.worker.on_quit)
+        window.worker.forget_quit()
+        quitting.disconnect.assert_called_with(window.worker.on_quit)
         window.progress.canceled.connect.assert_called_with(window.worker.cancel)
+
+    def test_quit_kills_the_processes_and_waits(self):
+        module, real = self.module, subprocess.Popen
+        for frame in range(1, 200):
+            (self.folder / ("a.%d.exr" % frame)).write_bytes(b"x")
+        worker = self.worker([TrackItem(str(self.folder / "a.%d.exr"), 1, 199)])
+        started = []
+
+        def slow(command, **kwargs):
+            started.append(real([sys.executable, "-c", "import time; time.sleep(20)"], **kwargs))
+            return started[-1]
+
+        thread = threading.Thread(target=worker.run, daemon=True)
+        waits = []
+        worker.wait = lambda ms: waits.append(ms) or thread.join(ms / 1000.0)
+        with mock.patch.object(module.subprocess, "Popen", slow):
+            thread.start()
+            limit = time.monotonic() + 10
+            while len(worker.processes) < module.MAX_PROCESSES and time.monotonic() < limit:
+                time.sleep(0.01)
+            worker.on_quit()
+            alive = thread.is_alive()
+            for process in started:
+                process.kill()
+            thread.join(20)
+        self.assertEqual(waits, [module.QUIT_WAIT_MS])
+        self.assertFalse(alive)
+        self.assertEqual(len(started), module.MAX_PROCESSES)
+        self.assertEqual((worker.processes, worker.update_table.sent), (set(), []))
+
+    def test_time_limit_grows_with_the_batch(self):
+        limits = []
+        process = mock.MagicMock(args=[], returncode=0)
+        process.__enter__.return_value = process
+        process.communicate.side_effect = lambda timeout: limits.append(timeout) or ("", "")
+        worker = self.worker([])
+        with mock.patch.object(self.module.subprocess, "Popen", return_value=process):
+            worker.run_exrheader(["a"])
+            worker.run_exrheader(["a"] * 40)
+        self.assertEqual(limits, [5, 24.5])  # de a uno, el de siempre
 
     @unittest.skipUnless(sys.platform == "win32", "exrheader.exe")
     def test_real_exrheader_gives_the_same_verdicts(self):
@@ -316,7 +370,9 @@ class CheckFramesTest(unittest.TestCase):
                 (self.folder / ("a.%d.exr" % frame)).write_bytes(variants.get(frame, good))
         expected = [frame for frame in range(1, 61) if frame != 5
                     and not verdict_one_by_one(str(self.folder / ("a.%d.exr" % frame)))]
-        row = self.rows([TrackItem(str(self.folder / "a.%d.exr"), 1, 60)], REAL_RUN)[0]
+        worker = self.worker([TrackItem(str(self.folder / "a.%d.exr"), 1, 60)])
+        worker.run()
+        row = worker.update_table.sent[0][0]
         self.assertEqual(row[5], "5")
         self.assertEqual(row[6], ", ".join(map(str, expected)))
         self.assertTrue({3, 7, 9} <= set(expected))

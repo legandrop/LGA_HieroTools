@@ -225,7 +225,7 @@ def procesar_multiples_clips():
 
 Ambos usan `QRunnable` y `QThreadPool` y no bloquean el hilo principal.
 
-- **`LGA_NKS_Edit_Panel_py/LGA_NKS_mediaMissingFrames.py`** - Check Frames: `read_clip()` lee los clips en el hilo principal y `WorkerThread` (un `QThread` hijo de la aplicación, no de la ventana) sólo usa disco y procesos. `check_batches()` revisa de a `BATCH_FILES` EXR por proceso; un lote sólo confirma cuadros sanos y lo dudoso lo decide `is_exr_valid()`, de a uno
+- **`LGA_NKS_Edit_Panel_py/LGA_NKS_mediaMissingFrames.py`** - Check Frames: `read_clip()` lee los clips en el hilo principal y `WorkerThread` (un `QThread` hijo de la aplicación, no de la ventana) sólo usa disco y procesos. `check_batches()` revisa de a `BATCH_FILES` EXR por proceso; un lote sólo confirma cuadros sanos y lo dudoso lo decide `is_exr_valid()`, de a uno. Al cerrar NKS, `on_quit()` (`aboutToQuit`) mata los procesos y espera al hilo hasta `QUIT_WAIT_MS`
 
 ---
 
