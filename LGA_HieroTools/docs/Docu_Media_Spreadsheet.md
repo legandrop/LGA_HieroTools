@@ -116,6 +116,22 @@ de 100 a 51 px sin hacerlo visible.
 Las sondas quedan en `+Building_Blocks/explore_spreadsheet_tabs.py`; el módulo
 runtime ya no vive en Building Blocks.
 
+## Cada tab es de una secuencia
+
+Cerrar un tab se lleva el visor y el timeline de **su** secuencia, no los activos
+(medido en 17.0v4 con dos timelines abiertos). Por eso:
+
+- **El cambio de timeline** los cierra todos: deja abierto sólo el nuevo, a propósito
+  (`CLOSE_ALL_TIMELINES`).
+- **TL Refresh** cierra sólo el del timeline que refresca:
+  `close_for_refresh(only=secuencia)` y `refresh(only_own=True)`.
+
+La API pública tiene `SpreadsheetView.sequence()`, pero no da el objeto de un tab ya
+abierto. Se lo reconoce por el título, que es el nombre de la secuencia, igual que en
+su timeline y su visor. Con un solo timeline abierto no hace falta y se cierran todos.
+Con varios, si hay dos con el mismo nombre (uno por proyecto) o el título no coincide,
+no se cierra ninguno. En NKS 16 el título no está medido.
+
 ## Leer el visor antes de cerrar
 
 Cerrar la planilla se lleva también el visor y el timeline activos (medido en

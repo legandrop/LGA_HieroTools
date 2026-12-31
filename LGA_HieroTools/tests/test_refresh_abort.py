@@ -24,7 +24,7 @@ class AbortTest(base.Case):
         box = types.ModuleType("LGA_NKS_Shared.LGA_NKS_MessageBox")
         box.show_warning = lambda _parent, _title, text: self.warnings.append(text)
         base.sys.modules["LGA_NKS_Shared.LGA_NKS_MessageBox"] = box
-        self.sheets.refresh = lambda sequence=None: self.sheets_back.append(sequence) or 0
+        self.sheets.refresh = lambda sequence=None, only_own=False: self.sheets_back.append(sequence) or 0
         self.active.guid = lambda: "guid-101"
 
         self.wrap = load_wrap()

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.52 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.53 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,8 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.53: Cierra solo el Media Spreadsheet del timeline que se refresca: cerrar el de
+         otro se llevaba ese otro timeline y su viewer.
   v1.52: El viewer y el timeline viejos se cierran los dos o ninguno. Con uno reusado
          se pasaba None en su lugar, que queria decir "cerrar todos los demas".
   v1.51: El viewer y el timeline viejos se cierran solo si se abrio uno nuevo, y nunca
@@ -669,7 +671,8 @@ def _refresh(viewers=None):
         if refresh_module:
             def close_sheets():
                 sheets_touched.append(True)
-                closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
+                closed_sheets = spreadsheet_columns.close_for_refresh(
+                    playback_stopped=True, only=active_seq_before)
                 debug_print(f"Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
 
             try:
@@ -692,7 +695,7 @@ def _refresh(viewers=None):
         if not new_timeline:
             debug_print("⚠️ El timeline no se reabrió: no se cierra nada")
             if sheets_touched:
-                spreadsheet_columns.refresh(active_seq_before)
+                spreadsheet_columns.refresh(active_seq_before, only_own=True)
             return False
 
         start_time = time.time()
@@ -739,7 +742,7 @@ def _refresh(viewers=None):
             find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name, old_timeline_object_name)
 
         # El refresh y sus cierres ya terminaron: el header nuevo queda definitivo.
-        adjusted_sheets = spreadsheet_columns.refresh()
+        adjusted_sheets = spreadsheet_columns.refresh(only_own=True)
         debug_print(f"Media Spreadsheet: vistas ajustadas={adjusted_sheets}")
         debug_print(f"\nTiempo total de operación: {time.time() - start_total:.3f} segundos")
 

@@ -42,6 +42,7 @@ class Widget:
     def __init__(self, world, cls, name="", parent=None, methods=()):
         self.world, self.meta, self.name = world, Meta(cls, methods), name
         self.parent, self.kids, self.alive, self.visible = parent, [], True, True
+        self.title = ""
         if parent:
             parent.kids.append(self)
 
@@ -50,6 +51,9 @@ class Widget:
 
     def objectName(self):
         return self.name
+
+    def windowTitle(self):
+        return self.title
 
     def isVisible(self):
         return self.visible
@@ -132,8 +136,9 @@ class World:
         self.main = Widget(self, "MainWindow", "main")
         self.current = None
 
-    def add_sheet(self):
+    def add_sheet(self, title=""):
         panel = Widget(self, "Foundry::Storm::UI::SpreadsheetView", "sheet", self.main)
+        panel.title = title
         Tree(self, "SpreadsheetTreeView", "", panel)
 
     def closed(self, widget):
@@ -434,7 +439,7 @@ class CallersTest(Case):
         box = types.ModuleType("LGA_NKS_Shared.LGA_NKS_MessageBox")
         box.show_warning = lambda *_a: None  # la apertura falsa no devuelve un timeline
         sys.modules["LGA_NKS_Shared.LGA_NKS_MessageBox"] = box
-        self.sheets.refresh = lambda *_a: 0
+        self.sheets.refresh = lambda *_a, **_k: 0
         wrap.main()
         self.assertIn(("precleanup", [0, 0]), steps)
         self.assert_closed_quiet()
