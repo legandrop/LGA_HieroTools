@@ -47,8 +47,8 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtWidgets,
     QtCore,
     is_widget_alive,
-    iter_live_widgets,
 )
+from LGA_NKS_Shared.LGA_NKS_HostWindows import find_host_windows
 import time
 
 DEBUG = True
@@ -374,9 +374,8 @@ def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name=None, o
             debug_print("No se pudo obtener la instancia de QApplication")
             return False
 
-        # iter_live_widgets saltea los wrappers de widgets que Qt ya destruyo
-        # del lado C++, y evita la llamada a allWidgets() que rompia el heap.
-        all_widgets = list(iter_live_widgets())
+        # Qt filtra por nombre: no se crea un wrapper por cada widget del proceso.
+        all_widgets = find_host_windows()
         old_viewers_found = 0
         old_timelines_found = 0
         old_viewers_closed = 0
@@ -675,236 +674,14 @@ def main():
         # 6. Que la vista restaurada y el viewer nuevo dejen de moverse antes de cerrar
         wait_until_settled(lambda: get_refreshed_view(new_timeline), 0.2, "Vista final")
 
-        # 7. ANALIZAR viewers/timelines para cierre (SIN CERRAR AÚN)
-        debug_print(f"\n--- ANÁLISIS DE VIEWERS/TIMELINES PARA CIERRE ---")
-        debug_print(f"   (Solo análisis - NO se cierra nada aún)")
-
-        try:
-            # Recopilar viewers actuales
-            from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
-            app = QtWidgets.QApplication.instance()
-            if not app:
-                debug_print("❌ No QApplication")
-                return
-
-            # Buscar viewers con metaObject().className()
-            viewers = []
-            # iter_live_widgets saltea los wrappers de widgets ya destruidos.
-            for widget in iter_live_widgets():
-                try:
-                    class_name = widget.metaObject().className() if hasattr(widget, 'metaObject') else ""
-                    if "Foundry::Storm::UI::Viewer" in class_name:
-                        obj_name = widget.objectName() if hasattr(widget, 'objectName') else ""
-                        window_title = widget.windowTitle() if hasattr(widget, 'windowTitle') else ""
-
-                        # Intentar obtener sequence name
-                        seq_name = "Sin secuencia"
-                        try:
-                            if hasattr(widget, 'player') and widget.player():
-                                player = widget.player()
-                                if hasattr(player, 'sequence') and player.sequence():
-                                    seq = player.sequence()
-                                    seq_name = seq.name() if hasattr(seq, 'name') else "Sin nombre"
-                        except:
-                            seq_name = "Error obteniendo secuencia"
-
-                        # Solo incluir viewers con objectName válido
-                        if obj_name and obj_name.strip():
-                            viewers.append({
-                                'widget': widget,
-                                'object_name': obj_name,
-                                'window_title': window_title,
-                                'sequence_name': seq_name,
-                                'id': hex(id(widget))
-                            })
-                except Exception:
-                    continue
-
-            # Eliminar duplicados por objectName
-            unique_viewers = []
-            seen_names = set()
-            for viewer in viewers:
-                obj_name = viewer['object_name']
-                if obj_name not in seen_names:
-                    unique_viewers.append(viewer)
-                    seen_names.add(obj_name)
-
-            viewers = unique_viewers
-
-            # Comparar con currentViewer()
-            current_viewer = hiero.ui.currentViewer()
-            current_obj_name = ""
-            if current_viewer:
-                try:
-                    current_window = current_viewer.window()
-                    if current_window and hasattr(current_window, 'objectName'):
-                        current_obj_name = current_window.objectName()
-                except Exception as e:
-                    debug_print(f"Error obteniendo current objectName: {e}")
-
-            # Recopilar timelines
-            timelines = []
-            # iter_live_widgets saltea los wrappers de widgets ya destruidos.
-            for widget in iter_live_widgets():
-                try:
-                    class_name = widget.metaObject().className() if hasattr(widget, 'metaObject') else ""
-                    if "TimelineEditor" in class_name:
-                        obj_name = widget.objectName() if hasattr(widget, 'objectName') else ""
-                        window_title = widget.windowTitle() if hasattr(widget, 'windowTitle') else ""
-
-                        # Solo incluir timelines con objectName válido
-                        if obj_name and obj_name.strip():
-                            seq_name = "Sin secuencia"
-                            try:
-                                seq = widget.sequence() if hasattr(widget, 'sequence') else None
-                                if seq:
-                                    seq_name = seq.name()
-                            except:
-                                seq_name = "Error obteniendo secuencia"
-
-                            timelines.append({
-                                'widget': widget,
-                                'object_name': obj_name,
-                                'window_title': window_title,
-                                'sequence_name': seq_name,
-                                'id': hex(id(widget))
-                            })
-                except Exception:
-                    continue
-
-            # Eliminar duplicados por objectName
-            unique_timelines = []
-            seen_names = set()
-            for timeline in timelines:
-                obj_name = timeline['object_name']
-                if obj_name not in seen_names:
-                    unique_timelines.append(timeline)
-                    seen_names.add(obj_name)
-
-            timelines = unique_timelines
-
-            # Comparar con getTimelineEditor()
-            active_seq = hiero.ui.activeSequence()
-            current_timeline = hiero.ui.getTimelineEditor(active_seq) if active_seq else None
-            current_timeline_obj_name = ""
-            if current_timeline:
-                try:
-                    current_window = current_timeline.window()
-                    if current_window and hasattr(current_window, 'objectName'):
-                        current_timeline_obj_name = current_window.objectName()
-                except Exception as e:
-                    debug_print(f"Error obteniendo timeline objectName: {e}")
-
-            # MOSTRAR ANÁLISIS DETALLADO
-            debug_print(f"\n🔍 VIEWERS ENCONTRADOS ({len(viewers)}):")
-            for i, viewer in enumerate(viewers, 1):
-                obj_name = viewer.get('object_name', 'N/A')
-                window_title = viewer.get('window_title', '')
-                seq_name = viewer.get('sequence_name', 'N/A')
-
-                display_name = window_title or seq_name or obj_name
-                is_current = (obj_name == current_obj_name and obj_name != "")
-                status = "🎯 ACTIVO" if is_current else "📍 VIEJO"
-
-                debug_print(f"   {i}. {status}: {display_name} (obj: {obj_name}, seq: {seq_name})")
-
-            debug_print(f"\n🔍 TIMELINES ENCONTRADOS ({len(timelines)}):")
-            for i, timeline in enumerate(timelines, 1):
-                obj_name = timeline.get('object_name', 'N/A')
-                window_title = timeline.get('window_title', '')
-                seq_name = timeline.get('sequence_name', 'N/A')
-
-                display_name = window_title or seq_name or obj_name
-                is_current = (obj_name == current_timeline_obj_name and obj_name != "")
-                status = "🎯 ACTIVO" if is_current else "📍 VIEJO"
-
-                debug_print(f"   {i}. {status}: {display_name} (obj: {obj_name}, seq: {seq_name})")
-
-            # RESUMEN EJECUTIVO
-            debug_print(f"\n" + "="*80)
-            debug_print("📋 RESUMEN EJECUTIVO - QUÉ CERRAR")
-            debug_print("="*80)
-
-            if current_viewer:
-                current_window_title = ""
-                try:
-                    current_window = current_viewer.window()
-                    if current_window and hasattr(current_window, 'windowTitle'):
-                        current_window_title = current_window.windowTitle() or ""
-                except:
-                    pass
-                active_display = current_window_title or "Sin título"
-                debug_print(f"🎯 VIEWER ACTIVO: {active_display} (obj: {current_obj_name})")
-            else:
-                debug_print("❌ VIEWER ACTIVO: NO IDENTIFICADO")
-
-            if active_seq:
-                timeline_active_display = active_seq.name() if hasattr(active_seq, 'name') else "Sin nombre"
-                debug_print(f"🎯 TIMELINE ACTIVO: {timeline_active_display} (obj: {current_timeline_obj_name})")
-            else:
-                debug_print("❌ TIMELINE ACTIVO: NO IDENTIFICADO")
-
-            # Viewers a cerrar
-            old_viewers = [v for v in viewers if v.get('object_name', '') != current_obj_name or not v.get('object_name', '').strip()]
-            if old_viewers:
-                debug_print("📍 VIEWERS A CERRAR:")
-                for v in old_viewers:
-                    obj_name = v.get('object_name', '')
-                    window_title = v.get('window_title', '')
-                    seq_name = v.get('sequence_name', 'N/A')
-
-                    # Filtrar Contact Sheet
-                    if 'contactsheet' in obj_name.lower():
-                        debug_print(f"   ⚠️ SALTAR Contact Sheet: {obj_name}")
-                        continue
-
-                    display_name = window_title or seq_name or obj_name
-                    debug_print(f"   📍 {display_name} (obj: {obj_name}, seq: {seq_name})")
-            else:
-                debug_print("✅ NO HAY VIEWERS PARA CERRAR")
-
-            # Timelines a cerrar
-            old_timelines = [t for t in timelines if t.get('object_name', '') != current_timeline_obj_name or not t.get('object_name', '').strip()]
-            if old_timelines:
-                debug_print("📍 TIMELINES A CERRAR:")
-                for t in old_timelines:
-                    obj_name = t.get('object_name', '')
-                    window_title = t.get('window_title', '')
-                    seq_name = t.get('sequence_name', 'N/A')
-
-                    display_name = window_title or seq_name or obj_name
-                    debug_print(f"   📍 {display_name} (obj: {obj_name}, seq: {seq_name})")
-            else:
-                debug_print("✅ NO HAY TIMELINES PARA CERRAR")
-
-            debug_print(f"\n📊 TOTAL: {len(old_viewers)} viewers y {len(old_timelines)} timelines para cerrar")
-            debug_print(f"   ✅ Análisis completado")
-
-            # 8. CERRAR VIEWERS Y TIMELINES VIEJOS SIMULTÁNEAMENTE (EQUILIBRIO)
-            debug_print(f"\n--- ⚖️ CERRANDO VIEWERS + TIMELINES SIMULTÁNEAMENTE ---")
-            debug_print(f"   Para mantener el EQUILIBRIO DELICADO de Hiero")
-
-            if old_viewer_object_name or old_timeline_object_name:
-                debug_print(f"🎯 Cerrando widgets específicos identificados antes del refresh:")
-                debug_print(f"   Viewer: {old_viewer_object_name or 'No identificado'}")
-                debug_print(f"   Timeline: {old_timeline_object_name or 'No identificado'}")
-
-                close_result = find_and_close_old_viewers_and_timelines_safe(
-                    old_viewer_object_name=old_viewer_object_name,
-                    old_timeline_object_name=old_timeline_object_name
-                )
-
-                if close_result:
-                    debug_print(f"✅ Widgets viejos cerrados exitosamente - Equilibrio mantenido")
-                else:
-                    debug_print(f"⚠️ No se pudieron cerrar los widgets viejos")
-            else:
-                debug_print(f"⚠️ No se identificaron widgets viejos específicos, omitiendo cierre automático")
-
-        except Exception as e:
-            debug_print(f"❌ Error en análisis: {e}")
-            import traceback
-            debug_print(traceback.format_exc())
+        # 7. Cerrar JUNTOS el viewer y el timeline viejos: cerrar uno solo crashea Hiero.
+        if old_viewer_object_name or old_timeline_object_name:
+            find_and_close_old_viewers_and_timelines_safe(
+                old_viewer_object_name=old_viewer_object_name,
+                old_timeline_object_name=old_timeline_object_name
+            )
+        else:
+            debug_print("⚠️ No se identificaron widgets viejos específicos, omitiendo cierre automático")
 
         # El refresh y sus cierres ya terminaron: el header nuevo queda definitivo.
         adjusted_sheets = spreadsheet_columns.refresh()
