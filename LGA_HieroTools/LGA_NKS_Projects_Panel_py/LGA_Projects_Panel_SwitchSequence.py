@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.42 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.43 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,10 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.43: El playhead del timeline anterior se lee antes de cerrar el Media Spreadsheet.
+         Ese cierre se lleva el viewer: leerlo despues daba un cuadro invalido y
+         creaba un viewer vacio en cada cambio.
 
   v2.42: Se frena la reproduccion antes de guardar la vista y de cerrar nada.
          Cambiar de timeline reproduciendo congelaba NKS unos 20 segundos.
