@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.99 | Lega
+  LGA_NKS_Flow_Pull v4.00 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.00: Cada shot se lee de la base una sola vez por Pull, aunque tenga varios
+         clips. Se va una variable sin uso que tomaba projects()[0].
   v3.99: enable_or_disable_clips() le pregunta el track al clip, en vez de buscarlo
          en todos los tracks, y solo escribe los clips que cambian.
   v3.98: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
@@ -3932,7 +3934,8 @@ class HieroOperations:
             self._mismatch_tags = {}
             _pull_stats["clips"] = len(selected_clips)
             if selected_clips:
-                project = hiero.core.projects()[0]
+                # (proyecto, shot) -> lo leido de la base. Dura lo que este Pull.
+                shots_read = {}
                 for clip in selected_clips:
                     try:
                         debug_print(f"Procesando clip: {clip.name()}")
@@ -4085,7 +4088,10 @@ class HieroOperations:
                     debug_print(
                         f"Buscando shot en SG: project='{project_name}', shot='{shot_code}'"
                     )
-                    shot = sg_manager.find_shot(project_name, shot_code)
+                    shot_key = (project_name, shot_code)
+                    if shot_key not in shots_read:
+                        shots_read[shot_key] = sg_manager.find_shot(project_name, shot_code)
+                    shot = shots_read[shot_key]
                     if shot:
                         self.shots_found_in_db += 1
                         debug_print(f"Shot encontrado: {shot_code}")

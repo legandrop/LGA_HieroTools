@@ -69,6 +69,10 @@ nueva.
    es lo que mira el disco (~3 ms por clip) y un chequeo propio en `N:` no
    sería más barato.
 
+   Un shot con varios clips (comp, roto, cleanup) se lee de la base una sola vez por Pull
+   (`shots_read` en `process_selected_clips()`); antes cada clip releía el shot entero,
+   con sus tasks, asignados y versiones.
+
    **Qué filas lista (v3.84).** Todos los shots que el Pull procesa, no solo los
    que cambiaron. Hasta v3.83 una fila entraba solo si cambiaba el estado, la
    versión, el CG o si era un review propio, y el filtro no podía mostrar, por
