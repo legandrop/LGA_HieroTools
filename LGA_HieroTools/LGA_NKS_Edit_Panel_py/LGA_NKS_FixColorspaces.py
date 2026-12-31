@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_FixColorspaces v1.28 | Lega
+  LGA_NKS_FixColorspaces v1.29 | Lega
 
   Corrige el color transform de los clips del timeline activo.
 
@@ -60,6 +60,8 @@ ____________________________________________________________________
   adentro de las funciones que los usan: este archivo se puede importar en
   un proceso sin Nuke/Hiero sin que explote y sin que haga nada.
 
+  v1.29: Un clip que ya tiene el transform que se resolvio para otro con la misma
+         regla no vuelve a pedir la lista de OCIO (~0,1 a 0,5 ms por clip).
   v1.28: Ya no crashea NKS al terminar el Flow Pull en un timeline con clips
          zombie. pasar_mxf_a_video_range() recorria las versiones de TODOS los
          BinItems del timeline, y sobre uno huerfano `items()` lee un puntero
@@ -706,6 +708,13 @@ def programar_verificacion(pendientes):
     QtCore.QTimer.singleShot(VERIFICACION_MS, lambda: _verificar_seteos(copia))
 
 
+def _transform_actual(clip):
+    try:
+        return clip.sourceMediaColourTransform()
+    except Exception:
+        return None
+
+
 def aplicar_nombre_a_clip(clip, nombre_real):
     """
     Pone `nombre_real` como color transform del clip, salvo que ya lo tenga.
@@ -717,10 +726,7 @@ def aplicar_nombre_a_clip(clip, nombre_real):
     +Building_Blocks/explore_fixcolor_versions.py). No releer para verificar
     dentro de la misma corrida: siempre daria "no se aplico".
     """
-    try:
-        actual = clip.sourceMediaColourTransform()
-    except Exception:
-        actual = None
+    actual = _transform_actual(clip)
     if actual == nombre_real:
         return "ya_bien", actual
     try:
@@ -877,6 +883,7 @@ def corregir_clips_con_color_management(project_name, cm_config, seq, incluir_ve
     con_respaldo = []
     pendientes = []
     respaldo = ListaTransformsDeRespaldo(seq)
+    resueltos = {}  # regla (o REGLA_VIDEO) -> nombre real ya resuelto en esta corrida
 
     # Clips visibles ya tratados (o en conflicto): la pasada por versiones no los
     # vuelve a tocar.
@@ -915,9 +922,18 @@ def corregir_clips_con_color_management(project_name, cm_config, seq, incluir_ve
             )
             continue
 
-        nombre_real, error, via_respaldo = resolver_nombre_para_clip(
-            clip, wanted_token, respaldo
-        )
+        # La lista de OCIO es del proyecto: si el clip ya tiene lo que dio otro con
+        # la misma regla, pedirsela a el da lo mismo.
+        regla = REGLA_VIDEO if wanted_token == REGLA_VIDEO or _es_video(clip) else wanted_token
+        ya_resuelto = regla in resueltos and _transform_actual(clip) == resueltos[regla]
+        if ya_resuelto:
+            nombre_real, error, via_respaldo = resueltos[regla], None, False
+        else:
+            nombre_real, error, via_respaldo = resolver_nombre_para_clip(
+                clip, wanted_token, respaldo
+            )
+            if nombre_real:
+                resueltos[regla] = nombre_real
         if error is not None:
             sin_transform.append((_nombre_clip_seguro(clip), track_name, wanted_token))
             debug_print(
@@ -972,18 +988,24 @@ def corregir_clips_con_color_management(project_name, cm_config, seq, incluir_ve
                 "no se tocan las demas versiones".format(_nombre_clip_seguro(clip))
             )
             continue
+        nuevos = []
         corregir_versiones_del_bin_item(
             bin_item,
             nombre_real,
             ya_procesados,
             track_name,
             versiones_corregidas,
-            pendientes if via_respaldo else None,
+            nuevos,
             clip_visible=clip,
             wanted_token=cm_config.get(_clasificar_track(track_name, exr_tracks) or ""),
             respaldo=respaldo,
             track_token=_clasificar_track(track_name, exr_tracks),
         )
+        if nuevos and ya_resuelto:
+            # Solo ahora importa si la lista de este clip falla: decide si se verifica.
+            via_respaldo = resolver_nombre_para_clip(clip, wanted_token, respaldo)[2]
+        if via_respaldo:
+            pendientes.extend(nuevos)
 
     _imprimir_resumen_managed(
         project_name,

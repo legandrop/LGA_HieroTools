@@ -198,6 +198,9 @@ Reglas de esa pasada (`corregir_versiones_del_bin_item()`):
   ~1 ms cada una sin cambiar el resultado, y ademas esquiva el fallo de
   `getAvailableOcioColourTransforms()` que tienen algunos clips (ver abajo). Si el clip visible se
   resolvio con la lista de respaldo, sus versiones tambien entran en la verificacion diferida.
+- **La lista de OCIO se pide sólo a los clips que la necesitan** (v1.29). Si el clip visible ya tiene el
+  transform que se resolvió para otro con la misma regla, no se la vuelve a pedir: es la misma en todo
+  el proyecto. Con el timeline ya corregido pasa de una lista por clip a una por regla.
 - **Mismas protecciones que el clip visible.** Si el clip visible esta en conflicto o no resolvio,
   sus versiones no se tocan. Si dos versiones del mismo BinItem estan en tracks con reglas distintas
   (una en un plate y otra en `_comp_`), sus demas versiones no tienen una regla clara y tampoco.
