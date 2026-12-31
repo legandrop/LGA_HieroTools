@@ -169,7 +169,8 @@ class Clock:
 class Case(unittest.TestCase):
     def setUp(self):
         self.world = world = World()
-        self.previous = dict(sys.modules)
+        # Con su propia copia: aunque setUp() corra dos veces, vuelven los modulos reales.
+        self.addCleanup(self.restore_modules, dict(sys.modules))
 
         def module(name, **values):
             mod = types.ModuleType(name)
@@ -225,9 +226,10 @@ class Case(unittest.TestCase):
         self.project = types.SimpleNamespace(
             name=lambda: "PROJA", sequences=lambda: [self.active, self.sequence("105")])
 
-    def tearDown(self):
+    @staticmethod
+    def restore_modules(previous):
         sys.modules.clear()
-        sys.modules.update(self.previous)
+        sys.modules.update(previous)
 
     def sequence(self, name):
         return types.SimpleNamespace(name=lambda: name, project=lambda: self.project)

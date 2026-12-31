@@ -343,13 +343,17 @@ class FocusTest(ChangeCase):
             self.step()
         self.assertEqual((self.results, self.timers), (["error"], []))
 
+    def ends_in(self, active):
+        self.now_active = active
+        self.step()
+        self.focus.assert_not_called()
+        self.assertEqual((self.results, self.timers), (["error"], []))
+
     def test_another_timeline_is_not_touched(self):
-        for active in (None, types.SimpleNamespace(name=lambda: "102", project=lambda: self.project)):
-            self.setUp()
-            self.now_active = active
-            self.step()
-            self.focus.assert_not_called()
-            self.assertEqual((self.results, self.timers), (["error"], []))
+        self.ends_in(types.SimpleNamespace(name=lambda: "102", project=lambda: self.project))
+
+    def test_without_an_active_timeline_nothing_is_touched(self):
+        self.ends_in(None)
 
 
 class OpenProjectTest(ChangeCase):
