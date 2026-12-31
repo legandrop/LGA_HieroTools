@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn v1.14 | Lega
+  LGA_NKS_BurnIn v1.15 | Lega
 
   Registra el soft effect LGA_BurnIn (solo Text2; fondos redondeados
   con la fuente LGA Shapes) en el menu Effects del timeline de NKS. Muestra
@@ -13,6 +13,9 @@ ____________________________________________________________________
   "foundry.timeline.effect." + setData(clase del nodo), via
   hiero.ui.registerAction (patron oficial de custom_soft_effect.py).
 
+  v1.15: Con el viewer cerrado a mano y el timeline abierto, el vigia de mascara
+         tampoco pide currentViewer(). Guarda un viewer abierto y mira si sigue
+         vivo; solo busca otro cuando ese murio, y como mucho cada 2 s.
   v1.14: El vigia de mascara no hace nada mientras la ventana principal esta
          congelada: en medio de un cambio de timeline o de TL Refresh no hay
          viewer, y currentViewer() creaba uno vacio.
@@ -188,6 +191,7 @@ def _on_knob_changed():
 
 _MASK_POLL_MS = 500
 _MASK_ZERO_DEBOUNCE_TICKS = 2
+_VIEWER_SEARCH_S = 2.0
 
 
 def _seq_project_open(seq):
@@ -281,6 +285,29 @@ def _perf_tick():
         pass
 
 
+def _has_open_viewer():
+    """
+    True si hay algun viewer abierto: sin ninguno, currentViewer() crea uno vacio.
+
+    Buscarlos recorre todas las ventanas. Se guarda uno y alcanza con que siga
+    vivo; is_widget_alive() no toca el objeto C++, solo pregunta por el.
+    """
+    import time
+
+    from LGA_NKS_Shared.LGA_NKS_HostWindows import open_viewers
+    from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import is_widget_alive
+
+    if is_widget_alive(_state.get("open_viewer")):
+        return True
+    now = time.monotonic()
+    if now < _state.get("viewer_search_at", 0):
+        return False
+    found = open_viewers()
+    _state["open_viewer"] = found[0] if found else None
+    _state["viewer_search_at"] = 0 if found else now + _VIEWER_SEARCH_S
+    return bool(found)
+
+
 def _mask_tick():
     _perf_tick()
     try:
@@ -305,7 +332,7 @@ def _mask_tick():
         prev_key = _state.get("mask_key")
         prev_seq = prev_key[1] if prev_key is not None else None
         was_transition = bool(_state.get("mask_in_transition", False))
-        viewer = hiero.ui.currentViewer()
+        viewer = hiero.ui.currentViewer() if _has_open_viewer() else None
         if not _viewer_matches_sequence(viewer, seq_key):
             # En transicion (SwitchSequence / cierre): no tocar la mascara ni
             # avanzar el debounce hasta que el viewer vuelva a coincidir.

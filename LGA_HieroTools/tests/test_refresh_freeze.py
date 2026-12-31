@@ -24,16 +24,17 @@ class FreezeTest(base.Case):
         super().setUp()
         self.wrap = load_wrap()
         self.steps = []
+        self.viewer("sequenceviewer.1", current=True)
         self.world.main.setUpdatesEnabled = self.steps.append
         self.world.main.update = lambda: self.steps.append("update")
 
     def test_repaints_only_at_the_end(self):
-        self.wrap._refresh = lambda: self.steps.append("refresh")
+        self.wrap._refresh = lambda _viewers: self.steps.append("refresh")
         self.wrap.main()
         self.assertEqual(self.steps, [False, "refresh", True, "update"])
 
     def test_repaint_comes_back_after_an_error(self):
-        def fail():
+        def fail(_viewers):
             raise ValueError
 
         self.wrap._refresh = fail

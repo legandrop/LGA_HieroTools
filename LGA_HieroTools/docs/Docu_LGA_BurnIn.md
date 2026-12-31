@@ -145,7 +145,9 @@ adentro para quedar en el area visible. Cuenta tambien la mascara al 50%
   filtran transitorios a `0.0` durante cambios de viewer o `SwitchSequence`
   sin impedir apagar la mascara manualmente. Desde v1.14 no hace nada con la
   ventana principal congelada (`updatesEnabled()`): el cambio de timeline y TL
-  Refresh procesan eventos sin viewer, y `currentViewer()` crearia uno vacio.
+  Refresh procesan eventos sin viewer, y `currentViewer()` crearia uno vacio. Desde
+  v1.15 tampoco lo pide si no hay ningun viewer abierto (`_has_open_viewer()`):
+  guarda uno y mira si sigue vivo, sin recorrer las ventanas en cada tick.
 - **Layout**: `Layout.mask_inset(aspect, W, H)` da lo que tapa cada barra
   (3:2 en 3840x2160: 300 px por costado; 2.35:1: 263 px arriba y abajo) y
   `compute(..., inset=)` ubica todo dentro de lo visible. Las franjas de Band
@@ -596,7 +598,7 @@ duena (el pivote se fuerza con el formato del Read).
 
 | Modulo | Import | Funciones clave |
 |---|---|---|
-| `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick` (log de NKS trabado y resumen del render) |
+| `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_has_open_viewer`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick` (log de NKS trabado y resumen del render) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Layout.py` | `import LGA_NKS_BurnIn_Layout` | `line_height` (`CAP_HEIGHT_FS`, `TEXT_DY_FS`), `parse`, `dump`, `active`, `default_state`, `fresh_arrangement`, `move_to`, `move_next_to`, `slot_of`, `visible_fields`, `stack_state`, `set_stack`, `is_default`, `compute`, `mask_inset`, `side_pivot`, `line_height` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_text`, `bi_ok`, `field_geo`, `shape_msg`, `shape_geo`, `shape_message`, `_shapes`, `_frame_state` (con el memo `_fast` / `_FAST_TTL`), `_stream_id` (clave del cache: el cuadro que llega), `viewer_frame` (playhead, para el panel), `_plate_version`, `_res_targets` / `_res_matches` (varias resoluciones), `layout_text`, `mask_inset_px`, `line_height_px`, `_plate_tc_frames` (TC de aPlate), `_clip_colorspace` / `_find_project_clip` (colorspace del clip sin recorrer el bin en cada corte), `invalidate_cache`, `TEXT_FAMILY`, `_measure_text`, `_measure_ink` (tinta, padding parejo), `panel_map_text` / `PM_OFF` / `_check_pm` / `pm_want` (lista `bi_pm` de los fondos TCL), `_font_path`, `_qt_family`, `_digit_template`, `_compute_state`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` (log [Perf]) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `apply_panel_map` (escribe `bi_pm`), `setup`, `schedule_update`, `update_now`, `is_busy`, `apply_layout`, `apply_rotation`, `apply_font`, `nudge`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_perf_update` |

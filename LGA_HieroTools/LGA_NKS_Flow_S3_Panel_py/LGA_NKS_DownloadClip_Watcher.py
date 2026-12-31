@@ -1,8 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_DownloadClip_Watcher v1.05 | Lega
+  LGA_NKS_DownloadClip_Watcher v1.06 | Lega
 
+  v1.06: Durante un cambio de timeline no toca clips: los marcadores quedan en la
+         carpeta y se procesan en el sondeo siguiente.
   v1.05: Encuentra las versiones con y sin vendor en el nombre del render
          (LGA_NKS_VersionScan).
   v1.04: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -618,6 +620,10 @@ if QtCore is not None:
 
         def _on_tick(self):
             try:
+                from LGA_NKS_Shared.LGA_NKS_TimelineChange import window_frozen
+
+                if window_frozen():
+                    return
                 _scan_markers()
             except Exception as e:
                 debug_print(f"Error en tick del watcher: {e}", level="error")

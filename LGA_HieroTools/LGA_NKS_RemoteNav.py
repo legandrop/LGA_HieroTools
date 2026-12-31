@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_RemoteNav v1.01 | Lega
+  LGA_NKS_RemoteNav v1.02 | Lega
 
   Server local que deja a otra app de la maquina (PipeSync) pedirle a
   Hiero/NKS que lleve el timeline a un shot: "Show shot in NukeStudio".
@@ -17,6 +17,8 @@ ____________________________________________________________________
 
   Contrato completo, estados y por que es asi: docs/Docu_RemoteNav.md.
 
+  v1.02: Un pedido que llega durante un cambio de timeline espera a que termine.
+         El cambio procesa eventos, y navegar ahi metia otro cambio adentro.
   v1.01: LGA_HIEROTOOLS_REMOTENAV=0 en el entorno apaga el server en esa
          sesion: no abre el puerto ni pisa el log. Es para las sesiones de
          prueba que corren ocultas: una abierta antes que el NKS de trabajo
@@ -37,7 +39,7 @@ import hiero.core
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, QtNetwork, QtWidgets
 
 SERVER_NAME = "LGA_NKS_RemoteNav"
-SERVER_VERSION = "1.01"
+SERVER_VERSION = "1.02"
 PROTOCOL_VERSION = 1
 
 HOST = "127.0.0.1"
@@ -52,6 +54,8 @@ READ_TIMEOUT_MS = 5000
 # nunca contesta (por ejemplo, el usuario abrio otro proyecto a mano y la
 # post-apertura se quedo con el suyo), se libera el "busy" y se avisa.
 REQUEST_TIMEOUT_MS = 170 * 1000
+# Cada cuanto se vuelve a mirar si termino el cambio de timeline en curso.
+FROZEN_RETRY_MS = 100
 
 # Con este valor en "0" la sesion no atiende pedidos: no abre el puerto ni
 # toca el log, que comparte con las demas sesiones de la maquina.
@@ -303,19 +307,34 @@ class RemoteNavServer(QtCore.QObject):
                 return
             self._finish_request(payload)
 
-        try:
-            from LGA_NKS_Shared import LGA_NKS_ShotNavigation as navigation
+        def _is_current():
+            # Si el watchdog ya libero este pedido, no se mueve el timeline:
+            # un salto tardio pisaria al pedido que haya entrado despues.
+            return bool(self._pending and self._pending[0] == request_id)
 
-            navigation.goto_shot(
-                project, shot, sequence, task,
-                on_result=_on_result,
-                on_progress=_on_progress,
-                # Si el watchdog ya libero este pedido, no se mueve el timeline:
-                # un salto tardio pisaria al pedido que haya entrado despues.
-                is_current=lambda: bool(self._pending and self._pending[0] == request_id),
-            )
-        except Exception:
-            self._finish_request({"status": "error", "detail": traceback.format_exc()})
+        def _navigate(waiting=False):
+            if not _is_current():
+                return
+            try:
+                from LGA_NKS_Shared.LGA_NKS_TimelineChange import window_frozen
+
+                if window_frozen():
+                    if not waiting:
+                        debug_print("goto_shot #{0}: espera a que termine el cambio de timeline".format(request_id))
+                    QtCore.QTimer.singleShot(FROZEN_RETRY_MS, lambda: _navigate(True))
+                    return
+                from LGA_NKS_Shared import LGA_NKS_ShotNavigation as navigation
+
+                navigation.goto_shot(
+                    project, shot, sequence, task,
+                    on_result=_on_result,
+                    on_progress=_on_progress,
+                    is_current=_is_current,
+                )
+            except Exception:
+                self._finish_request({"status": "error", "detail": traceback.format_exc()})
+
+        _navigate()
 
     def _finish_request(self, payload):
         request_id, connection = self._pending

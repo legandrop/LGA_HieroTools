@@ -202,6 +202,8 @@ class Case(unittest.TestCase):
                               SHARED / "LGA_NKS_StopPlayback.py")
         self.stop.time = Clock()
         self.load("LGA_NKS_Shared.LGA_NKS_ViewerColor", SHARED / "LGA_NKS_ViewerColor.py")
+        self.change = self.load("LGA_NKS_Shared.LGA_NKS_TimelineChange",
+                                SHARED / "LGA_NKS_TimelineChange.py")
         self.sheets = self.load("LGA_NKS_Shared.LGA_NKS_MediaSpreadsheetColumns",
                                 SHARED / "LGA_NKS_MediaSpreadsheetColumns.py")
         self.sheets._start_log = self.sheets._log = lambda _text: None

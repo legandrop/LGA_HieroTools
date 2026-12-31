@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.47 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.48 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.48: El congelado pasa a LGA_NKS_TimelineChange: un switch que corre adentro de otro
+         ya no descongela la ventana del de afuera.
 
   v2.47: Sin ningun viewer abierto (proyecto recien cerrado, primera apertura) no se pide
          currentViewer(), que creaba uno vacio justo antes de openInTimeline. En ese caso
@@ -91,6 +94,7 @@ from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import (
 from LGA_NKS_Projects_Panel_py import LGA_NKS_TimelineMemory as timeline_memory
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import timeline_change
 from LGA_NKS_Shared.LGA_NKS_ViewerColor import (
     apply_viewer_color as _apply_viewer_settings,
     get_viewer_color as _get_viewer_state,
@@ -1080,23 +1084,8 @@ def switch_to_sequence_hybrid(target_sequence_name, target_project=None, force_c
     Lo usa la post-apertura de proyecto: Hiero deja activo el timeline guardado
     pero sin top track, sin LUT y con restos del proyecto anterior abiertos.
     """
-    frozen_window = None
-    if FREEZE_UI_DURING_SWITCH:
-        try:
-            frozen_window = hiero.ui.mainWindow()
-            frozen_window.setUpdatesEnabled(False)
-        except Exception:
-            frozen_window = None
-    try:
+    with timeline_change(debug_print, freeze=FREEZE_UI_DURING_SWITCH):
         return _switch_to_sequence_impl(target_sequence_name, target_project, force_cleanup)
-    finally:
-        if frozen_window is not None:
-            try:
-                frozen_window.setUpdatesEnabled(True)
-                frozen_window.update()
-                debug_print("   [Freeze] Repintado reactivado")
-            except Exception as e:
-                debug_print(f"   [Freeze] Error reactivando el repintado: {e}")
 
 
 def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cleanup=False):

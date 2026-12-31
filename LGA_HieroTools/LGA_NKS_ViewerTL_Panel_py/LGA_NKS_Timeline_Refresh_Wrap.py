@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.48 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.49 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,9 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.49: Sin ningun viewer abierto avisa y no toca nada: currentViewer() creaba uno
+         vacio, el timeline no se reabria y se cerraba el que estaba. El congelado
+         pasa a LGA_NKS_TimelineChange.
   v1.48: Las esperas fijas (230 ms) pasan a esperar que la vista se asiente, con el
          mismo tope. Se va el analisis previo al cierre, que solo escribia en el
          log, y la ventana principal no repinta durante el refresh.
@@ -46,12 +49,13 @@ import queue
 from logging.handlers import QueueHandler, QueueListener
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import timeline_change
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtWidgets,
     QtCore,
     is_widget_alive,
 )
-from LGA_NKS_Shared.LGA_NKS_HostWindows import find_host_windows
+from LGA_NKS_Shared.LGA_NKS_HostWindows import find_host_windows, open_viewers
 import time
 
 DEBUG = True
@@ -552,28 +556,30 @@ def main():
     Refresca con el repintado de la ventana principal congelado, igual que el
     cambio de timeline: se ve solo el estado final.
     """
-    window = None
     try:
-        main_window = hiero.ui.mainWindow()
-        main_window.setUpdatesEnabled(False)
-        window = main_window
+        viewers = open_viewers()
     except Exception as e:
-        debug_print(f"No se pudo congelar el repintado: {e}")
-    try:
-        _refresh()
-    finally:
-        if window is not None:
-            window.setUpdatesEnabled(True)
-            window.update()
+        debug_print(f"No se pudieron buscar los viewers: {e}")
+        viewers = None
+    if viewers is not None and not viewers:
+        from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+
+        debug_print("No hay ningún viewer abierto: no se refresca")
+        show_warning(None, "TL Refresh", "There is no viewer open. Open the timeline in a viewer and try again.")
+        return
+    with timeline_change(debug_print):
+        _refresh(viewers)
 
 
-def _refresh():
+def _refresh(viewers=None):
     """
     Función principal que coordina la ejecución de todos los scripts
+
+    viewers: resultado reciente de open_viewers(), para no buscar de nuevo.
     """
     try:
         start_total = time.time()
-        stop_all_viewers(debug_print)
+        stop_all_viewers(debug_print, viewers)
 
         # 1. Limpieza previa del timeline actual
         start_time = time.time()

@@ -137,7 +137,7 @@ class BlankViewerTest(base.Case):
         module._perf_tick = lambda: None
         module._seq_project_open = lambda _seq: True
         module._burnins_of = lambda _seq: []
-        module._viewer_matches_sequence = lambda _viewer, _key: True
+        module._viewer_matches_sequence = lambda viewer, _key: viewer is not None
         self.errors = []
         module._log = self.errors.append
         return module
@@ -171,9 +171,31 @@ class BlankViewerTest(base.Case):
     def test_a_quiet_tick_does_not_search_windows(self):
         self.viewer("sequenceviewer.1", current=True)
         burnin = self.burnin()
+        burnin._mask_tick()
         with mock.patch.object(base.Widget, "findChildren") as search:
-            burnin._mask_tick()
+            for _tick in range(10):
+                burnin._mask_tick()
         search.assert_not_called()
+
+    def test_a_viewer_closed_by_hand_is_not_replaced(self):
+        viewer = self.viewer("sequenceviewer.1", current=True)
+        burnin, searches = self.burnin(), []
+        burnin._mask_tick()
+        viewer.widget.alive = False
+        self.world.main.kids.remove(viewer.widget)
+        self.world.current = None
+        search = self.windows.open_viewers
+        self.windows.open_viewers = lambda: searches.append(1) or search()
+        with mock.patch("time.monotonic", side_effect=[n * 0.5 for n in range(20, 28)]):
+            for _tick in range(8):  # 4 s: una busqueda cada 2
+                burnin._mask_tick()
+        self.assertEqual((self.blank, self.errors, len(searches)), ([], [], 2))
+        self.assertTrue(burnin._state["mask_in_transition"])
+        # otro viewer: la mascara vuelve sola
+        self.viewer("sequenceviewer.2", current=True)
+        with mock.patch("time.monotonic", return_value=100.0):
+            burnin._mask_tick()
+        self.assertEqual(burnin._state["mask_key"][0], 1.5)
 
 
 if __name__ == "__main__":

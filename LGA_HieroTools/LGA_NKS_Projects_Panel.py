@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.66 | Lega
+  LGA_NKS_Projects_Panel v2.67 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,9 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.67: Al cerrar un proyecto los eventos se procesan con la ventana congelada: sin
+         viewer, el vigia de mascara del BurnIn creaba uno vacio. El final de una
+         apertura no descongela un cambio de timeline en curso.
   v2.66: Al crearse no lee los colores: los lee la lista cada vez que se muestra, y
          leerlos antes hacia esperar a ShotSync al abrir Hiero.
   v2.65: Cerrar el proyecto del timeline activo frena antes la reproduccion.
@@ -178,6 +181,7 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, timeline_change
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     get_backend_label,
     get_backend_mode,
@@ -1442,6 +1446,8 @@ class ProjectsPanel(QtWidgets.QWidget):
 
     def end_project_open(self):
         """Levanta el congelado de begin_project_open(). Idempotente."""
+        if in_progress():
+            return  # corrio adentro de un cambio de timeline: descongela ese al terminar
         try:
             window = hiero.ui.mainWindow()
             if not window.updatesEnabled():
@@ -1774,10 +1780,11 @@ class ProjectsPanel(QtWidgets.QWidget):
 
         if scheduled:
             try:
-                QtCore.QCoreApplication.sendPostedEvents(
-                    None, QtCore.QEvent.DeferredDelete
-                )
-                QtCore.QCoreApplication.processEvents()
+                with timeline_change(debug_print):
+                    QtCore.QCoreApplication.sendPostedEvents(
+                        None, QtCore.QEvent.DeferredDelete
+                    )
+                    QtCore.QCoreApplication.processEvents()
             except Exception:
                 pass
             debug_print(
