@@ -203,7 +203,7 @@ Nada pendiente.
 | [LGA_NKS_EXRTrack_Difference.py](../LGA_NKS_Review_Panel_py/LGA_NKS_EXRTrack_Difference.py) | ✅ | ❌ | ❌ | ❌ | Hardcodeado a `TRACK_comp_EXR` |
 | [LGA_NKS_Compare_Versions.py](../LGA_NKS_Review_Panel_py/LGA_NKS_Compare_Versions.py) | ✅ | ❌ | ❌ | ❌ | Hardcodeado a `TRACK_comp_EXR` |
 | [LGA_NKS_Compare_Versions_OFF.py](../LGA_NKS_Review_Panel_py/LGA_NKS_Compare_Versions_OFF.py) | ✅ | ❌ | ❌ | ❌ | Hardcodeado a `TRACK_comp_EXR` |
-| [LGA_NKS_ON_Clips_OFF_v00-Clips.py](../LGA_NKS_ViewerTL_Panel_py/LGA_NKS_ON_Clips_OFF_v00-Clips.py) | ✅ | ✅ | ✅ | ✅ | Identifica por track (`TASK_EXR_TRACKS`/`TASK_REV_TRACKS`, que ya incluyen `_cg_`/`_cgRev_`). EXR: v00/v000 OFF, resto ON. Rev: siempre OFF. Tracks no-task: ON |
+| [LGA_NKS_ON_Clips_OFF_v00-Clips.py](../LGA_NKS_ViewerTL_Panel_py/LGA_NKS_ON_Clips_OFF_v00-Clips.py) | ✅ | ✅ | ✅ | ✅ | Identifica por track (`TASK_EXR_TRACKS`/`TASK_REV_TRACKS`, que ya incluyen `_cg_`/`_cgRev_`). EXR: v00/v000 OFF, resto ON. Rev: siempre OFF. Tracks no-task: ON. Sólo escribe en los clips que cambian, en un único undo |
 
 **El segundo botón ON/OFF (`Ctrl+Shift+D`) sigue el contexto.** En
 [LGA_NKS_ViewerTL_Panel.py](../LGA_NKS_ViewerTL_Panel.py), `_segunda_task()`

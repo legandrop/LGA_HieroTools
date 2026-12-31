@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ON_Clips_OFF_v00-Clips v1.22 | Lega
+  LGA_NKS_ON_Clips_OFF_v00-Clips v1.23 | Lega
 
   Activa todos los clips y desactiva clips v00/v000, contemplando todas las tasks.
 
@@ -12,6 +12,8 @@ ____________________________________________________________________
       SIEMPRE OFF, sin importar el numero de version.
   - Otros tracks (EditRef, aPlate, BurnIn, etc.): ON (comportamiento historico).
 
+  v1.23: Solo escribe en los clips que cambian de estado, y todo el cambio es un
+         unico paso de undo.
   v1.22: Movido de Review al ViewerTL Panel junto con los controles de estado
          de clips; la logica no cambia.
   v1.21: Reescrito para identificar el clip por su track (TASK_EXR_TRACKS / TASK_REV_TRACKS)
@@ -73,6 +75,23 @@ def _get_version_number(item):
         return None
 
 
+def _wanted_state(item):
+    """Estado que le corresponde al clip segun su track: True = ON, False = OFF."""
+    track = item.parentTrack() if hasattr(item, "parentTrack") else None
+    track_name = track.name().lower() if track else ""
+
+    # Tracks Rev de task: SIEMPRE OFF, sin importar la versión
+    if track_name in _REV_TRACKS_LOWER:
+        return False
+
+    # Tracks EXR de task: v00/v000 OFF, resto ON
+    if track_name in _EXR_TRACKS_LOWER:
+        return _get_version_number(item) not in ("00", "000")
+
+    # Otros tracks (no-task): activar (comportamiento histórico)
+    return True
+
+
 def main(force_all_clips=False):
     """
     Activa todos los clips y desactiva clips v00/v000 según el track de cada clip.
@@ -112,37 +131,31 @@ def main(force_all_clips=False):
             debug_print("No hay clips para procesar en la linea de tiempo.")
             return
 
-        for item in selected_items:
-            if isinstance(item, hiero.core.EffectTrackItem):
-                continue
+        changed = 0
+        project = None
+        try:
+            for item in selected_items:
+                if isinstance(item, hiero.core.EffectTrackItem):
+                    continue
 
-            track = item.parentTrack() if hasattr(item, "parentTrack") else None
-            track_name = track.name().lower() if track else ""
+                enabled = _wanted_state(item)
+                if item.isEnabled() == enabled:
+                    continue
 
-            # Tracks Rev de task: SIEMPRE OFF, sin importar la versión
-            if track_name in _REV_TRACKS_LOWER:
-                item.setEnabled(False)
-                debug_print(f"Clip '{item.name()}' (track Rev '{track_name}') desactivado.")
-                continue
-
-            # Tracks EXR de task: v00/v000 OFF, resto ON
-            if track_name in _EXR_TRACKS_LOWER:
-                version_number = _get_version_number(item)
-                if version_number in ("00", "000"):
-                    item.setEnabled(False)
-                    debug_print(
-                        f"Clip '{item.name()}' (track '{track_name}') desactivado (versión v{version_number})."
-                    )
-                else:
-                    item.setEnabled(True)
-                    debug_print(
-                        f"Clip '{item.name()}' (track '{track_name}') activado (versión v{version_number})."
-                    )
-                continue
-
-            # Otros tracks (no-task): activar (comportamiento histórico)
-            item.setEnabled(True)
-            debug_print(f"Clip '{item.name()}' (track '{track_name}') activado (track no-task).")
+                # El undo se abre con el primer cambio: si no cambia nada, no
+                # queda un paso vacio en el historial
+                if changed == 0:
+                    seq_project = seq.project()
+                    if seq_project:
+                        seq_project.beginUndo("ON Clips / OFF v00")
+                        project = seq_project
+                item.setEnabled(enabled)
+                changed += 1
+                debug_print(f"Clip '{item.name()}' -> {'ON' if enabled else 'OFF'}")
+        finally:
+            if project:
+                project.endUndo()
+        debug_print(f"Clips cambiados: {changed}")
 
     except Exception as e:
         debug_print(f"Error durante la operacion: {e}")
