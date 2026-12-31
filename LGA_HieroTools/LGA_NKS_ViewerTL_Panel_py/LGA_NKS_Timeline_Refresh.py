@@ -212,9 +212,13 @@ def get_new_viewer_after_open(old_viewer_object_name):
         debug_print(traceback.format_exc())
     return None
 
-def main():
+def main(before_open=None):
     """
     Reabre la misma secuencia en un nuevo timeline viewer y retorna los objetos nuevos.
+
+    before_open: se llama con el estado ya leido y justo antes de abrir. Cerrar el
+    Media Spreadsheet va ahi: ese cierre se lleva el viewer activo, y leerlo despues
+    daba uno vacio, sin secuencia, y el timeline no se reabria.
     """
     # Obtener el viewer activo
     active_viewer = hiero.ui.currentViewer()
@@ -259,6 +263,8 @@ def main():
     """
 
     debug_print("\n4. Abriendo nueva secuencia...")
+    if before_open:
+        before_open()
     # Abrir la secuencia en un nuevo timeline
     new_timeline = hiero.ui.openInTimeline(active_sequence)
     if not new_timeline:

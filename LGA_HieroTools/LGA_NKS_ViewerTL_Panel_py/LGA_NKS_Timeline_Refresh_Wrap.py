@@ -586,9 +586,11 @@ def main():
         new_timeline = None
         new_viewer = None
         if refresh_module:
-            closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
-            debug_print(f"Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
-            result = refresh_module.main()
+            def close_sheets():
+                closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
+                debug_print(f"Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
+
+            result = refresh_module.main(before_open=close_sheets)
             if result and len(result) >= 2:
                 new_timeline, new_viewer = result[:2]  # Solo necesitamos timeline y viewer nuevos
                 debug_print(f"Timeline nuevo recibido: {hex(id(new_timeline)) if new_timeline else None}")
