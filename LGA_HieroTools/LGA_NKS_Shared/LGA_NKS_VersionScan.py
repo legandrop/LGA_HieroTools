@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_VersionScan v1.01 | Lega
+  LGA_NKS_VersionScan v1.02 | Lega
 
   Busca en disco las versiones de un clip y las suma a su binItem.
 
@@ -18,6 +18,7 @@ ____________________________________________________________________
   La v000 es un clip negro que crea el estudio con su codigo, aunque el shot lo
   haga otro: su vendor no cuenta, y desde ella se llega al que haya.
 
+  v1.02: Escanear ya no deja un paso vacio de undo por cada version agregada.
   v1.01: El vendor de una v000 no cuenta como vendor del shot.
   v1.00: Version inicial.
 
@@ -31,6 +32,7 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
+import contextlib
 import os
 import re
 
@@ -85,18 +87,40 @@ def sibling_names(path):
     ]
 
 
+@contextlib.contextmanager
+def _without_nuke_undo():
+    """Apaga el undo de Nuke. Si otro ya lo habia apagado, lo deja como estaba."""
+    import nuke
+
+    if nuke.Undo.disabled():
+        yield
+        return
+    nuke.Undo.disable()
+    try:
+        yield
+    finally:
+        nuke.Undo.enable()
+
+
 def scan_versions(version):
-    """Como VersionScanner().doScan(version), con y sin vendor en el nombre."""
+    """Como VersionScanner().doScan(version), con y sin vendor en el nombre.
+
+    Cada version que se agrega deja un paso "change <clip>.version", que no deshace
+    nada y queda suelto aunque haya un beginUndo abierto. Por eso el escaneo va con el
+    undo de Nuke apagado. Agregar versiones no se deshace, ni con el undo prendido.
+    Lo que si se deshace (activar una version, colores, tags) va afuera.
+    """
     import hiero.core
 
-    scanner = hiero.core.VersionScanner()
-    found = list(scanner.doScan(version) or [])
-    bin_item = version.parent()
-    for pattern in sibling_names(scanner.getFilename(version)):
-        files = [
-            f
-            for f in scanner.findNewVersionsInPath(pattern)
-            if scanner.filterVersion(bin_item, f)
-        ]
-        found += scanner.insertVersions(bin_item, scanner.sortVersions(files))
-    return found
+    with _without_nuke_undo():
+        scanner = hiero.core.VersionScanner()
+        found = list(scanner.doScan(version) or [])
+        bin_item = version.parent()
+        for pattern in sibling_names(scanner.getFilename(version)):
+            files = [
+                f
+                for f in scanner.findNewVersionsInPath(pattern)
+                if scanner.filterVersion(bin_item, f)
+            ]
+            found += scanner.insertVersions(bin_item, scanner.sortVersions(files))
+        return found

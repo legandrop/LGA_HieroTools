@@ -313,9 +313,11 @@ convencion del repo ("El undo lo maneja el propio script, para no anidar bloques
 `FPT_Hiero(undo=True)`, en `LGA_NKS_Flow_Pull.py`. Anidar dos `beginUndo` fusiona los macros y el Ctrl+Z deja
 de comportarse como uno espera.
 
-Defecto conocido (medido en NKS 17 el 2026-12-31): si el Pull trajo una version nueva, un solo Ctrl+Z
-no vuelve al estado anterior, y queda debajo un paso «change <clip>.version». Falta medir si lo deja el
-escaneo de versiones o `setActiveVersion()`.
+Un Ctrl+Z despues de un Pull devuelve colores, tags, markers, clips prendidos y la version activa. Las
+versiones que el escaneo sumo al bin quedan, con el colorspace del archivo: agregarlas no se deshace nunca,
+pasarlas al del proyecto si. Cada una dejaba ademas un paso
+vacio «change <clip>.version», suelto aunque hubiera un `beginUndo`; por eso `scan_versions()`
+(`LGA_NKS_VersionScan`) escanea con `nuke.Undo` apagado. Medido en NKS 17 el 2026-12-31.
 
 ### Por que el Pull tiene que dispararla
 

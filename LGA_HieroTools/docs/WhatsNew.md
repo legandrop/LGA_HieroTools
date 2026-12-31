@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Después de un `Pull Status` que trae versiones nuevas alcanza con un Ctrl+Z. Antes quedaban pasos vacíos en el medio.
 - [improved] `Fix Zombies` revisa el timeline sin congelar Nuke Studio medio segundo.
 - [improved] Los botones de estado de `Rev Status` ya no congelan Nuke Studio casi un segundo en cada click: el botón muestra `Checking...` mientras consulta la sesión. La ventana de la nota dice la versión en el título.
 - [fixed] `Pull Status` ya no cambia clips de un proyecto que acabás de cerrar: avisa que no hay un timeline abierto.
