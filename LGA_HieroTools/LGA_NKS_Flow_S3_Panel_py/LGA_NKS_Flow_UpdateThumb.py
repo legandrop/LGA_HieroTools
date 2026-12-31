@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_UpdateThumb v1.10 | Lega
+  LGA_NKS_Flow_UpdateThumb v1.11 | Lega
 
   Reemplaza una imagen de un shot existente en Flow (ShotGrid) con un snapshot
   del viewer actual de Hiero. Dos destinos (TARGETS):
@@ -12,6 +12,7 @@ ____________________________________________________________________
     Es otra imagen a proposito: el thumbnail se pisa seguido y el slate frame
     lo elige el coordinador una vez.
 
+  v1.11: No repite carpetas en sys.path en cada click.
   v1.10: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.09: Los textos de la ventana ya no nombran a Flow.
   v1.08: Trabaja con la app que tiene el proyecto del clip.
@@ -127,11 +128,13 @@ TARGETS = {
 
 # shotgun_api3 + utilidades compartidas
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.insert(0, str(shared_dir))
+if str(shared_dir) not in sys.path:
+    sys.path.insert(0, str(shared_dir))
 # El directorio propio del script: necesario porque el panel lo carga via
 # importlib (spec_from_file_location), que no agrega su carpeta a sys.path.
 panel_dir = Path(__file__).parent
-sys.path.insert(0, str(panel_dir))
+if str(panel_dir) not in sys.path:
+    sys.path.insert(0, str(panel_dir))
 try:
     import shotgun_api3  # noqa: E402
 except ImportError:

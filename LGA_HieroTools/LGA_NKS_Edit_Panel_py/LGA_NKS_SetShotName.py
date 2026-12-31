@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_SetShotName v1.01 | Lega
+  LGA_NKS_SetShotName v1.02 | Lega
 
   Script para establecer nombres de shots basado en rutas de archivos.
 
+  v1.02: No repite carpetas en sys.path en cada click.
   v1.01: Usa el proyecto del timeline (LGA_NKS_ActiveProject) y no projects()[0].
 ____________________________________________________________________
 
@@ -27,7 +28,8 @@ def debug_print(*message):
 # Importar utilidades de naming centralizadas
 naming_utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if naming_utils_path.exists():
-    sys.path.insert(0, str(naming_utils_path))
+    if str(naming_utils_path) not in sys.path:
+        sys.path.insert(0, str(naming_utils_path))
     try:
         from LGA_NKS_Flow_NamingUtils import (
             extract_shot_code,

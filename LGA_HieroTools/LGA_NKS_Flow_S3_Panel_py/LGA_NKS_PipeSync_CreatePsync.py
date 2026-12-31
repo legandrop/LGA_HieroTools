@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSync_CreatePsync v1.02 | Lega
+  LGA_NKS_PipeSync_CreatePsync v1.03 | Lega
 
   Genera un archivo .psync portátil con la ruta del shot seleccionado.
   Shift+Click en el panel crea el token en el Desktop listo para compartir.
 
+  v1.03: No repite carpetas en sys.path en cada click.
   v1.02: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.01: la carpeta del shot se detecta con is_shot_folder_name() de
@@ -30,7 +31,8 @@ import re
 
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
 

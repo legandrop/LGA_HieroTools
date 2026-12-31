@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assign_Assignee v1.35 | Lega
+  LGA_NKS_Flow_Assign_Assignee v1.36 | Lega
 
   Asigna un usuario a una tarea en ShotGrid (Flow) a partir del base_name y nombre de usuario
 
+  v1.36: No repite carpetas en sys.path en cada click.
   v1.35: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.34: Los textos de la ventana ya no nombran a Flow.
   v1.33: El usuario de Flow se busca con LGA_NKS_Flow_People: solo vale si el
@@ -76,8 +77,11 @@ QFont = QtGui.QFont
 
 # Agregar la ruta actual al sys.path para importar SecureConfig_Reader
 current_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, current_dir)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared"))
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
+shared_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared")
+if shared_dir not in sys.path:
+    sys.path.insert(0, shared_dir)
 try:
     import shotgun_api3
 except ImportError:

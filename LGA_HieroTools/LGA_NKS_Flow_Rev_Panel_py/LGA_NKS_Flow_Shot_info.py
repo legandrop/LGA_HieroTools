@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Shot_info v2.10 | Lega
+  LGA_NKS_Flow_Shot_info v2.11 | Lega
 
   Imprime informacion del shot y las versiones de la task seleccionada
   (comp, roto o cleanup) en el playhead.
 
+  v2.11: No repite carpetas en sys.path en cada click.
   v2.10: La app sale del clip que se muestra y no del timeline (HieroOperations.load).
   v2.09: En client lee la app que tiene el proyecto del timeline, y los
          adjuntos de las notas se piden a esa misma. Si la app todavia no
@@ -354,7 +355,8 @@ def debug_print(*message, level="info"):
 
 # Importar utilidades de naming desde shareds de dominio Flow
 flow_shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.append(str(flow_shared_dir))
+if str(flow_shared_dir) not in sys.path:
+    sys.path.insert(0, str(flow_shared_dir))
 from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
     extract_project_name,
@@ -367,7 +369,8 @@ utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 HAS_CLIP_UTILS = False
 if utils_path.exists():
     try:
-        sys.path.insert(0, str(utils_path))
+        if str(utils_path) not in sys.path:
+            sys.path.insert(0, str(utils_path))
         from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process, get_selected_clips
         from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
         from LGA_NKS_Shared.LGA_NKS_TaskSelectionDialog import (

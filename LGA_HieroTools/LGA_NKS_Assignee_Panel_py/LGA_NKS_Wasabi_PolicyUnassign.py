@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Wasabi_PolicyUnassign v0.63 | Lega
+  LGA_NKS_Wasabi_PolicyUnassign v0.64 | Lega
 
   Muestra y gestiona shots asignados en políticas IAM de Wasabi
 
+  v0.64: No repite carpetas en sys.path en cada click.
   v0.63: La ventana lleva la fuente del pack (apply_ui_font), al
          armarla y de nuevo al redibujar las tarjetas de shot; sin
          eso salian con la fuente del host.
@@ -53,8 +54,10 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 startup_dir = os.path.dirname(os.path.dirname(__file__))
 flow_shared_dir = os.path.join(startup_dir, "LGA_NKS_Shared")
 
-sys.path.insert(0, current_dir)
-sys.path.insert(0, flow_shared_dir)
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
+if flow_shared_dir not in sys.path:
+    sys.path.insert(0, flow_shared_dir)
 
 import boto3
 from boto3 import Session

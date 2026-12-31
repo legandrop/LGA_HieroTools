@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.00 | Lega
+  LGA_NKS_Flow_Pull v4.01 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.01: No repite carpetas en sys.path en cada click.
   v4.00: Cada shot se lee de la base una sola vez por Pull, aunque tenga varios
          clips. Se va una variable sin uso que tomaba projects()[0].
   v3.99: enable_or_disable_clips() le pregunta el track al clip, en vez de buscarlo
@@ -365,11 +366,11 @@ from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.insert(0, str(shared_dir))
+if str(shared_dir) not in sys.path:
+    sys.path.insert(0, str(shared_dir))
 
 # Importar utilidades de naming desde shareds de dominio Flow
 flow_shared_dir = shared_dir
-sys.path.append(str(flow_shared_dir))
 from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
     extract_project_name,
@@ -384,7 +385,8 @@ from LGA_NKS_Flow_NamingUtils import (
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import (
         TRACK_comp_EXR,
         TRACK_cg_EXR,

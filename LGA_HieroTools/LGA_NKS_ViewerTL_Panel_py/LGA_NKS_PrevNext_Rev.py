@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PrevNext_Rev v1.31 | Lega
+  LGA_NKS_PrevNext_Rev v1.32 | Lega
 
   Busca el clip anterior o siguiente con estado Review Dir, Rev Lega, Rev Sebas, Rev Charly, Rev Juano o Rev Javi
   y ajusta la vista:
@@ -16,6 +16,7 @@ ____________________________________________________________________
   main() devuelve True si efectivamente saltó a un clip, para que el panel
   pueda encadenar acciones solo cuando hubo salto.
 
+  v1.32: No repite carpetas en sys.path en cada click.
   v1.31: Mira la posicion antes que el color y va del clip mas cercano al mas
          lejano: deja de pedir el BinItem y el color de todo el timeline.
   v1.30: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -51,7 +52,8 @@ debug_log_listener = None
 # Importar métodos de selección híbrida
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     try:
         from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
 

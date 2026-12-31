@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Wasabi_PolicyUnassign_CompletedShots v1.06 | Lega
+  LGA_NKS_Wasabi_PolicyUnassign_CompletedShots v1.07 | Lega
 
   Limpia policies de Wasabi para shots ya entregados.
 
+  v1.07: No repite carpetas en sys.path en cada click.
   v1.06: Recorre tambien las policies de desborde de PipeSync
          (`{usuario}_policy_2` ... `_5`) y manda el documento compacto:
          Wasabi corta en 5120 caracteres contando los espacios.
@@ -60,8 +61,10 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 startup_dir = os.path.dirname(os.path.dirname(__file__))
 flow_shared_dir = os.path.join(startup_dir, "LGA_NKS_Shared")
 
-sys.path.insert(0, current_dir)
-sys.path.insert(0, flow_shared_dir)
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
+if flow_shared_dir not in sys.path:
+    sys.path.insert(0, flow_shared_dir)
 
 from boto3 import Session
 from SecureConfig_Reader import get_s3_credentials

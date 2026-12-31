@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CompareVerToEditref v1.21 | Lega
+  LGA_NKS_CompareVerToEditref v1.22 | Lega
 
   Compara los rangos de frames de los clips del track _compRev_ (TRACK_comp_REV) con
   los clips correspondientes del track EditRef para verificar coincidencias.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   Track utilizado:
   - TRACK_comp_REV = "_compRev_": Track que contiene los archivos MOV o MXF con el render de COMP
 
+  v1.22: No repite carpetas en sys.path en cada click.
   v1.21: Encuentra las versiones con y sin vendor en el nombre del render
          (LGA_NKS_VersionScan).
   v1.20: Pasa de la carpeta privada de Edit a la de Review, junto con el
@@ -46,7 +47,8 @@ DEBUG = False
 # Importar utilidades para naming (compatibilidad con ambos formatos)
 naming_utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if naming_utils_path.exists():
-    sys.path.insert(0, str(naming_utils_path))
+    if str(naming_utils_path) not in sys.path:
+        sys.path.insert(0, str(naming_utils_path))
     try:
         from LGA_NKS_Flow_NamingUtils import (
             extract_shot_code,
@@ -66,7 +68,8 @@ else:
 # Importar variables centralizadas para nombres de tracks y métodos de selección híbrida
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     try:
         from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
 

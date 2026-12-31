@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ON_Clips_OFF_v00-Clips v1.23 | Lega
+  LGA_NKS_ON_Clips_OFF_v00-Clips v1.24 | Lega
 
   Activa todos los clips y desactiva clips v00/v000, contemplando todas las tasks.
 
@@ -12,6 +12,7 @@ ____________________________________________________________________
       SIEMPRE OFF, sin importar el numero de version.
   - Otros tracks (EditRef, aPlate, BurnIn, etc.): ON (comportamiento historico).
 
+  v1.24: No repite carpetas en sys.path en cada click.
   v1.23: Solo escribe en los clips que cambian de estado, y todo el cambio es un
          unico paso de undo.
   v1.22: Movido de Review al ViewerTL Panel junto con los controles de estado
@@ -43,7 +44,8 @@ def debug_print(*message):
 # Importar las listas centralizadas de tracks por task
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import TASK_EXR_TRACKS, TASK_REV_TRACKS
 else:
     debug_print("ERROR: No se encontró el módulo LGA_NKS_GetClip, usando defaults")

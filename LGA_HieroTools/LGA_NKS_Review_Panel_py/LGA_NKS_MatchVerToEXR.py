@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_MatchVerToEXR v0.85 | Lega
+  LGA_NKS_MatchVerToEXR v0.86 | Lega
 
   Busca la version actual de los clips del track _comp_ (TRACK_comp_EXR) e
   intenta subir la versión de los clips correspondientes del track _compRev_ (TRACK_comp_REV) a la misma versión.
 
+  v0.86: No repite carpetas en sys.path en cada click.
   v0.85: Encuentra las versiones con y sin vendor en el nombre del render
          (LGA_NKS_VersionScan).
   v0.84: Pasa de la carpeta privada de Edit a la de Review, junto con el
@@ -46,7 +47,8 @@ DEBUG = False
 # Importar utilidades para naming (compatibilidad con ambos formatos)
 naming_utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if naming_utils_path.exists():
-    sys.path.insert(0, str(naming_utils_path))
+    if str(naming_utils_path) not in sys.path:
+        sys.path.insert(0, str(naming_utils_path))
     try:
         from LGA_NKS_Flow_NamingUtils import (
             extract_shot_code,
@@ -68,7 +70,8 @@ else:
 # Importar utilidades para obtener clips y variables centralizadas para nombres de tracks
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     try:
         from LGA_NKS_Shared.LGA_NKS_GetClip import get_clips_to_process
         from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils

@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.69 | Lega
+  LGA_NKS_Flow_CreateShot v1.70 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.70: No repite carpetas en sys.path en cada click.
   v1.69: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.68: Los textos de la ventana ya no nombran a Flow.
   v1.67: resolve_reviewer_ids() busca con LGA_NKS_Flow_People: solo vale si el
@@ -193,14 +194,14 @@ QTimer = QtCore.QTimer
 
 # Agregar la ruta de shotgun_api3 al sys.path
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.insert(0, str(shared_dir))
+if str(shared_dir) not in sys.path:
+    sys.path.insert(0, str(shared_dir))
 try:
     import shotgun_api3
 except ImportError:
     shotgun_api3 = None
 
 # Importar el modulo de configuracion segura
-sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ThumbnailCapture import (
     BurnInTrackError,
@@ -225,7 +226,8 @@ from LGA_NKS_Flow_NamingUtils import (
 from pathlib import Path
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clips_to_process, get_clip_to_process
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
     # La sincronización de DEBUG se hace después de su definición (ver más abajo)
@@ -282,7 +284,8 @@ TASK_ROLE_UI = {
 
 # Importar módulo de creación de carpetas
 folders_path = Path(__file__).parent
-sys.path.insert(0, str(folders_path))
+if str(folders_path) not in sys.path:
+    sys.path.insert(0, str(folders_path))
 from LGA_NKS_Flow_CreateShot_Folders import (
     calculate_shot_base_path,
     create_folders_for_shot_tasks,

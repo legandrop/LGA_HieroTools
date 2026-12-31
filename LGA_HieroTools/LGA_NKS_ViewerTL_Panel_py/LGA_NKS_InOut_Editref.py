@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_InOut_Editref v1.43 | Lega
+  LGA_NKS_InOut_Editref v1.44 | Lega
 
   Establece los puntos In y Out de la secuencia activa
   basándose en el clip más cercano del track "EditRef".
@@ -11,6 +11,7 @@ ____________________________________________________________________
    4. Selecciona el clip, mueve el playhead al inicio y ajusta
       la vista para que se ajuste al clip seleccionado.
 
+  v1.44: No repite carpetas en sys.path en cada click.
   v1.43: Corrige el callback diferido de Zoom to Fit para usar QtCore.QTimer.
   v1.42: Usa módulo centralizado LGA_NKS_GetClip con método híbrido para buscar clips en track EditRef o EditRefClean (playhead primero, luego selección como fallback)
 ____________________________________________________________________
@@ -27,7 +28,8 @@ DEBUG = False
 # Importar métodos de selección híbrida
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     try:
         from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
         find_clip_at_playhead_in_track = clip_utils.find_clip_at_playhead_in_track

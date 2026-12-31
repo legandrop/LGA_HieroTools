@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.32 | Lega
+  LGA_NKS_Flow_Push v4.33 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.33: No repite carpetas en sys.path en cada click.
   v4.32: El tag de XYplorer usa la ruta del clip que se pusheo, leida en el
          hilo principal al empezar. Antes el Worker recorria el timeline con
          la API de Hiero desde su hilo, buscandola por nombre de archivo.
@@ -188,11 +189,11 @@ import ctypes.wintypes
 import threading
 
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.insert(0, str(shared_dir))
+if str(shared_dir) not in sys.path:
+    sys.path.insert(0, str(shared_dir))
 
 # Importar shareds de dominio Flow
 flow_shared_dir = shared_dir
-sys.path.append(str(flow_shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 
 # Importar utilidades de naming
@@ -209,7 +210,8 @@ from LGA_NKS_Flow_NamingUtils import (
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import (
         get_clips_to_process,
         get_selected_clips,

@@ -1,11 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CompareEXR_to_aPlate v1.18 | Lega
+  LGA_NKS_CompareEXR_to_aPlate v1.19 | Lega
 
   Compara los rangos de frames de los clips del track especificado (por defecto _comp_) con
   los clips correspondientes del track aPlate para verificar coincidencias.
 
+  v1.19: No repite carpetas en sys.path en cada click.
   v1.18: Encuentra las versiones con y sin vendor en el nombre del render
          (LGA_NKS_VersionScan).
   v1.17: Pasa de la carpeta privada de Edit a la de Review, junto con el
@@ -55,7 +56,8 @@ def debug_print(*message):
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clips_to_process
 
     # Sincronizar el debug con el módulo utilitario
@@ -68,7 +70,8 @@ else:
 # Importar utilidades para naming (compatibilidad con ambos formatos)
 naming_utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if naming_utils_path.exists():
-    sys.path.insert(0, str(naming_utils_path))
+    if str(naming_utils_path) not in sys.path:
+        sys.path.insert(0, str(naming_utils_path))
     try:
         from LGA_NKS_Flow_NamingUtils import (
             extract_shot_code,

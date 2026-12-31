@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ApplyAMF v0.98 | Lega
+  LGA_NKS_ApplyAMF v0.99 | Lega
 
   Pone y saca los soft effects de color de un shot, siguiendo lo que
   declara el .amf que viene con el shot.
@@ -84,6 +84,7 @@ ____________________________________________________________________
   (ver pick_amf_for_plate). El aviso de 'hay mas de uno de esa extension'
   quedo solo para el plan de respaldo, donde no hay .amf que consultar.
 
+  v0.99: No repite carpetas en sys.path en cada click.
   v0.98: El cartel final tiene jerarquia (_html_cartel, el mismo diseno que
          el de Nuke): cabecera en blanco semibold, cada shot con su nombre
          destacado, cada archivo faltante en tres niveles (rotulo "Missing
@@ -405,7 +406,8 @@ def _volcar_log():
 # lo que un conteo de segmentos no puede saber (naming PROYECTO_SEQ_SHOT_VENDOR).
 _shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if _shared_dir.exists():
-    sys.path.insert(0, str(_shared_dir))
+    if str(_shared_dir) not in sys.path:
+        sys.path.insert(0, str(_shared_dir))
 try:
     from LGA_NKS_Flow_NamingUtils import (
         extract_shot_code_from_path,

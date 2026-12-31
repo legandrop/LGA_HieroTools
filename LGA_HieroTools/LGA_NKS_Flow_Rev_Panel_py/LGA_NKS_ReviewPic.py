@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ReviewPic v1.25 | Lega
+  LGA_NKS_ReviewPic v1.26 | Lega
 
   Crea un snapshot de la imagen actual del viewer y lo guarda en ReviewPic_Cache
   organizando por clips del track EXR de la task activa con numeracion de frames,
@@ -10,6 +10,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.26: No repite carpetas en sys.path en cada click.
   v1.25: Se captura el viewer entero y solo se recorta el negro que lo rodea,
          de cualquier lado (LGA_NKS_ViewerCrop). Antes se recortaba centrado al
          aspect ratio de la secuencia, que con zoom o paneo cortaba imagen o
@@ -58,7 +59,8 @@ def debug_print(*message):
 # Importar utilidades base (sin Qt, seguras en cualquier contexto de carga)
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process
     # Sincronizar el debug con el módulo utilitario
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils

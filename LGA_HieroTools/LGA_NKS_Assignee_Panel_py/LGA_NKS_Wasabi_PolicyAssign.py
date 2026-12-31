@@ -1,7 +1,10 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Wasabi_PolicyAssign v1.03 | Lega
+  LGA_NKS_Wasabi_PolicyAssign v1.04 | Lega
+
+  v1.04
+  - No repite carpetas en sys.path en cada click.
 
   v1.03
   - El documento se manda compacto: Wasabi corta una policy en 5120
@@ -70,8 +73,10 @@ current_dir = os.path.dirname(os.path.abspath(__file__))
 startup_dir = os.path.dirname(os.path.dirname(__file__))
 flow_shared_dir = os.path.join(startup_dir, "LGA_NKS_Shared")
 
-sys.path.insert(0, current_dir)
-sys.path.insert(0, flow_shared_dir)
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
+if flow_shared_dir not in sys.path:
+    sys.path.insert(0, flow_shared_dir)
 
 import boto3
 from boto3 import Session

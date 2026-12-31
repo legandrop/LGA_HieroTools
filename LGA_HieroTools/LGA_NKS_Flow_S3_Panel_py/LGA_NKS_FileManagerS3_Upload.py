@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_FileManagerS3_Upload v1.03 | Lega
+  LGA_NKS_FileManagerS3_Upload v1.04 | Lega
 
   Sube el shot seleccionado a Wasabi S3 usando FileManagerS3 CLI.
   Extrae la ruta del shot tomando las primeras 4 partes: unidad/proyecto/grupo/shot.
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
+  v1.04: No repite carpetas en sys.path en cada click.
   v1.03: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.02: la carpeta del shot se detecta con is_shot_folder_name() de
@@ -31,7 +32,8 @@ import re
 # Agregar ruta del módulo utilitario
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
     from LGA_NKS_Shared.LGA_NKS_FileManagerS3Launcher import (

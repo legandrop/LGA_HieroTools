@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_FileManagerS3_DownloadAmf v1.11 | Lega
+  LGA_NKS_FileManagerS3_DownloadAmf v1.12 | Lega
 
   Descarga desde Wasabi S3 la carpeta _input/Look_Files del shot (los
   .amf/.cdl/.clf/.cube que hacen falta para ver bien los renders de comp).
@@ -16,6 +16,7 @@ ____________________________________________________________________
       autoselecciona el clip bajo el playhead, asi que "uno seleccionado" no
       distingue una eleccion del usuario (ver SELECCION_MINIMA).
 
+  v1.12: No repite carpetas en sys.path en cada click.
   v1.11: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.10: Descarga en tanda. Con dos o mas clips seleccionados baja la
@@ -41,7 +42,8 @@ import re
 # Agregar ruta del módulo utilitario
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process, get_selected_clips
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
     from LGA_NKS_Shared.LGA_NKS_FileManagerS3Launcher import (

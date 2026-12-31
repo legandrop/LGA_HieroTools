@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShowInFlow v1.35 | Lega
+  LGA_NKS_Flow_ShowInFlow v1.36 | Lega
 
   Abre la URL de la task del shot que corresponde al contexto (Comp en studio;
   Comp o, si no existe, CG en client), tomando información del clip en
@@ -10,6 +10,7 @@ ____________________________________________________________________
   Verifica si existe más de un shot con el mismo nombre y te pide que selecciones uno.
   Usa el módulo utilitario LGA_NKS_GetClip para obtener clips.
 
+  v1.36: No repite carpetas en sys.path en cada click.
   v1.35: El limite de 2 hilos va en un pool propio (_thread_pool). Antes se
          lo ponia al pool global de Qt, y Push, Assign, Shot Info, las
          marcas y el refresco de Projects quedaban de a 2 toda la sesion.
@@ -119,14 +120,14 @@ def get_user_config_dir():
 
 # Agregar la ruta de LGA_NKS_Shared al sys.path
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.insert(0, str(shared_dir))
+if str(shared_dir) not in sys.path:
+    sys.path.insert(0, str(shared_dir))
 try:
     import shotgun_api3
 except ImportError:
     shotgun_api3 = None
 
 # --- INICIO: Importar el módulo de configuración segura ---
-sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
@@ -152,7 +153,8 @@ from LGA_NKS_Flow_NamingUtils import (
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clips_to_process
     # Sincronizar el debug con el módulo utilitario
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils

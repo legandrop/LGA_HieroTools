@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_GetClip v1.90 | Lega
+  LGA_NKS_GetClip v1.91 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Assignee_Panel.py
@@ -30,6 +30,7 @@ ____________________________________________________________________
 
   Utilidades para obtener clips del timeline de Hiero/Nuke Studio.
 
+  v1.91: Los avisos ya no agregan a sys.path una carpeta de otra PC.
   v1.90: Borra la copia local del parser de shot names que se usaba si
          fallaba el import de NamingUtils: era codigo muerto, todavia con la
          deteccion de series. El parser vive solo en NamingUtils.
@@ -493,8 +494,6 @@ def get_clip_to_process(track_name=None, prioritize_multiple_selection=False):
                     debug_print(f"Shots diferentes - seleccionado: {selected_shot}, playhead: {playhead_shot}")
                     if _SHOW_WARNINGS:
                         # Importar compatibilidad Qt
-                        import sys
-                        sys.path.insert(0, r"C:\Users\leg4-pc\.nuke\Python\Startup")
                         from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
                         from LGA_NKS_Shared.LGA_NKS_MessageBox import styled_message_box
                         from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color
@@ -570,8 +569,6 @@ def get_clip_to_process(track_name=None, prioritize_multiple_selection=False):
                 debug_print(f"Shots diferentes - seleccionado: {selected_shot}, playhead: {playhead_shot}")
                 if _SHOW_WARNINGS:
                     # Importar el cartel estilado del pack
-                    import sys
-                    sys.path.insert(0, r"C:\Users\leg4-pc\.nuke\Python\Startup")
                     from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
                     show_warning(
                         None,
@@ -599,8 +596,6 @@ def get_clip_to_process(track_name=None, prioritize_multiple_selection=False):
     if not intelligent_selection_applied and len(all_selected_clips) > len(selected_clips_in_track) and _SHOW_WARNINGS:
         clips_in_other_tracks = len(all_selected_clips) - len(selected_clips_in_track)
         # Importar el cartel estilado del pack
-        import sys
-        sys.path.insert(0, r"C:\Users\leg4-pc\.nuke\Python\Startup")
         from LGA_NKS_Shared.LGA_NKS_MessageBox import show_info
         show_info(
             None,

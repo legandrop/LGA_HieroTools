@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Thumbs v1.05 | Lega
+  LGA_NKS_Flow_Thumbs v1.06 | Lega
 
   Crea un snapshot del viewer actual con zoom to fill y lo guarda en <drive>/<proyecto>/Thumbs.
   Organiza por nombre de proyecto extraído del archivo.
@@ -10,6 +10,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.06: No repite carpetas en sys.path en cada click.
   v1.05: El disco de trabajo sale de la app que tiene el proyecto. En client,
          sin AltTPath, es N: y no T:.
   v1.04: Fuera force_viewer_refresh_conservative(): no la llamaba nadie y
@@ -37,7 +38,9 @@ QRect = QtCore.QRect
 QTimer = QtCore.QTimer
 
 # Importar utilidades de naming
-sys.path.append(str(Path(__file__).parent.parent / "LGA_NKS_Shared"))
+shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
+if str(shared_dir) not in sys.path:
+    sys.path.append(str(shared_dir))
 from LGA_NKS_Flow_NamingUtils import (
     extract_shot_code,
     extract_project_name,

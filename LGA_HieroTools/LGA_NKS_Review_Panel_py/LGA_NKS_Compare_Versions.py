@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Compare_Versions v1.23 | Lega
+  LGA_NKS_Compare_Versions v1.24 | Lega
 
   Crea un nuevo track con una version anterior del clip seleccionado
   y pone al track en modo difference
@@ -11,6 +11,7 @@ ____________________________________________________________________
   Colorspaces y el Flow Pull, en LGA_NKS_FixColorspaces), en todas sus
   versiones cargadas.
 
+  v1.24: No repite carpetas en sys.path en cada click.
   v1.23: Encuentra las versiones con y sin vendor en el nombre del render
          (LGA_NKS_VersionScan).
   v1.22: El track COMPARE entra con insert_video_tracks(): los efectos de los
@@ -37,7 +38,8 @@ import traceback
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import TRACK_comp_EXR
 else:
     # Fallback si no se encuentra el módulo

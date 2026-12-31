@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_PipeSync_OpenPath v1.05 | Lega
+  LGA_NKS_PipeSync_OpenPath v1.06 | Lega
 
   Abre la carpeta del shot seleccionado en PipeSync usando CLI (--path).
   Extrae la ruta del shot tomando las primeras 4 partes: unidad/proyecto/grupo/shot.
   Soporta modo desarrollo con variable Desarrollo = True y verificación automática.
 
+  v1.06: No repite carpetas en sys.path en cada click.
   v1.05: En client abre la misma ShotSync que en studio, del otro lado.
          Si es anterior a la 1.12 no la abre y lo dice.
   v1.04: ShotSync se abre con el lado también en `--context`.
@@ -35,7 +36,8 @@ import re
 # Agregar ruta del módulo utilitario
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process
     from LGA_NKS_Shared import LGA_NKS_GetClip as clip_utils
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Clip_DisableEXR v1.34 | Lega
+  LGA_NKS_Clip_DisableEXR v1.35 | Lega
 
   Habilita o deshabilita el clip en el track especificado (por defecto usa TRACK_comp_EXR del módulo LGA_NKS_GetClip).
 
@@ -20,6 +20,7 @@ ____________________________________________________________________
   Modo `enable_rev_fallback=False` (wrappers de otras tasks, ej: roto):
   - Comportamiento original: usa `get_clip_to_process` (playhead con fallback a selección).
 
+  v1.35: No repite carpetas en sys.path en cada click.
   v1.34: Movido de Review al ViewerTL Panel junto con los controles de estado
          de tracks; la logica no cambia.
   v1.33: El debug por consola queda apagado por default.
@@ -54,7 +55,8 @@ def debug_print(*message):
 # Importar utilidades para obtener clips y constantes de tracks
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import (
         get_clip_to_process,
         find_clip_at_playhead_in_track,

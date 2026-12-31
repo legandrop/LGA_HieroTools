@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_ShotPriority v1.08 | Lega
+  LGA_NKS_Flow_ShotPriority v1.09 | Lega
 
   Script para cambiar la prioridad de shots en ShotGrid basado en el clip seleccionado.
   - Si la prioridad es normal (o no existe) → cambia a alta
@@ -11,6 +11,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.09: No repite carpetas en sys.path en cada click.
   v1.08: La red va en PriorityWorker, un solo hilo para todos los shots del
          click: Nuke Studio ya no se congela. Mientras trabaja, otro click
          avisa y no hace nada, porque leeria una prioridad a medio cambiar.
@@ -47,14 +48,14 @@ Signal = QtCore.Signal
 Slot = QtCore.Slot
 
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
-sys.path.insert(0, str(shared_dir))
+if str(shared_dir) not in sys.path:
+    sys.path.insert(0, str(shared_dir))
 try:
     import shotgun_api3
 except ImportError:
     shotgun_api3 = None
 
 # Importar el modulo de configuracion segura
-sys.path.append(str(shared_dir))
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode, is_shotsync_backend
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
@@ -81,7 +82,8 @@ from LGA_NKS_Flow_NamingUtils import (
 # Importar módulo centralizado para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import get_clips_to_process
 
 

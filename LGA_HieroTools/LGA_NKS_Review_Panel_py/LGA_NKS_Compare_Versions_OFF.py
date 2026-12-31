@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Compare_Versions_OFF v1.00 | Lega
+  LGA_NKS_Compare_Versions_OFF v1.01 | Lega
 
   Desactiva la comparación de versiones.
 ____________________________________________________________________
@@ -16,7 +16,8 @@ import sys
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import TRACK_comp_EXR
 else:
     # Fallback si no se encuentra el módulo

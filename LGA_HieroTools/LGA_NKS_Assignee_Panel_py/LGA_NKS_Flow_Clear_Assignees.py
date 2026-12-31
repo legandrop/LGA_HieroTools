@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Clear_Assignees v1.33 | Lega
+  LGA_NKS_Flow_Clear_Assignees v1.34 | Lega
 
   Elimina los asignados de una tarea en ShotGrid (Flow) a partir del base_name
 
+  v1.34: No repite carpetas en sys.path en cada click.
   v1.33: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync. Si entre
          elegir las tasks y borrar cambia el contexto studio | client, no escribe:
          los ids son de otro servidor.
@@ -70,8 +71,11 @@ QFont = QtGui.QFont
 
 # Agregar la ruta actual al sys.path para importar SecureConfig_Reader
 current_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, current_dir)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared"))
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
+shared_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared")
+if shared_dir not in sys.path:
+    sys.path.insert(0, shared_dir)
 try:
     import shotgun_api3
 except ImportError:

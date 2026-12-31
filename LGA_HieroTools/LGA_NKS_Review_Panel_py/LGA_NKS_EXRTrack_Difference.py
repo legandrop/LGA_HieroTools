@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_EXRTrack_Difference v1.10 | Lega
+  LGA_NKS_EXRTrack_Difference v1.11 | Lega
 
   Alterna el modo de mezcla del track TRACK_comp_EXR a "Difference"
 
+  v1.11: No repite carpetas en sys.path en cada click.
   v1.10: Centralización del nombre del track usando TRACK_comp_EXR del módulo LGA_NKS_GetClip
 ____________________________________________________________________
 
@@ -18,7 +19,8 @@ import sys
 # Importar utilidades para obtener clips
 utils_path = Path(__file__).parent.parent / "LGA_NKS_Shared"
 if utils_path.exists():
-    sys.path.insert(0, str(utils_path))
+    if str(utils_path) not in sys.path:
+        sys.path.insert(0, str(utils_path))
     from LGA_NKS_Shared.LGA_NKS_GetClip import TRACK_comp_EXR
 else:
     # Fallback si no se encuentra el módulo

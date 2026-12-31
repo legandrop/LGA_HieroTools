@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Assignee v1.29 | Lega
+  LGA_NKS_Flow_Assignee v1.30 | Lega
 
   Imprime los asignados de una tarea en ShotGrid (Flow) a partir del base_name.
   Se usa desde el panel de assignee de LGA_NKS_Assignee_Panel.py
@@ -9,6 +9,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.30: No repite carpetas en sys.path en cada click.
   v1.29: Los textos de la ventana ya no nombran a Flow.
   v1.28: La ventana lleva la fuente del pack (apply_ui_font), al
          armarla y de nuevo al listar las tasks; sin eso salia con
@@ -59,8 +60,11 @@ QFont = QtGui.QFont
 
 # Agregar la ruta actual al sys.path para importar SecureConfig_Reader
 current_dir = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, current_dir)
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared"))
+if current_dir not in sys.path:
+    sys.path.insert(0, current_dir)
+shared_dir = os.path.join(os.path.dirname(os.path.dirname(__file__)), "LGA_NKS_Shared")
+if shared_dir not in sys.path:
+    sys.path.insert(0, shared_dir)
 try:
     import shotgun_api3
 except ImportError:
