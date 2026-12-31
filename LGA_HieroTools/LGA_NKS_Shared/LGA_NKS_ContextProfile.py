@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ContextProfile v1.06 | Lega
+  LGA_NKS_ContextProfile v1.07 | Lega
 
   Resolver de contexto Studio/Client para LGA_HieroTools: decide qué perfil
   de PipeSync se usa al resolver config.secure y bases locales.
@@ -18,6 +18,8 @@ ____________________________________________________________________
        viaja en el paquete client, donde lo pone el generador de release.
     4. Nada de lo anterior: studio.
 
+  v1.07: Las rutas de los INI se arman una sola vez, y fixed_context() mira el
+         contexto una vez por operacion larga. Un Pull lo consultaba ~3.500 veces.
   v1.06: Studio es siempre ShotSync. Se van la eleccion a mano (LGA_HIEROTOOLS_BACKEND
          y [Backend] del INI, que si quedaron escritos se ignoran), can_choose_backend()
          y la caida a PipeSync. Suma get_server_label(), y PipeSync, que solo queda
@@ -51,7 +53,10 @@ import configparser
 import os
 import stat
 import sys
+import threading
 import time
+import types
+from contextlib import contextmanager
 from pathlib import Path
 
 # Ruta de este modulo, resuelta una sola vez. Resolverla en cada consulta
@@ -66,6 +71,22 @@ _ini_cache = {}
 # guardan la fecha con 2 s de resolucion). Pasado ese tiempo, cualquier
 # escritura nueva cambia la fecha y se nota.
 _INI_SETTLE_SEC = 3.0
+
+# (variable de entorno, carpetas) -> rutas de los INI candidatos.
+_ini_paths_cache = {}
+
+
+def _shared_fixed_context():
+    """El contexto fijo de cada hilo, uno solo para las dos copias de este modulo."""
+    name = "_lga_nks_fixed_context"
+    if name not in sys.modules:
+        state = types.ModuleType(name)
+        state.local = threading.local()
+        sys.modules.setdefault(name, state)
+    return sys.modules[name].local
+
+
+_fixed = _shared_fixed_context()
 
 MODE_STUDIO = "studio"
 MODE_CLIENT = "client"
@@ -175,7 +196,23 @@ def _extract_context_mode_from_parser(parser):
 
 
 def _context_ini_paths():
-    """Rutas de los INI candidatos como texto, en orden de prioridad y sin repetir."""
+    """Rutas de los INI candidatos como texto, en orden de prioridad y sin repetir.
+
+    Se arman una vez: solo dependen de la variable de entorno y de donde esta el
+    pack. Con una ruta relativa en la variable dependen de la carpeta actual, y ahi
+    se arman siempre.
+    """
+    env_path = (os.getenv(ENV_CONTEXT_INI) or "").strip()
+    key = (env_path, _startup_root(), _pack_root())
+    paths = _ini_paths_cache.get(key)
+    if paths is None:
+        paths = tuple(_build_context_ini_paths())
+        if not env_path or os.path.isabs(env_path):
+            _ini_paths_cache[key] = paths
+    return paths
+
+
+def _build_context_ini_paths():
     seen = set()
     for candidate in _candidate_context_paths():
         try:
@@ -225,7 +262,28 @@ def _read_ini(path_text):
     return parser
 
 
+@contextmanager
+def fixed_context():
+    """Mira el contexto al entrar y lo deja fijo en este hilo hasta salir.
+
+    Para una operacion que lo consulta por cada clip. Tambien sirve de decorador. No
+    va alrededor de un dialogo: mientras esta abierto corren los timers de los otros
+    paneles, que verian el contexto viejo si se cambia.
+    """
+    if getattr(_fixed, "mode", None):
+        yield
+        return
+    _fixed.mode = get_context_mode()
+    try:
+        yield
+    finally:
+        _fixed.mode = None
+
+
 def get_context_mode():
+    fixed = getattr(_fixed, "mode", None)
+    if fixed:
+        return fixed
     for path_text in _context_ini_paths():
         parser = _read_ini(path_text)
         if parser is None:

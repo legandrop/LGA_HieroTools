@@ -62,6 +62,12 @@ cosas que no son obvias:
   Panel escanearía la raíz equivocada. Mirando el archivo en cada consulta las
   dos copias ven el cambio en la consulta siguiente.
 
+**Una operación larga usa `fixed_context()`** (v1.07): mira el contexto al entrar y lo deja fijo en
+ese hilo hasta salir. No es una cache por tiempo: al salir se vuelve a mirar el archivo, vale para
+las dos copias del módulo y no afecta a otros hilos. Lo usan las dos etapas del Pull que parsean
+nombres. No va alrededor de un diálogo, porque mientras está abierto corren los timers de los otros
+paneles. Las rutas de los INI también se arman una sola vez, en todas las herramientas.
+
 Tampoco se abre ninguna base para saber el backend de studio: es siempre ShotSync.
 
 ## Qué cambia por contexto
@@ -91,7 +97,7 @@ Tampoco se abre ninguna base para saber el backend de studio: es siempre ShotSyn
   `is_shotsync_backend()`, `get_backend_label()`, `get_server_label()`,
   `shotsync_studio_db_candidates()`, `get_override_ini_path()`,
   `find_context_ini()`,
-  `_read_ini()`, `_context_ini_paths()`, `_has_local_shotsync_db()`.
+  `fixed_context()`, `_read_ini()`, `_context_ini_paths()`, `_has_local_shotsync_db()`.
   Import: `from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode`.
 - `LGA_HieroTools/LGA_NKS_Shared/SecureConfig_Reader.py`:
   `get_flow_credentials()`, `get_flow_login_for_profile()`, `get_shotsync_login()`.

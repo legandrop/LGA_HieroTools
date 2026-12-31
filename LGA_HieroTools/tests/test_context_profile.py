@@ -16,6 +16,7 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -191,6 +192,88 @@ class ContextProfileResolutionTest(unittest.TestCase):
                 )
                 rutas = [Path(p) for p in self.module.shotsync_studio_db_candidates()]
             self.assertIn(Path("Q:/otra/cache/pipesync.db"), rutas[-2:])
+
+
+    # --- Una operacion larga: rutas calculadas una vez y contexto fijo ---
+
+    def _contar_stats(self):
+        original, llamadas = os.stat, []
+
+        def contado(path, *args, **kwargs):
+            if str(path).endswith(".ini"):
+                llamadas.append(path)
+            return original(path, *args, **kwargs)
+
+        parche = mock.patch.object(self.module.os, "stat", contado)
+        parche.start()
+        self.addCleanup(parche.stop)
+        return llamadas
+
+    def test_las_rutas_no_se_vuelven_a_armar(self):
+        with mock.patch.object(
+            self.module, "_candidate_context_paths", wraps=self.module._candidate_context_paths
+        ) as armar:
+            for _ in range(5):
+                self.assertEqual(self.module.get_context_mode(), "studio")
+            self.assertEqual(armar.call_count, 1)
+            otro = self.base / "otro.ini"
+            write_ini(otro, "client")
+            os.environ[ENV_VAR] = str(otro)
+            self.assertEqual(self.module.get_context_mode(), "client")
+            os.environ.pop(ENV_VAR)
+            self.assertEqual(self.module.get_context_mode(), "studio")
+
+    def test_una_ruta_relativa_sigue_a_la_carpeta_actual(self):
+        self.addCleanup(os.chdir, os.getcwd())
+        os.environ[ENV_VAR] = "relativo.ini"
+        os.chdir(str(self.base))
+        self.assertEqual(self.module.get_context_mode(), "studio")
+        write_ini(self.pack / "relativo.ini", "client")
+        os.chdir(str(self.pack))
+        self.assertEqual(self.module.get_context_mode(), "client")
+        os.chdir(str(self.base.parent))
+
+    def test_contexto_fijo_mira_los_ini_una_vez_y_despues_ve_el_cambio(self):
+        write_ini(self.loose_ini, "client")
+        self._envejecer(self.loose_ini)
+        with self.module.fixed_context():
+            llamadas = self._contar_stats()
+            for _ in range(50):
+                self.assertTrue(self.module.is_client_context())
+            self.assertEqual(llamadas, [])
+            write_ini(self.loose_ini, "studio")
+            with self.module.fixed_context():
+                self.assertEqual(self.module.get_context_mode(), "client")
+            self.assertEqual(self.module.get_context_mode(), "client")
+        self.assertEqual(self.module.get_context_mode(), "studio")
+
+    def test_contexto_fijo_se_suelta_con_un_error_y_sirve_de_decorador(self):
+        write_ini(self.loose_ini, "client")
+
+        @self.module.fixed_context()
+        def operacion():
+            write_ini(self.loose_ini, "studio")
+            self.assertEqual(self.module.get_context_mode(), "client")
+            raise ValueError
+
+        for _ in range(2):
+            write_ini(self.loose_ini, "client")
+            self.assertRaises(ValueError, operacion)
+            self.assertEqual(self.module.get_context_mode(), "studio")
+
+    def test_contexto_fijo_vale_para_las_dos_copias_y_no_para_otro_hilo(self):
+        spec = importlib.util.spec_from_file_location("ctx_profile_copy", self.module.__file__)
+        copia = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(copia)
+        write_ini(self.loose_ini, "client")
+        with self.module.fixed_context():
+            write_ini(self.loose_ini, "studio")
+            self.assertEqual(copia.get_context_mode(), "client")
+            visto = []
+            hilo = threading.Thread(target=lambda: visto.append(copia.get_context_mode()))
+            hilo.start()
+            hilo.join()
+            self.assertEqual(visto, ["studio"])
 
 
 if __name__ == "__main__":

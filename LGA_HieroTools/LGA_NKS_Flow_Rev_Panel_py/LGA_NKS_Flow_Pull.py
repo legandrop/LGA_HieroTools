@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.03 | Lega
+  LGA_NKS_Flow_Pull v4.04 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.04: El contexto se mira una vez por etapa (fixed_context), no en cada nombre
+         que se parsea.
   v4.03: Si al terminar el cambio de timeline ya se paso a otro, no toca la
          seleccion, el In/Out ni el playhead.
   v4.02: Un click en una fila durante un cambio de timeline se ignora.
@@ -773,7 +775,11 @@ from LGA_NKS_Shared.LGA_NKS_TaskMismatchDialog import (
 )
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPreflight import validate_pull_preflight
 from LGA_NKS_Shared.LGA_NKS_PipeSyncPaths import get_pipesync_db_path
-from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_backend_label, get_context_mode
+from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
+    fixed_context,
+    get_backend_label,
+    get_context_mode,
+)
 from LGA_NKS_Shared.LGA_NKS_LocalSync import data_note
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
     project_key,
@@ -1958,6 +1964,7 @@ def _resolve_shot_for_keyshot(file_path):
     return project_name, shot_code
 
 
+@fixed_context()
 def pintar_markers_keyshot(stats_db_paths):
     """Reconstruye los markers rojos de keyshot del timeline activo.
 
@@ -3874,6 +3881,7 @@ class HieroOperations:
             f"{cleared} clips limpiados"
         )
 
+    @fixed_context()
     def process_selected_clips(self, table, sg_manager):
         seq = hiero.ui.activeSequence()
         changes_made = False

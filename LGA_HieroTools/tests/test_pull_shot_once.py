@@ -76,6 +76,7 @@ def load():
         "extract_shot_code": lambda base: base.rsplit("_", 1)[0],
         "extract_shot_code_from_path": lambda path, project: "",
         "flush_xyplorer_tags": lambda: None,
+        "fixed_context": lambda: lambda function: function,
     }
     exec(compile(ast.Module(body=body, type_ignores=[]), str(FLOW_PULL), "exec"), ns)
     return ns
