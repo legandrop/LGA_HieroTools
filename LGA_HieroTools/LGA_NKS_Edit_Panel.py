@@ -1,10 +1,11 @@
 """
 ____________________________________________________________________
 
-  LGA_EditToolsPanel v3.21 | Lega
+  LGA_EditToolsPanel v3.22 | Lega
 
   Tools panel for Hiero / Nuke Studio
 
+  v3.22: Clear Tag carga su script una vez por click y no una por clip.
   v3.21: get_active_project() devuelve el proyecto del timeline y no el primero
          abierto.
   v3.20: Nuevo boton Shot Player, debajo de Check Frames, que llama a
@@ -1412,45 +1413,34 @@ class ReconnectMediaWidget(QtWidgets.QWidget):
                 seq = hiero.ui.activeSequence()
                 if seq:
                     te = hiero.ui.getTimelineEditor(seq)
-                    selected_items = te.selection()
-
-                    for item in selected_items:
-                        if not isinstance(
-                            item, hiero.core.EffectTrackItem
-                        ):  # Verificacion de que el clip no sea un efecto
-                            # Importar y ejecutar el script de la subcarpeta para cada clip valido
-                            script_path = os.path.join(
-                                os.path.dirname(__file__),
-                                "LGA_NKS_Shared",
-                                "LGA_NKS_Delete_ClipTags.py",
+                    clips = [
+                        item for item in te.selection()
+                        if not isinstance(item, hiero.core.EffectTrackItem)
+                    ]
+                    module = None
+                    if clips:
+                        # Se carga una vez por click: el script no guarda nada entre clips.
+                        script_path = os.path.join(
+                            os.path.dirname(__file__),
+                            "LGA_NKS_Shared",
+                            "LGA_NKS_Delete_ClipTags.py",
+                        )
+                        try:
+                            spec = importlib.util.spec_from_file_location(
+                                "LGA_H_DeleteClipTags", script_path
                             )
-                            if os.path.exists(script_path):
-                                try:
-                                    spec = importlib.util.spec_from_file_location(
-                                        "LGA_H_DeleteClipTags", script_path
-                                    )
-                                    if spec is not None and isinstance(
-                                        spec.loader,
-                                        importlib.machinery.SourceFileLoader,
-                                    ):  # Añadir isinstance para el linter
-                                        module = importlib.util.module_from_spec(spec)
-                                        spec.loader.exec_module(module)
-                                        module.delete_tags_from_clip(
-                                            item
-                                        )  # Pasar el clip valido como parametro
-                                        # debug_print("Script ejecutado correctamente.")
-                                    else:
-                                        debug_print_b(
-                                            f"No se pudo crear el spec o loader para el script: LGA_H_DeleteClipTags.py"
-                                        )
-                                except Exception as e:
-                                    debug_print_b(
-                                        f"Error al ejecutar el script para el clip {item}: {e}"
-                                    )
-                            else:
-                                debug_print_b(
-                                    f"Script no encontrado en la ruta: {script_path}"
-                                )
+                            module = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(module)
+                        except Exception as e:
+                            module = None
+                            debug_print_b(f"No se pudo cargar {script_path}: {e}")
+                    for item in clips if module is not None else ():
+                        try:
+                            module.delete_tags_from_clip(item)
+                        except Exception as e:
+                            debug_print_b(
+                                f"Error al ejecutar el script para el clip {item}: {e}"
+                            )
         else:
             debug_print("No active project found for Clear Tag.")
 

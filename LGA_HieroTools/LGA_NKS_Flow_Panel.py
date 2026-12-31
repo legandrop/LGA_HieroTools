@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.69 | Lega
+  LGA_NKS_Flow_Panel v2.70 | Lega
 
   Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.70: Clear Tag carga su script una vez por click y no una por clip.
   v2.69: El undo del Pull, de Clear Tag y del color del Push se abre en el proyecto
          del timeline (LGA_NKS_ActiveProject) y no en projects()[0].
   v2.68: Antes del Pull se mira la app de cada proyecto del timeline.
@@ -699,6 +700,8 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
     #### Clear Tag
     def run_clear_tag_script(self):
+        import importlib.util
+
         project = active_project()
         if project:
             project.beginUndo("Run External Script")
@@ -706,44 +709,34 @@ class ColorChangeWidget(QtWidgets.QWidget):
                 seq = hiero.ui.activeSequence()
                 if seq:
                     te = hiero.ui.getTimelineEditor(seq)
-                    selected_items = te.selection()
-
-                    for item in selected_items:
-                        if not isinstance(
-                            item, hiero.core.EffectTrackItem
-                        ):  # Verificacion de que el clip no sea un efecto
-                            # Importar y ejecutar el script de la subcarpeta para cada clip valido
-                            script_path = os.path.join(
-                                os.path.dirname(__file__),
-                                "LGA_NKS_Shared",
-                                "LGA_NKS_Delete_ClipTags.py",
+                    clips = [
+                        item for item in te.selection()
+                        if not isinstance(item, hiero.core.EffectTrackItem)
+                    ]
+                    module = None
+                    if clips:
+                        # Se carga una vez por click: el script no guarda nada entre clips.
+                        script_path = os.path.join(
+                            os.path.dirname(__file__),
+                            "LGA_NKS_Shared",
+                            "LGA_NKS_Delete_ClipTags.py",
+                        )
+                        try:
+                            spec = importlib.util.spec_from_file_location(
+                                "LGA_H_DeleteClipTags", script_path
                             )
-                            if os.path.exists(script_path):
-                                try:
-                                    import importlib.util
-
-                                    spec = importlib.util.spec_from_file_location(
-                                        "LGA_H_DeleteClipTags", script_path
-                                    )
-                                    if spec is not None and spec.loader is not None:
-                                        module = importlib.util.module_from_spec(spec)
-                                        spec.loader.exec_module(module)
-                                        module.delete_tags_from_clip(
-                                            item
-                                        )  # Pasar el clip valido como parametro
-                                        # debug_print("Script ejecutado correctamente.")
-                                    else:
-                                        debug_print(
-                                            f"Script no encontrado o loader no disponible en la ruta: {script_path}"
-                                        )
-                                except Exception as e:
-                                    debug_print(
-                                        f"Error al ejecutar el script para el clip {item}: {e}"
-                                    )
-                            else:
-                                debug_print(
-                                    f"Script no encontrado en la ruta: {script_path}"
-                                )
+                            module = importlib.util.module_from_spec(spec)
+                            spec.loader.exec_module(module)
+                        except Exception as e:
+                            module = None
+                            debug_print(f"No se pudo cargar {script_path}: {e}")
+                    for item in clips if module is not None else ():
+                        try:
+                            module.delete_tags_from_clip(item)
+                        except Exception as e:
+                            debug_print(
+                                f"Error al ejecutar el script para el clip {item}: {e}"
+                            )
             finally:
                 project.endUndo()
 
