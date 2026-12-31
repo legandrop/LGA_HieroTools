@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CheckProjectVersions v1.84 | Lega
+  LGA_NKS_CheckProjectVersions v1.85 | Lega
 
   Chequea versiones de todos los proyectos abiertos en Hiero
 
+  v1.85: "Cerrar version actual y abrir la nueva" usa el Update del Projects Panel, que
+         pregunta si hay cambios sin guardar. Antes los descartaba.
   v1.84: buscar_ventana_existente deja de barrer QApplication.allWidgets() a pelo:
          esa lista trae wrappers de widgets ya destruidos del lado C++ y leerles
          el barrido corrompia el heap
@@ -590,46 +592,19 @@ class ProyectosAbertosDialog(QtWidgets.QMainWindow):
             debug_print(f"Error: No se puede encontrar el archivo {ruta_nueva_version}", level="error")
             return
 
-        try:
-            # Paso 1: Cerrar el proyecto actual
-            debug_print(f"Cerrando proyecto actual: {proyecto_actual.name()}")
-            debug_print(f"Cerrando proyecto: {proyecto_actual.name()}")
+        from LGA_NKS_Shared.LGA_NKS_ShotNavigation import _projects_panel_instance
 
-            # Cerrar el proyecto usando el método close()
-            proyecto_actual.close()
-
-            # Paso 2: Abrir el proyecto de la nueva versión
-            debug_print(f"Abriendo nueva versión: {ruta_nueva_version}")
-            debug_print(f"Abriendo nueva versión: {os.path.basename(ruta_nueva_version)}")
-
-            nuevo_proyecto = hiero.core.openProject(ruta_nueva_version)
-
-            if nuevo_proyecto:
-                debug_print(
-                    f"Proyecto actualizado exitosamente a: {os.path.basename(ruta_nueva_version)}"
-                )
-                debug_print(f"Nuevo proyecto cargado: {nuevo_proyecto.name()}")
-
-                # Cerrar la ventana después de la operación exitosa
-                self.close()
-            else:
-                debug_print(f"Error al abrir el proyecto: {ruta_nueva_version}", level="error")
-                # Si no se pudo abrir la nueva versión, intentar reabrir la original
-                try:
-                    debug_print("Intentando reabrir el proyecto original...")
-                    hiero.core.openProject(proyecto_data["ruta_actual"])
-                except Exception as restore_e:
-                    debug_print(f"Error al restaurar proyecto original: {str(restore_e)}", level="error")
-
-        except Exception as e:
-            debug_print(f"Error durante el proceso de cambio de versión: {str(e)}", level="error")
-            debug_print(f"Excepción al cambiar versión: {str(e)}")
-            # Intentar reabrir el proyecto original si algo salió mal
-            try:
-                debug_print("Intentando reabrir el proyecto original debido al error...")
-                hiero.core.openProject(proyecto_data["ruta_actual"])
-            except Exception as restore_e:
-                debug_print(f"Error al restaurar proyecto original: {str(restore_e)}", level="error")
+        panel = _projects_panel_instance()
+        if panel is None:
+            debug_print("El Projects Panel no está abierto: no se cierra el proyecto", level="error")
+            return
+        if panel.on_update_project_click({
+            "proyecto_abierto": proyecto_actual,
+            "ruta_version_nueva": ruta_nueva_version,
+            "ruta_version_actual": proyecto_data["ruta_actual"],
+            "version_nueva": extraer_version(ruta_nueva_version),
+        }):
+            self.close()
 
     def deshabilitar_temporizador_ui(self):
         """Deshabilita el temporizador y actualiza el label."""

@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] El botón `Update` del Projects Panel ya no descarta los cambios sin guardar: pregunta antes de abrir la versión nueva.
 - [fixed] `TL | Refresh` ya no puede cerrar otro viewer o timeline que tengas abierto.
 - [fixed] `TL | Refresh` conserva el zoom, los canales, el modo de play, el salto de cuadros, el proxy, el aviso de exposición y la comparación A/B del viewer.
 - [fixed] Cambiar de timeline, o usar `TL | Refresh`, con otro viewer reproduciendo de fondo ya no tarda 11 segundos.

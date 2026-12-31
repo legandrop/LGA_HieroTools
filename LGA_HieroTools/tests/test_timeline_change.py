@@ -278,7 +278,7 @@ class PanelTest(ChangeCase):
             click(panel, info)
             core.openProject.assert_called_once()
             core.openProject.reset_mock()
-        current.close.assert_called_once()
+        current.close.assert_not_called()  # lo cierra el panel, que pregunta
 
 
 class FocusTest(ChangeCase):

@@ -3,10 +3,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ProjectHandler v1.12 | Lega
+  LGA_NKS_ProjectHandler v1.13 | Lega
 
   Gestor de manejo de proyectos para el panel de proyectos LGA.
 
+  v1.13: Update ya no descarta cambios sin guardar: cierra con close_project() del
+         panel, que pregunta. Si no se cerro no abre nada, y si la version nueva no
+         abre, reabre la que estaba y avisa.
   v1.12: Abrir o actualizar un proyecto durante un cambio de timeline se ignora: el
          update cierra el proyecto que puede tener la secuencia que se esta abriendo.
   v1.11: El contador de abajo pasa por set_info_text() del panel, que mientras
@@ -299,72 +302,64 @@ class ProjectHandler:
 
     @staticmethod
     def on_update_project_click(panel, newer_version_info):
-        """Manejar el click en el botón de update para actualizar proyecto a versión más nueva"""
+        """
+        Boton Update: cierra la version abierta y abre la mas nueva. True si quedo abierta.
+
+        El cierre es el de la x (close_project): pregunta si hay cambios sin guardar.
+        Si se cancela o no se pudo guardar, no se cierra ni se abre nada.
+        """
         if in_progress():
             debug_print("[Update] Hay un cambio de timeline en curso: se ignora")
-            return
+            return False
         proyecto_actual = newer_version_info.get("proyecto_abierto")
-        ruta_nueva_version = newer_version_info.get("ruta_version_nueva")
-        version_actual = newer_version_info.get("version_actual")
+        ruta_nueva = newer_version_info.get("ruta_version_nueva")
         version_nueva = newer_version_info.get("version_nueva")
+        try:
+            # La del proyecto y no la del escaneo, que puede ser de antes de un Save As.
+            ruta_original = proyecto_actual.path() or newer_version_info.get("ruta_version_actual", "")
+        except Exception as e:
+            debug_print(f"[Update] Proyecto invalido: {e}")
+            panel.start_scan()
+            return False
+        debug_print(f"🔄 [Update] {ruta_original} -> {ruta_nueva}")
 
-        debug_print(f"🔄 Click en botón update: {proyecto_actual.name()}")
-        debug_print(f"   📊 Versión actual: {version_actual}")
-        debug_print(f"   🎯 Nueva versión: {version_nueva}")
-        debug_print(f"   📁 Ruta nueva: {ruta_nueva_version}")
-
-        # Verificar que la ruta de la nueva versión existe
-        import os
-        if not os.path.exists(ruta_nueva_version):
+        if not os.path.exists(ruta_nueva):
             show_warning(
                 panel,
                 "Error",
-                f"No se puede encontrar el archivo de la nueva versión:\n{ruta_nueva_version}"
+                f"No se puede encontrar el archivo de la nueva versión:\n{ruta_nueva}"
             )
-            return
+            return False
+
+        if not panel.close_project(proyecto_actual, opening=version_nueva or os.path.basename(ruta_nueva)):
+            debug_print("[Update] El proyecto no se cerro: no se abre la version nueva")
+            return False
+
+        def abrir(ruta):
+            try:
+                return hiero.core.openProject(ruta) if ruta else None
+            except Exception as e:
+                debug_print(f"❌ [Update] No se pudo abrir {ruta}: {e}")
+                return None
+
+        # Sin timeline ni viewer a la vista hasta que termine la post-apertura.
+        panel.begin_project_open()
+        nuevo = abrir(ruta_nueva)
+        abierto = nuevo or abrir(ruta_original)
+
+        def avisar():
+            if nuevo:
+                return
+            original = os.path.basename(ruta_original)
+            final = f"{original} is open again." if abierto else f"{original} couldn't be reopened either."
+            show_warning(panel, "Update project", f"Couldn't open {os.path.basename(ruta_nueva)}.\n{final}")
 
         try:
-            # Paso 1: Cerrar el proyecto actual
-            debug_print(f"📂 Cerrando proyecto actual: {proyecto_actual.name()}")
-            print(f"Cerrando proyecto: {proyecto_actual.name()}")
-
-            # Cerrar el proyecto usando el método close()
-            proyecto_actual.close()
-
-            # Paso 2: Abrir el proyecto de la nueva versión
-            debug_print(f"📂 Abriendo nueva versión: {ruta_nueva_version}")
-            print(f"Abriendo nueva versión: {os.path.basename(ruta_nueva_version)}")
-
-            nuevo_proyecto = hiero.core.openProject(ruta_nueva_version)
-
-            if nuevo_proyecto:
-                print(
-                    f"Proyecto actualizado exitosamente a: {os.path.basename(ruta_nueva_version)}"
-                )
-                debug_print(f"✅ Nuevo proyecto cargado: {nuevo_proyecto.name()}")
-
-                # Iniciar re-escaneo automático para actualizar la UI
-                panel.start_scan()
-                # La version nueva vuelve al ultimo timeline usado en el proyecto
-                if hasattr(panel, "after_project_open"):
-                    panel.after_project_open(nuevo_proyecto)
-            else:
-                print(f"Error al abrir el proyecto: {ruta_nueva_version}")
-                # Si no se pudo abrir la nueva versión, intentar reabrir la original
-                try:
-                    print("Intentando reabrir el proyecto original...")
-                    hiero.core.openProject(newer_version_info.get("ruta_version_actual", ""))
-                except Exception as restore_e:
-                    print(f"Error al restaurar proyecto original: {str(restore_e)}")
-
+            panel.start_scan()
+            # Sin proyecto solo levanta el congelado. El aviso va despues: es modal.
+            panel.after_project_open(abierto or None, on_done=avisar)
         except Exception as e:
-            print(f"Error durante el proceso de cambio de versión: {str(e)}")
-            debug_print(f"❌ Excepción al cambiar versión: {str(e)}")
-            # Intentar reabrir el proyecto original si algo salió mal
-            try:
-                print("Intentando reabrir el proyecto original debido al error...")
-                ruta_original = newer_version_info.get("ruta_version_actual", "")
-                if ruta_original:
-                    hiero.core.openProject(ruta_original)
-            except Exception as restore_e:
-                print(f"Error al restaurar proyecto original: {str(restore_e)}")
+            debug_print(f"❌ [Update] Fallo la post-apertura: {e}")
+            panel.end_project_open()
+            avisar()
+        return bool(nuevo)

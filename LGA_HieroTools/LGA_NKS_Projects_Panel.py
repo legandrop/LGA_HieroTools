@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.68 | Lega
+  LGA_NKS_Projects_Panel v2.69 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.69: Update cierra el proyecto con close_project(), que pregunta si hay cambios sin
+         guardar: los descartaba en silencio.
   v2.68: Durante un cambio de timeline no se cierra un proyecto, y el final de una
          apertura espera a que termine, con tope.
   v2.67: Al cerrar un proyecto los eventos se procesan con la ventana congelada: sin
@@ -1563,9 +1565,12 @@ class ProjectsPanel(QtWidgets.QWidget):
         else:
             self.collapsed_projects.discard(nombre_base)
 
-    def close_project(self, project):
+    def close_project(self, project, opening=""):
         """
-        Cierra un proyecto desde la x del panel.
+        Cierra un proyecto desde la x del panel o desde Update. True si lo cerro.
+
+        opening: la version que se abre despues (Update). Lo dice la pregunta, y no
+        se va a otro proyecto ni se escanea: de eso se ocupa la apertura.
 
         project.close() desde Python NO pregunta ni guarda: descarta los cambios
         en silencio (medido con explore_project_close). Por eso se pregunta aca,
@@ -1573,14 +1578,14 @@ class ProjectsPanel(QtWidgets.QWidget):
         """
         if in_progress():
             debug_print("[Cerrar] Hay un cambio de timeline en curso: se ignora")
-            return
+            return False
         try:
             proj_guid = project.guid() if hasattr(project, "guid") else None
         except Exception:
             proj_guid = None
         close_key = proj_guid if proj_guid is not None else id(project)
         if close_key in self._closing_project_keys:
-            return
+            return False
         self._closing_project_keys.add(close_key)
 
         try:
@@ -1588,7 +1593,7 @@ class ProjectsPanel(QtWidgets.QWidget):
                 name, path = project.name(), project.path()
             except Exception as e:
                 debug_print(f"[Cerrar] Proyecto invalido: {e}")
-                return
+                return False
 
             modified = None
             try:
@@ -1598,21 +1603,23 @@ class ProjectsPanel(QtWidgets.QWidget):
             debug_print(f"[Cerrar] {name}: modifiedSinceLastSave={modified}")
 
             if modified is not False:
+                then = f"closing it and opening {opening}" if opening else "closing"
                 text = (
-                    f"{name} has unsaved changes. Save them before closing?"
+                    f"{name} has unsaved changes. Save them before {then}?"
                     if modified
-                    else f"Couldn't check if {name} has unsaved changes. Save before closing?"
+                    else f"Couldn't check if {name} has unsaved changes. Save before {then}?"
                 )
-                answer = ask_save_discard_cancel(self, "Close project", text)
+                answer = ask_save_discard_cancel(
+                    self, "Update project" if opening else "Close project", text)
                 debug_print(f"[Cerrar] Respuesta: {answer}")
                 if answer == "cancel":
-                    return
+                    return False
                 if answer == "save":
                     try:
                         project.save()
                     except Exception as e:
                         show_warning(self, "Close project", f"Couldn't save {name}:\n{e}")
-                        return
+                        return False
 
             try:
                 open_projects = list(hiero.core.projects())
@@ -1624,7 +1631,7 @@ class ProjectsPanel(QtWidgets.QWidget):
             )
             if open_projects and not still_open:
                 debug_print(f"[Cerrar] {name} ya fue cerrado durante el dialogo")
-                return
+                return False
 
             try:
                 active = hiero.ui.activeSequence()
@@ -1644,7 +1651,7 @@ class ProjectsPanel(QtWidgets.QWidget):
 
             has_other_open = self._has_other_open_project_target(project)
             has_other_panel_target = (
-                self._has_other_open_project_in_panel(path) if was_active else False
+                self._has_other_open_project_in_panel(path) if was_active and not opening else False
             )
             if not (was_active and has_other_panel_target):
                 self._cleanup_project_ui_before_close(
@@ -1655,12 +1662,14 @@ class ProjectsPanel(QtWidgets.QWidget):
                 project.close()
             except Exception as e:
                 show_warning(self, "Close project", f"Couldn't close {name}:\n{e}")
-                return
+                return False
             debug_print(f"[Cerrar] {name} cerrado | era el del timeline activo: {was_active}")
 
             if was_active and has_other_panel_target:
                 self._go_to_other_open_project(path)
-            self.start_scan()
+            if not opening:
+                self.start_scan()
+            return True
         finally:
             self._closing_project_keys.discard(close_key)
 
@@ -2444,7 +2453,7 @@ class ProjectsPanel(QtWidgets.QWidget):
 
     def on_update_project_click(self, newer_version_info):
         """Manejar el click en el botón de update para actualizar proyecto a versión más nueva"""
-        ProjectHandler.on_update_project_click(self, newer_version_info)
+        return ProjectHandler.on_update_project_click(self, newer_version_info)
 
     # =========================
     #       SETTINGS VIEW

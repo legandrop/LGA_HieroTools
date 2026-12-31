@@ -15,7 +15,7 @@
 - Panel `com.lega.ProjectsPanel` para Hiero/Nuke Studio que escanea `T:\` (`VFX-*/*_SUP`), detecta la ultima version `.hrox` de cada proyecto, y permite abrir proyectos y sus secuencias.
 - Barra lateral derecha, en orden: `Refresh` reescanea en background; `Reload Panel` ejecuta el smart reload del dock y de sus ventanas privadas, incluido el preview de Drop media; `Settings` abre la configuracion. Debajo de un separador, `Organize Project` y `Clean Project` actuan sobre el proyecto completo con botones de icono y tooltip.
 - Click en proyecto lo abre; click en secuencia la abre en timeline (cross-project) preservando ajustes de viewer, dejando apagado el Frame Number del ViewerTL y, en los proyectos que la tienen asignada, prendiendo su mascara de viewer.
-- Boton `Update`: aparece al lado de proyectos abiertos cuando existe version mas nueva en disco y permite actualizar automaticamente.
+- Boton `Update`: aparece al lado de proyectos abiertos cuando existe version mas nueva en disco y permite actualizar automaticamente. Cierra la version abierta con `close_project()`, que pregunta si hay cambios sin guardar; si se cancela o no se pudo guardar, no abre nada.
 
 ## Archivos clave
 - `LGA_NKS_Projects_Panel.py` - Panel definitivo. Clase `ProjectsPanel`. Se auto-registra en `hiero.ui.windowManager()` (`AUTO_CREATE_PANEL`).
