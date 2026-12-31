@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.71 | Lega
+  LGA_NKS_Flow_Panel v2.72 | Lega
 
   Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.72: El undo del Pull lo abre el Pull, cuando hay algo para aplicar.
   v2.71: El boton Pull Status dice en que anda el Pull: Reading... y Applying...
   v2.70: Clear Tag carga su script una vez por click y no una por clip.
   v2.69: El undo del Pull, de Clear Tag y del color del Push se abre en el proyecto
@@ -633,10 +634,7 @@ class ColorChangeWidget(QtWidgets.QWidget):
 
     def _run_pull(self, button, force_all_clips):
         """Corre el Pull con el boton diciendo en que anda."""
-        # Los prerequisitos los chequea el Pull, que sabe de que app es el timeline.
-        project = active_project()
-        if not project:
-            return
+        # Los prerequisitos y el undo son del Pull, que sabe de que proyecto es el timeline.
         label = button.text()
 
         def stage(text):
@@ -646,13 +644,13 @@ class ColorChangeWidget(QtWidgets.QWidget):
                 button.repaint()
 
         stage("Reading...")
-        project.beginUndo("Run External Script")
         try:
-            self._load_pull_module().FPT_Hiero(force_all_clips=force_all_clips, stage=stage)
+            self._load_pull_module().FPT_Hiero(
+                force_all_clips=force_all_clips, stage=stage, undo=True
+            )
         except Exception as e:
             debug_print(f"Error al ejecutar el script: {e}")
         finally:
-            project.endUndo()
             stage("")
 
     def _load_pull_module(self):

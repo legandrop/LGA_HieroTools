@@ -255,7 +255,7 @@ def rebuild_keyshot_markers(sequence, stats_db_path, resolve_shot, log=_noop_log
     """Borra los markers rojos de la secuencia y pinta uno por keyshot.
 
     undo=True lo hace en un undo propio. El Pull pasa undo=False: ya corre
-    dentro del beginUndo que abre el Flow Panel alrededor de FPT_Hiero(), y
+    dentro del beginUndo que abre FPT_Hiero() (LGA_NKS_Flow_Pull.py), y
     anidar bloques de undo es lo que el repo evita. Devuelve un dict con lo que hizo, para el log.
     Sin DB legible no toca nada: borrar sin poder repintar dejaria el
     timeline sin keyshots.

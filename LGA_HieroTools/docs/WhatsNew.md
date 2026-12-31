@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] `Pull Status` ya no cambia clips de un proyecto que acabás de cerrar: avisa que no hay un timeline abierto.
 - [improved] El botón `Pull Status` avisa que está trabajando: dice `Reading...` y después `Applying...`.
 - [improved] Clean Project se deshace entero con un solo undo. Antes había que deshacer clip por clip.
 - [fixed] `Check Frames` ya no da por sano un EXR que Nuke no puede leer: lo revisa en el disco y lo marca.

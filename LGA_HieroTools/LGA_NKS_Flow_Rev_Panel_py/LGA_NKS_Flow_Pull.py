@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.06 | Lega
+  LGA_NKS_Flow_Pull v4.07 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.07: Sin un timeline de un proyecto abierto avisa y no escribe nada. El undo lo
+         abre FPT_Hiero() cuando ya sabe que hay datos para aplicar.
   v4.06: FPT_Hiero() avisa en que etapa esta (stage), y los resultados se muestran
          aparte (show_results), con los cambios ya aplicados.
   v4.05: Cada linea del log se escribe directo al archivo, sin cola ni hilo: cuesta
@@ -1887,8 +1889,7 @@ def fix_colorspaces_si_proyecto_managed():
     La pasada de MXF (`pasar_mxf_a_video_range`) si corre siempre: solo toca MXF.
 
     🔴 NO abre grupo de undo, a proposito. Este camino YA corre dentro del
-    `project.beginUndo("Run External Script")` que abren `run_FPT_pull()` y
-    `run_FPT_pull_with_deselect()` en LGA_NKS_Flow_Panel.py alrededor de `FPT_Hiero()`.
+    `project.beginUndo("Run External Script")` que abre `FPT_Hiero()`.
     Abrir otro lo anidaria, que es justo lo que el repo evita ("El undo lo maneja el
     propio script, para no anidar bloques", LGA_NKS_Edit_Panel.py). Asi el Ctrl+Z deshace
     el Pull entero -versiones y colorspaces- como una sola operacion, que es lo que el
@@ -1947,7 +1948,7 @@ def pintar_markers_keyshot(stats_db_paths):
     LGA_NKS_Shared/LGA_NKS_KeyshotMarkers.py y docs/Docu_Keyshot_Markers.md.
 
     Sin undo propio por lo mismo que fix_colorspaces_si_proyecto_managed: el
-    Pull ya corre dentro del beginUndo del Flow Panel. Nada de esto puede
+    Pull ya corre dentro del beginUndo de FPT_Hiero(). Nada de esto puede
     voltear el Pull: cualquier fallo se loguea y se sigue.
     """
     try:
@@ -5115,7 +5116,15 @@ app = None
 window = None
 
 
-def FPT_Hiero(force_all_clips=False, stage=lambda text: None):
+def _timeline_project():
+    """El proyecto del timeline activo, o None si no hay timeline o ese proyecto ya se cerro."""
+    seq = hiero.ui.activeSequence()
+    project = seq.project() if seq else None
+    # Tras cerrar un proyecto, activeSequence() puede seguir dando su secuencia.
+    return project if project in list(hiero.core.projects()) else None
+
+
+def FPT_Hiero(force_all_clips=False, stage=lambda text: None, undo=False):
     """
     Procesa los clips del timeline.
 
@@ -5123,10 +5132,17 @@ def FPT_Hiero(force_all_clips=False, stage=lambda text: None):
         force_all_clips (bool): Si es True, procesa todos los clips independientemente
                                de la selección actual.
         stage: recibe el texto de cada etapa, y "" antes de mostrar los resultados.
+        undo: True abre el undo del Pull, y recien cuando hay datos para aplicar.
+              False si el llamador ya abrio uno: no se anidan.
 
     Cada shot se compara contra la app de su proyecto (TimelineData). Lo demas, como
     el filtro de estados, corre con la del proyecto que mas clips tiene.
     """
+    project = _timeline_project()
+    if project is None:
+        stage("")
+        show_warning(None, "Pull Status", "There is no open timeline.\n\nNothing was changed.")
+        return
     data = TimelineData(resolve_timeline_targets())
     if data.main is None:
         data.close()
@@ -5135,7 +5151,13 @@ def FPT_Hiero(force_all_clips=False, stage=lambda text: None):
         return
     with project_scope(data.main):
         stage("Applying...")
-        show_results = _run_pull(force_all_clips, data)
+        if undo:
+            project.beginUndo("Run External Script")
+        try:
+            show_results = _run_pull(force_all_clips, data)
+        finally:
+            if undo:
+                project.endUndo()
         stage("")
         show_results()
 

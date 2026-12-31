@@ -31,6 +31,8 @@ nueva.
    dice `Updating...` y NKS queda libre. Corre siempre; si comparó contra datos viejos, lo dice
    abajo de la tabla. Ver [Docu_Base_Local_al_Dia.md](Docu_Base_Local_al_Dia.md).
    Mientras trabaja, el botón dice `Reading...` y después `Applying...`.
+   Sin un timeline de un proyecto abierto avisa y no cambia nada. El undo lo abre `FPT_Hiero(undo=True)`
+   en el proyecto del timeline, y sólo cuando hay datos para aplicar.
    Click en una fila de resultados navega al shot; con el checkbox **Shot Info** prendido abre
    además el Shot Info de esa fila arriba de la ventana, sin sacarle el foco. Ver
    [LGA_NKS_Flow_Shot_Info.md](LGA_NKS_Flow_Shot_Info.md#apertura-automatica-desde-viewertl-y-pull-status).

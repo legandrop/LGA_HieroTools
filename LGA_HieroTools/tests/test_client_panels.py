@@ -311,9 +311,11 @@ class Pull(TwoAppsTest):
 
         pull = load_with_loose_qt("pull_client", flows.REV_DIR / "LGA_NKS_Flow_Pull.py")
         track = types.SimpleNamespace(items=lambda: [timeline_item(name) for name in projects])
-        sequence = types.SimpleNamespace(videoTracks=lambda: [track])
+        project = object()
+        sequence = types.SimpleNamespace(videoTracks=lambda: [track], project=lambda: project)
         seen, warnings = [], []
         with mock.patch.object(hiero.ui, "activeSequence", lambda: sequence, create=True), \
+             mock.patch.object(hiero.core, "projects", lambda: [project], create=True), \
              mock.patch.object(pull, "show_warning", lambda _p, _t, text: warnings.append(text)), \
              mock.patch.object(pull, "validate_pull_preflight", lambda: (True, "", {})), \
              mock.patch.object(

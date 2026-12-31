@@ -309,12 +309,13 @@ y la pasada por versiones:
 
 🔴 **`run_if_color_managed()` NO abre grupo de undo. Lo abre siempre el llamador**, que es la
 convencion del repo ("El undo lo maneja el propio script, para no anidar bloques",
-`LGA_NKS_Edit_Panel.py`). Los dos llamadores ya vienen dentro de uno, y el del pull es facil de
-pasar por alto: no esta en `LGA_NKS_Flow_Pull.py` sino en `LGA_NKS_Flow_Panel.py`, en
-`run_FPT_pull()` y `run_FPT_pull_with_deselect()`, que envuelven `FPT_Hiero()`. Buscar `beginUndo`
-en el archivo del pull no lo encuentra. Anidar dos `beginUndo` fusiona los macros y el Ctrl+Z deja
-de comportarse como uno espera. Con esto, un Ctrl+Z despues de un Pull deshace la operacion
-completa -versiones y colorspaces-, que es lo que el usuario hizo.
+`LGA_NKS_Edit_Panel.py`). Los dos llamadores ya vienen dentro de uno; el del pull lo abre
+`FPT_Hiero(undo=True)`, en `LGA_NKS_Flow_Pull.py`. Anidar dos `beginUndo` fusiona los macros y el Ctrl+Z deja
+de comportarse como uno espera.
+
+Defecto conocido (medido en NKS 17 el 2026-12-31): si el Pull trajo una version nueva, un solo Ctrl+Z
+no vuelve al estado anterior, y queda debajo un paso «change <clip>.version». Falta medir si lo deja el
+escaneo de versiones o `setActiveVersion()`.
 
 ### Por que el Pull tiene que dispararla
 
