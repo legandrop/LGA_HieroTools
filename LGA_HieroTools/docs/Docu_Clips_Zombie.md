@@ -56,8 +56,8 @@ hilo que rompe va bajo «Current thread»); la sonda que lo reprodujo es
 
 **De dónde sale el huérfano:** de sacar del proyecto un BinItem que el timeline
 todavía usa. No está confirmado cuál lo hace; los candidatos con código a la
-vista son Clean Project (borra BinItems "sin uso" comparando NOMBRES, y borra
-versiones offline sin mirar si el timeline las usa), y Create v000 (borra los
+vista son Clean Project (hasta v2.06 borraba BinItems "sin uso" comparando NOMBRES,
+y versiones offline sin mirar si el timeline las usaba), y Create v000 (borra los
 BinItems del v000 anterior antes de reimportar). Import Shot y Create v000 NO
 dejan el clip roto al crearlo: se verificó con la sonda, recién importado y
 después de guardar y reabrir.
@@ -128,8 +128,6 @@ En `+Building_Blocks/` (solo lectura, log crash-safe línea por línea):
 ## Pendiente
 
 - Confirmar qué herramienta deja el BinItem huérfano.
-- `LGA_NKS_Projects_Panel_py/LGA_NKS_CleanProject.py`: decide si un BinItem se usa comparando
-  `bin_item.name()` contra `track_item.source().name()`. En los clips que
-  importa el pack esos dos nombres **difieren** (`<shot>_aPlate` vs
-  `<shot>_aPlate_v001`), así que puede borrar un BinItem en uso. Debería
-  compararse por media o por objeto, no por nombre.
+- Ver en Nuke Studio que Clean Project ya no deja zombies. Desde v2.07 conserva el BinItem si
+  el nombre de alguno de sus `Clip` está en el timeline (antes sólo miraba el nombre del BinItem
+  y el de la versión) y no borra una versión offline que el timeline usa.

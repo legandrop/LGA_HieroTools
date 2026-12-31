@@ -280,20 +280,64 @@ class CleanProjectTest(unittest.TestCase):
     def clean(self, project, **kwargs):
         return run(new_source(SCRIPT), project, **kwargs)
 
-    def test_same_result_as_previous_code(self):
+    def test_removes_only_what_previous_code_removed(self):
         old = old_source(SCRIPT)
         if old is None:
             self.skipTest("sin el commit base")
-        removed = 0
+
+        def content(project):
+            items = find_items(project, "BinItems")
+            return Counter(
+                v.item().mediaSource().path for i in items if i not in project.seq_items for v in i.items()
+            )
+
+        equal = 0
         for seed in range(150):
             before, after = random_project(seed), random_project(seed)
-            start = before.snapshot()
-            old_messages, _ = run(old, before)
-            new_messages, _ = self.clean(after, active="first")
-            self.assertEqual(before.snapshot(), after.snapshot(), seed)
-            self.assertEqual(old_messages, new_messages, seed)
-            removed += start != after.snapshot()
-        self.assertGreater(removed, 75)
+            used = {
+                t.name()
+                for s in after.sequences for track in s.videoTracks()
+                for t in (i._source for i in track.items()) if isinstance(t, Clip)
+            }
+            original = content(after)
+            run(old, before)
+            self.clean(after)
+            kept_before, kept_after = content(before), content(after)
+            self.assertFalse(kept_before - kept_after, seed)  # nunca borra de mas
+            unreadable = any(
+                isinstance(i._source, Exception)
+                for s in after.sequences for track in s.videoTracks() for i in track.items()
+            )
+            for path in () if unreadable else kept_after - kept_before:  # lo que se salva es de un clip en uso
+                folder = path.split("/")[2]
+                names = {p.split("/")[-1].rsplit(".", 1)[0] for p in original if p.split("/")[2] == folder}
+                self.assertTrue(names & used, (seed, path))
+            for path in original - kept_after:
+                if after.sequences:
+                    self.assertNotIn(path.split("/")[-1].rsplit(".", 1)[0], used, seed)
+            equal += kept_before == kept_after
+        self.assertGreater(equal, 30)
+
+    def test_offline_version_used_in_timeline_is_kept(self):
+        clips = [Clip("A_v01", False), Clip("A_v02", False), Clip("A_v03", True)]
+        item = BinItem("A", [Version(c) for c in clips], active=2)
+        project = Project("P", Bin("Clips", [item]), [Sequence("s", [[clips[0]]])])
+        self.clean(project)
+        self.assertEqual([v.name() for v in item.items()], ["A_v01", "A_v03"])
+
+    def test_audio_only_clip_is_kept(self):
+        music = Clip("music")
+        root = Bin("Clips", [BinItem("music", [Version(music)])])
+        project = Project("P", root, [Sequence("s", audio=[[music]])])
+        self.clean(project)
+        self.assertEqual(self.names(project), ["music"])
+
+    def test_renamed_bin_item_in_use_is_kept(self):
+        clip = Clip("A_aPlate_v001")
+        root = Bin("Clips", [BinItem("A_aPlate", [Version(clip, "v001")])])
+        project = Project("P", root, [Sequence("s", [[clip]])])
+        self.clean(project)
+        self.assertEqual(self.names(project), ["A_aPlate"])
 
     def test_unused_clip_goes_and_used_clip_stays(self):
         used, unused = Clip("A_v01"), Clip("B_v01")

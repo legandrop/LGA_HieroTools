@@ -45,9 +45,9 @@ Combina dos limpiezas:
 
 Conserva la proteccion contra items que sean secuencias y presenta al usuario un resumen final. No elimina tags del proyecto, por eso los settings de LGA BurnIn guardados en `tagsBin()` sobreviven a esta accion.
 
-`build_used_names()` lee una sola vez los nombres de las fuentes de todos los tracks de video, y cada BinItem se busca ahí por su nombre y por el de sus versiones. Si un solo clip del timeline no se puede leer, se conservan todos. Si no se pueden listar las secuencias, la limpieza se corta. El estado offline de una versión se confirma dos veces antes de borrarla.
+`build_used_names()` lee una sola vez los nombres de las fuentes de todos los tracks de video y audio, y cada BinItem se busca ahí por su nombre, el de sus versiones y el de los clips de esas versiones. Una versión offline que está puesta en un timeline tampoco se borra. Si un solo clip del timeline no se puede leer, se conservan todos. Si no se pueden listar las secuencias, la limpieza se corta. El estado offline de una versión se confirma dos veces antes de borrarla.
 
-La limpieza actual decide si un BinItem esta en uso comparando nombres. Esa limitacion esta documentada tambien en `Docu_Clips_Zombie.md`: si el nombre del BinItem y el de la fuente del timeline difieren, puede interpretar mal el uso. No cambiar esa logica sin medir primero en Nuke Studio, porque `activeItem()` sobre un BinItem huerfano puede cerrar el host.
+El uso se decide comparando nombres, y el del `Clip` es el que vale: es el mismo objeto que usa el timeline. Dos clips distintos con el mismo nombre se conservan los dos. No se llama a `activeItem()` ni a `items()` sobre el BinItem de un clip del timeline, porque en uno huérfano cierran el host (`Docu_Clips_Zombie.md`).
 
 ## Referencias tecnicas
 

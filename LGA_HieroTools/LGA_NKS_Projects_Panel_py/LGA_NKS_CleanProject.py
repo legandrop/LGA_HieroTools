@@ -1,12 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CleanProject v2.06 | Lega
+  LGA_NKS_CleanProject v2.07 | Lega
 
   Main automatic cleaning script that combines both objectives:
   1. Removal of unused clips in sequences
   2. Cleaning of offline versions in clips with multiple versions
 
+  v2.07: Conserva lo que el timeline usa y antes se borraba: versiones offline
+         puestas en una secuencia, clips que solo estan en tracks de audio y
+         clips cuyo nombre no coincide con el del BinItem ni el de la version.
   v2.06: Lo usado en las secuencias se lee una sola vez, y el bin de cada clip
          sale de parentBin(). isMediaPresent() ya no se pide en clips de una
          version. Limpia el proyecto de la secuencia activa y no projects()[0];
@@ -182,7 +185,7 @@ def get_all_sequences(project):
 
 
 def build_used_names(sequences):
-    """Nombres de las fuentes usadas en los tracks de video, en una sola pasada.
+    """Nombres de las fuentes usadas en los tracks de video y audio, en una pasada.
 
     Devuelve None si algun item no se pudo leer: no se sabe que esta en uso y hay
     que conservar todo.
@@ -190,8 +193,10 @@ def build_used_names(sequences):
     names = set()
     try:
         for sequence in sequences:
-            if hasattr(sequence, "videoTracks"):
-                for track in sequence.videoTracks():
+            for list_tracks in ("videoTracks", "audioTracks"):
+                if not hasattr(sequence, list_tracks):
+                    continue
+                for track in getattr(sequence, list_tracks)():
                     for track_item in track.items():
                         if hasattr(track_item, "source"):
                             source = track_item.source()
@@ -225,6 +230,11 @@ def is_bin_item_used_in_sequences(bin_item, sequences, used_names):
         if hasattr(bin_item, "items"):
             for version in bin_item.items():
                 if hasattr(version, "name") and version.name() in used_names:
+                    return True
+                # El Clip es el mismo objeto que usa el timeline, aunque el
+                # BinItem y la version se llamen distinto
+                clip = version.item() if hasattr(version, "item") else None
+                if clip and hasattr(clip, "name") and clip.name() in used_names:
                     return True
 
         # Para clips .nk (composiciones), ser más conservador
@@ -413,6 +423,8 @@ def cleanOfflineVersions(proj):
     # Process each BinItem found
     total_processed = 0
     total_versions_removed = 0
+    used_names = None
+    used_names_read = False
 
     for bin_item_index, main_bin_item in enumerate(all_bin_items):
         try:
@@ -495,9 +507,16 @@ def cleanOfflineVersions(proj):
                 # Safe to remove offline versions
                 # (se confirma por segunda vez que cada una sigue offline)
                 versions_to_remove = []
+                if offline_candidates and not used_names_read:
+                    used_names = build_used_names(get_all_sequences(proj))
+                    used_names_read = True
                 for version in offline_candidates:
                     try:
-                        if not version.item().mediaSource().isMediaPresent():
+                        clip_item = version.item()
+                        # Sacar una version que el timeline usa deja un clip zombie
+                        if used_names is None or clip_item.name() in used_names:
+                            continue
+                        if not clip_item.mediaSource().isMediaPresent():
                             versions_to_remove.append(version)
                     except:
                         pass
