@@ -19,31 +19,12 @@ ____________________________________________________________________
 import time
 
 import hiero.ui
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
-    QtCore, QtWidgets, is_widget_alive, iter_live_widgets,
-)
+from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, is_widget_alive
 
 
 # Tope para que el visor activo informe velocidad 0 despues de stop().
 STOP_TIMEOUT = 0.5
-_VIEWER_CLASS = "Foundry::Storm::UI::Viewer"
-_VIEWER_NAME = r"^uk\.co\.thefoundry\.(sequence)?viewer\."
-
-
-def _viewer_widgets():
-    """Widgets de visor vivos, incluidos los de tabs de fondo y flotantes."""
-    pattern = QtCore.QRegularExpression(_VIEWER_NAME)
-    found = []
-    for root in iter_live_widgets(only_top_level=True):
-        # findChildren no incluye a la raiz, y un visor flotante puede serlo.
-        candidates = [root] if pattern.match(root.objectName()).hasMatch() else []
-        candidates.extend(root.findChildren(QtWidgets.QWidget, pattern))
-        for widget in candidates:
-            if (is_widget_alive(widget)
-                    and _VIEWER_CLASS in widget.metaObject().className()
-                    and widget not in found):
-                found.append(widget)
-    return found
 
 
 def _speed(viewer):
@@ -80,7 +61,7 @@ def stop_all_viewers(log=None):
     log = log or (lambda _text: None)
     stopped = False
     try:
-        widgets = _viewer_widgets()
+        widgets = find_host_windows(VIEWER)
         if not widgets:
             # currentViewer() crea un visor vacio si no hay ninguno.
             return False

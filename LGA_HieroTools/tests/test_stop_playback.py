@@ -196,6 +196,8 @@ class Case(unittest.TestCase):
                QtWidgets=types.SimpleNamespace(QWidget=Widget, QTreeView=Tree),
                is_widget_alive=lambda w: w is not None and w.alive,
                iter_live_widgets=lambda only_top_level=False: iter([world.main]))
+        self.windows = self.load("LGA_NKS_Shared.LGA_NKS_HostWindows",
+                                 SHARED / "LGA_NKS_HostWindows.py")
         self.stop = self.load("LGA_NKS_Shared.LGA_NKS_StopPlayback",
                               SHARED / "LGA_NKS_StopPlayback.py")
         self.stop.time = Clock()
