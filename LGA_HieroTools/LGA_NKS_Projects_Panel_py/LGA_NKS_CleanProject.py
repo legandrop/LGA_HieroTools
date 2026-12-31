@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CleanProject v2.07 | Lega
+  LGA_NKS_CleanProject v2.08 | Lega
 
   Main automatic cleaning script that combines both objectives:
   1. Removal of unused clips in sequences
   2. Cleaning of offline versions in clips with multiple versions
 
+  v2.08: Todo lo que borra una limpieza es un unico paso de undo.
   v2.07: Conserva lo que el timeline usa y antes se borraba: versiones offline
          puestas en una secuencia, clips que solo estan en tracks de audio y
          clips cuyo nombre no coincide con el del BinItem ni el de la version.
@@ -261,7 +262,29 @@ def is_bin_item_used_in_sequences(bin_item, sequences, used_names):
     return False
 
 
-def cleanAllUnusedClips(proj):
+class CleanUndo:
+    """Un unico undo para toda la limpieza, en el proyecto que se limpia.
+
+    Se abre con el primer cambio: si no hay nada para borrar, no queda un paso
+    vacio en el historial.
+    """
+
+    def __init__(self, project):
+        self._project = project
+        self._is_open = False
+
+    def begin(self):
+        if not self._is_open:
+            self._project.beginUndo("Clean Project")
+            self._is_open = True
+
+    def end(self):
+        if self._is_open:
+            self._is_open = False
+            self._project.endUndo()
+
+
+def cleanAllUnusedClips(proj, undo):
     """OBJETIVO 1: Elimina TODOS los clips del proyecto que NO se usan en secuencias"""
 
     debug_print(f"🧹 DELETING ALL UNUSED CLIPS - PART 1")
@@ -354,6 +377,7 @@ def cleanAllUnusedClips(proj):
                     parent_bin = bin_item.parentBin()
 
                     if parent_bin:
+                        undo.begin()
                         parent_bin.removeItem(bin_item)
                         debug_print(
                             f"🗑️  {bin_name} ({file_type}): DELETED (not used in sequences)"
@@ -391,7 +415,7 @@ import hiero.core.find_items
 import os
 
 
-def cleanOfflineVersions(proj):
+def cleanOfflineVersions(proj, undo):
     """Detect online/offline versions and remove offline ones safely"""
 
     debug_print(f"🧽 CLEANING OFFLINE VERSIONS - ENTIRE PROJECT")
@@ -526,6 +550,7 @@ def cleanOfflineVersions(proj):
                     removed_count = 0
                     for version in versions_to_remove:
                         try:
+                            undo.begin()
                             main_bin_item.removeVersion(version)
                             removed_count += 1
                         except:
@@ -570,15 +595,19 @@ def main():
             "Open a timeline of that project and try again."
         )
 
-    # Ejecutar limpieza de clips no utilizados
-    processed_clips, used_clips, deleted_clips = cleanAllUnusedClips(proj)
+    undo = CleanUndo(proj)
+    try:
+        # Ejecutar limpieza de clips no utilizados
+        processed_clips, used_clips, deleted_clips = cleanAllUnusedClips(proj, undo)
 
-    debug_print()
-    debug_print("-" * 60)
-    debug_print()
+        debug_print()
+        debug_print("-" * 60)
+        debug_print()
 
-    # Ejecutar limpieza de versiones offline
-    processed_versions, deleted_versions = cleanOfflineVersions(proj)
+        # Ejecutar limpieza de versiones offline
+        processed_versions, deleted_versions = cleanOfflineVersions(proj, undo)
+    finally:
+        undo.end()
 
     debug_print()
     debug_print("=" * 60)

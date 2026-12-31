@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [improved] Clean Project se deshace entero con un solo undo. Antes había que deshacer clip por clip.
 - [fixed] `Check Frames` ya no da por sano un EXR que Nuke no puede leer: lo revisa en el disco y lo marca.
 - [fixed] `TL | Refresh` ya no cierra los otros timelines que tengas abiertos en pestañas.
 - [fixed] Si elegís Save al cerrar o actualizar un proyecto y Nuke no lo puede guardar, el proyecto queda abierto. Antes se cerraba y se perdían los cambios. `Upload to Wasabi` tampoco sube el archivo viejo.

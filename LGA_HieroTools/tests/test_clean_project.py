@@ -43,6 +43,7 @@ def old_source(path):
 
 SCRIPT = ROOT / "LGA_NKS_Projects_Panel_py" / "LGA_NKS_CleanProject.py"
 CALLS = Counter()
+LOG = []  # borrados y undo, en orden
 
 
 class Media:
@@ -99,6 +100,7 @@ class BinItem:
         return self._active
 
     def removeVersion(self, version):
+        LOG.append("version")
         self._versions.remove(version)
 
     def parentBin(self):
@@ -120,6 +122,7 @@ class Bin:
         return list(self._items)
 
     def removeItem(self, item):
+        LOG.append("clip")
         self._items.remove(item)
 
 
@@ -177,6 +180,12 @@ class Project:
     def name(self):
         return self._name
 
+    def beginUndo(self, name):
+        LOG.append("begin " + self._name)
+
+    def endUndo(self):
+        LOG.append("end " + self._name)
+
     def snapshot(self):
         def walk(node):
             if isinstance(node, Bin):
@@ -229,6 +238,7 @@ def run(source, project, others=(), active="first", find=find_items):
     }
     module = load(SCRIPT, source, fakes)
     CALLS.clear()
+    LOG.clear()
     module.main()
     return messages, Counter(CALLS)
 
@@ -404,6 +414,43 @@ class CleanProjectTest(unittest.TestCase):
         project = Project("P", Bin("Clips", [item]), [Sequence("s", [[clips[1]]])])
         self.clean(project)
         self.assertEqual(len(item.items()), 2)
+
+    def offline_and_unused(self, name="P"):
+        clips = [Clip("A_v01", False), Clip("A_v02", False), Clip("A_v03")]
+        root = Bin("Clips", [
+            BinItem("A", [Version(c) for c in clips], active=2),
+            BinItem("B", [Version(Clip("B_v01"))]),
+            BinItem("C", [Version(Clip("C_v01"))]),
+        ])
+        return Project(name, root, [Sequence("s", [[clips[2]]])])
+
+    def test_everything_is_one_undo_in_the_cleaned_project(self):
+        self.clean(self.offline_and_unused("active"), others=[self.offline_and_unused("first")])
+        self.assertEqual(
+            LOG, ["begin active", "clip", "clip", "version", "version", "end active"]
+        )
+
+    def test_only_versions_is_also_one_undo(self):
+        project = self.offline_and_unused()
+        del project.root._items[1:3]
+        self.clean(project)
+        self.assertEqual(LOG, ["begin P", "version", "version", "end P"])
+
+    def test_nothing_to_remove_adds_no_undo(self):
+        project = self.offline_and_unused()
+        self.clean(project)
+        self.clean(project)
+        self.assertEqual(LOG, [])
+
+    def test_undo_is_closed_when_it_fails_halfway(self):
+        def broken(project, kind):
+            if kind == "BinItems" and "clip" in LOG:
+                raise RuntimeError("no se pudo")
+            return find_items(project, kind)
+
+        with self.assertRaises(RuntimeError):
+            self.clean(self.offline_and_unused(), find=broken)
+        self.assertEqual(LOG, ["begin P", "clip", "clip", "end P"])
 
     def test_cleans_the_active_sequence_project(self):
         def build(name):
