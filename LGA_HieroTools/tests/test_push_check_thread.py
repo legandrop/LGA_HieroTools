@@ -11,6 +11,7 @@ import sys
 import threading
 import types
 import unittest
+import weakref
 from pathlib import Path
 from unittest import mock
 
@@ -38,6 +39,9 @@ class Clip:
         name = "%s_comp_v%03d" % (shot, version)
         self.path = "N:/VFX-%s/010/%s/Comp/4_publish/%s/%s_%%04d.exr" % (
             shot.split("_")[0], shot, name, name)
+
+    def guid(self):
+        return "guid " + self.path
 
     def source(self):
         return self
@@ -391,6 +395,115 @@ class PushCheckTest(unittest.TestCase):
         self.process()
         self.assertEqual(len(self.writes), 1)
 
+    # --- el chequeo que nunca contesta
+    def hang(self):
+        """Un chequeo que no vuelve hasta que la prueba lo suelta."""
+        gate = threading.Event()
+        self.addCleanup(gate.set)
+        patch = mock.patch.object(self.push, "_run_preflights", lambda _t: gate.wait(20) and ({}, None))
+        patch.start()
+        self.addCleanup(patch.stop)
+        return gate
+
+    def answer_late(self, gate, thread):
+        gate.set()
+        thread.join(5)
+        self.process()
+
+    def test_si_no_contesta_en_30_segundos_suelta_y_avisa(self):
+        gate = self.hang()
+        self.click()
+        thread = self.push._preflight.thread
+        self.process(29)
+        self.assertEqual((self.waits, self.warnings), ([True], []))
+        self.process(2)
+        self.assertEqual((self.waits, len(self.warnings), self.ended), ([True, False], 1, [0]))
+        self.assertIn("did not answer in 30 seconds", self.warnings[0][1])
+        # El hilo vive: el recolector sigue en pausa y la basura se junta desde la interfaz.
+        self.assertFalse(gc.isenabled())
+        with mock.patch.object(gc, "collect") as collect:
+            self.process(20)
+        self.assertEqual((collect.call_count, {c.args for c in collect.call_args_list}), (4, {(1,)}))
+        self.answer_late(gate, thread)
+        self.process(10)
+        self.assertNothingWritten()
+        self.assertEqual((len(self.warnings), self.ended, self.notes, self.events), (1, [0], [], []))
+
+    def test_el_tope_es_de_la_respuesta_y_el_de_ocupado_aparte(self):
+        self.click()
+        self.process(25)
+        self.modal = object()
+        self.finish()
+        self.process(20)  # 45 s desde el click: contesto a tiempo y espera a Nuke Studio
+        self.assertEqual((self.waits, self.warnings), ([True], []))
+        self.modal = None
+        self.process()
+        self.assertEqual(len(self.writes), 1)
+
+    def test_si_ya_contesto_el_tope_no_cancela(self):
+        self.click()
+        waiting = self.push._preflight
+        self.answer.set()
+        waiting.thread.join(5)
+        waiting._limit()  # el aviso del hilo todavia esta en la cola
+        self.process()
+        self.assertEqual((len(self.writes), self.warnings), (1, []))
+
+    def test_sin_respuesta_y_con_un_cartel_abierto_avisa_al_cerrarlo(self):
+        self.hang()
+        self.click()
+        self.modal = object()
+        self.process(60)
+        self.assertEqual((self.waits, self.warnings, self.ended), ([True, False], [], []))
+        self.modal = None
+        self.process()
+        self.assertEqual((len(self.warnings), self.ended), (1, [0]))
+
+    def test_sin_respuesta_y_nuke_studio_cerrandose_no_avisa(self):
+        self.hang()
+        self.click()
+        self.happens("kShutdown")
+        self.process(60)
+        self.assertEqual((self.warnings, self.ended, self.writes), ([], [], []))
+
+    def test_otro_push_con_el_anterior_trabado(self):
+        real = self.push._run_preflights
+        for last in ("trabado", "nuevo"):
+            with self.subTest(ultimo=last):
+                gate = self.hang()
+                self.click()
+                old = self.push._preflight
+                self.process(31)
+                with mock.patch.object(self.push, "_run_preflights", real):
+                    self.answer.clear()
+                    self.writes.clear()
+                    self.click()
+                    if last == "nuevo":  # el trabado muere con el otro hilo todavia vivo
+                        self.answer_late(gate, old.thread)
+                        self.assertFalse(gc.isenabled())
+                        self.finish()
+                    else:
+                        new = self.push._preflight.thread
+                        self.answer.set()
+                        new.join(5)
+                        self.process()
+                        self.assertFalse(gc.isenabled())
+                        self.answer_late(gate, old.thread)
+                    self.assertEqual(len(self.writes), 1)
+                self.assertAllReleased()
+
+    def test_el_trabado_devuelve_el_recolector_aunque_nadie_guarde_el_modulo(self):
+        gate = self.hang()
+        self.click()
+        thread = self.push._preflight.thread
+        self.process(31)
+        self.push._preflight = None  # como cuando otro Push recarga el script
+        gate.set()
+        thread.join(5)
+        self.events = [e for e in self.events if e[0] > self.now]  # y se pierde el aviso del hilo
+        self.process(10)
+        self.assertTrue(gc.isenabled())
+
     # --- la nota abierta un rato
     def leave_note_open(self, seconds=60, **changes):
         def during():
@@ -432,7 +545,7 @@ class PushCheckTest(unittest.TestCase):
 
     def test_veinte_clips_sin_respuesta_preguntan_una_vez(self):
         self.check_result = (False, "x", {"session_error": "timeout"})
-        check = self.push.PushCheck("studio", {"shotsync": {"checked_at": 0.0}}, clips=20)
+        check = self.push.PushCheck("studio", {"shotsync": {"checked_at": 0.0}}, names=map(str, range(20)))
         self.assertEqual({check.blocker() for _ in range(20)}, {""})
         self.assertEqual(len(self.checks), 1)
         self.now += 6
@@ -440,14 +553,54 @@ class PushCheckTest(unittest.TestCase):
         self.assertEqual(len(self.checks), 2)
 
     def test_varios_clips_frenados_dan_un_cartel(self):
-        check = self.push.PushCheck("client", {}, clips=3)
+        check = self.push.PushCheck("client", {}, names=["a_comp_v001", "b_comp_v001", "c_comp_v001"])
         for number in range(3):
             path = Clip("PROJA_010_0%d0" % number).path
             worker = self.push.Worker("Corrections", "PROJA_comp", "hola", file_path=path, push_check=check)
             worker.signals.error.connect(self.errors.append)
             worker.run()
         self.assertEqual((len(self.errors), self.writes), (1, []))
-        self.assertIn("clips of this Push", self.errors[0])
+        self.assertIn("Not pushed", self.errors[0])
+        self.assertNotIn("Already sent", self.errors[0])
+
+    def test_frenado_a_mitad_dice_cuales_salieron_y_cuales_no(self):
+        self.selected = [self.playhead, Clip("PROJA_010_030"), Clip("PROJA_010_040"), Clip("PROJA_010_050")]
+        write = self.write
+
+        def second_changes(operation, **data):
+            if len(self.writes) == 1:
+                self.mode = "client"
+            return write(operation, **data)
+        with mock.patch.object(self.push, "call_flow_connector", second_changes):
+            self.click("Approved")
+            self.finish()
+        self.assertEqual((len(self.writes), len(self.errors), len(self.pushed)), (2, 1, 2))
+        sent, rest = self.errors[0].split("Not pushed, they keep their color:")
+        self.assertIn("Already sent:\n- PROJA_010_020_comp\n- PROJA_010_030_comp\n", sent)
+        self.assertEqual(rest, "\n- PROJA_010_040_comp\n- PROJA_010_050_comp")
+
+    def test_un_reintento_frenado_no_figura_como_enviado(self):
+        check = self.push.PushCheck("studio", {"shotsync": {"checked_at": self.now}}, names=["a", "b"])
+        self.assertEqual((check.blocker("a"), check.blocker("b")), ("", ""))
+        self.mode = "client"
+        check.blocker("a")
+        self.assertEqual(check.clips_text(), "\n\nAlready sent:\n- b\n\nNot pushed, they keep their color:\n- a")
+
+    def test_muchos_clips_no_hacen_un_cartel_interminable(self):
+        check = self.push.PushCheck("client", {}, names=["clip %d" % n for n in range(40)])
+        check.blocker("clip 0")
+        self.assertIn("- clip 11\n- and 28 more", check.clips_text())
+        self.assertNotIn("clip 12", check.clips_text())
+
+    def test_despues_del_click_no_queda_ningun_clip_de_hiero(self):
+        given = []
+        self.push.push_from_selected_clips(
+            "Approved", lambda *args: given.append(args), on_wait=self.waits.append, on_end=lambda: None)
+        wanted, gone = self.playhead.guid(), weakref.ref(self.playhead)
+        self.playhead = None
+        self.assertIsNone(gone())
+        self.finish()
+        self.assertEqual([args[0] for args in given], [wanted])
 
     def test_si_el_freno_se_rompe_no_escribe_y_devuelve_la_nota(self):
         self.dropped = ["a.png", "b.png"]
@@ -577,8 +730,8 @@ class PanelTest(unittest.TestCase):
 
         panel.change_clip_color_and_push_status = push
         self.selected = ["clip A"]
-        panel.selected_clips = lambda: list(self.selected)
-        panel.clear_tags = lambda project, clips: self.done.append((project, clips))
+        panel.selected_clips = lambda: ("sec", list(self.selected))
+        panel.clear_tags = lambda project, _sequence, clips: self.done.append((project, clips))
         panel.status_buttons = {n: flows._FakeWidget(n) for n in ("Rev Dir", "Approved")}
 
     def look(self):
@@ -635,6 +788,67 @@ class PanelTest(unittest.TestCase):
         self.assertEqual((self.done, self.end), (["push", "push"], None))
 
 
+class ColorTest(unittest.TestCase):
+    """El color y los tags al terminar, con el metodo real del panel y un Push falso."""
+
+    def setUp(self):
+        self.log, self.open = [], True
+        self.clips = [self.clip("a"), self.clip("b")]
+        track = types.SimpleNamespace(items=lambda: list(self.clips))
+        sequence = types.SimpleNamespace(guid=lambda: "sec", videoTracks=lambda: [track], audioTracks=lambda: [])
+        other = types.SimpleNamespace(guid=lambda: "otra", videoTracks=lambda: [], audioTracks=lambda: [])
+        project = types.SimpleNamespace(
+            sequences=lambda: [other, sequence], beginUndo=lambda name: self.log.append(name),
+            endUndo=lambda: self.log.append("fin"))
+        core, ui, hiero = (types.ModuleType(n) for n in ("hiero.core", "hiero.ui", "hiero"))
+        core.projects = lambda: [project] if self.open else []
+        ui.activeSequence = lambda: sequence
+        hiero.core, hiero.ui = core, ui
+        patch = mock.patch.dict(sys.modules, {"hiero": hiero, "hiero.core": core, "hiero.ui": ui})
+        patch.start()
+        self.addCleanup(patch.stop)
+        active = flows._load_module("active_project_color", PANEL.parent / "LGA_NKS_Shared" / "LGA_NKS_ActiveProject.py")
+        tree = ast.parse(PANEL.read_text(encoding="utf-8-sig"))
+        body = [n for n in ast.walk(tree) if getattr(n, "name", "") == "change_clip_color_and_push_status"]
+        space = {"active_project": lambda: project, "clips_by_guid": active.clips_by_guid, "hiero": hiero,
+                 "os": os, "__file__": str(PANEL), "builtins": types.SimpleNamespace(),
+                 "debug_print": lambda *_a: None, "show_error": lambda *a: self.log.append(("error", a[-1]))}
+        exec(compile(ast.Module(body, []), str(PANEL), "exec"), space)
+        self.callback = None
+
+        def push(_button, callback, **_k):
+            self.callback = callback
+            return True
+        module = types.SimpleNamespace(push_from_selected_clips=push)
+        panel = types.SimpleNamespace(
+            CLEAR_TAG_BUTTONS=("Rev Dir",), set_push_waiting=None,
+            delete_tags_from_clip=lambda clip: self.log.append(("tags", clip.name)))
+        spec = types.SimpleNamespace(loader=types.SimpleNamespace(exec_module=lambda _m: None))
+        with mock.patch("importlib.util.spec_from_file_location", lambda *_a: spec), \
+             mock.patch("importlib.util.module_from_spec", lambda _s: module):
+            space["change_clip_color_and_push_status"](panel, "rojo", "Rev Dir", submission_mode=True)
+
+    def clip(self, name):
+        def touch():
+            self.assertTrue(self.open and clip in self.clips, "toco un clip que ya no esta")
+            return clip
+        clip = types.SimpleNamespace(name=name, guid=lambda: touch().name)
+        item = types.SimpleNamespace(activeVersion=lambda: 1, setColor=lambda c: self.log.append((c, name)))
+        clip.source = lambda: touch() and types.SimpleNamespace(binItem=lambda: item)
+        return clip
+
+    def test_pinta_y_limpia_el_clip_del_click(self):
+        self.callback("b", "base", "archivo")
+        self.assertEqual(self.log, ["Change Clip Color", ("rojo", "b"), ("tags", "b"), "fin"])
+
+    def test_proyecto_cerrado_o_clip_borrado_no_toca_nada(self):
+        self.clips.pop()
+        self.callback("b", "base", "archivo")
+        self.open = False
+        self.callback("a", "base", "archivo")
+        self.assertEqual(self.log, [])
+
+
 CHILD = r'''
 import ast, gc, os, sys, threading, time, types
 nuke, script = sys.argv[1:3]
@@ -659,10 +873,10 @@ def run(_targets):
 def resume(*_result):
     where.append((threading.get_ident() == main, gc.isenabled()))
 push = load(script, {"PushPreflight", "_check_in_thread", "_run_when_free", "_when_free", "CloseWatch",
-                     "_nuke_is_busy", "_host_gone"},
+                     "_nuke_is_busy", "_host_gone", "_warn_when_free"},
             hiero=hiero, QtCore=QtCore, QtWidgets=QtWidgets, MAX_WAIT_S=30, _RETRY_MS=50, gc=gc, time=time,
             threading=threading, in_progress=lambda: False, window_frozen=lambda: False,
-            FREE="free", TOO_LONG="too_long", CLOSING="closing",
+            CHECK_LIMIT_SEC=30, _CHECK_THREAD="LGA_PushPreflight", FREE="free", TOO_LONG="too_long", CLOSING="closing",
             QObject=QtCore.QObject, Signal=QtCore.Signal, Slot=QtCore.Slot, Qt=QtCore.Qt,
             _run_preflights=run, debug_print=print, show_error=lambda *a: print("ERROR", a), __name__="p")
 push["PushPreflight"]([1], lambda _w: None, resume, app.quit).start()

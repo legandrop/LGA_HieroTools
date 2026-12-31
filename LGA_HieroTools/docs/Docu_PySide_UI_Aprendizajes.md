@@ -315,7 +315,8 @@ proyectos estén abiertos ni en qué orden.
 - En herramientas que no tienen acceso a una secuencia, usar `active_project()` de
   `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_ActiveProject.py`: el proyecto de la secuencia activa y, sin
   secuencia, el primero abierto. Para algo que termina más tarde (el color después de un Push),
-  `project_of_clip(clip)`: para entonces puede haber otro timeline activo.
+  guardar en el click el proyecto, el `guid()` de la secuencia y el de cada clip, y al final pedir
+  `clips_by_guid()`: para entonces puede haber otro timeline activo, o el clip ya no estar.
 
 ---
 

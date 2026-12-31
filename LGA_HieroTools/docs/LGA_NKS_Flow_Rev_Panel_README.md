@@ -291,7 +291,7 @@ Esas responsabilidades pertenecen a Shots | S3 y Assignee.
   - `run_FPT_pull_with_deselect()` y `run_FPT_pull()` ejecutan los dos alcances de Pull.
   - `handle_color_button_click()` y `handle_color_button_shift_click()` enrutan Push Status.
   - `set_push_waiting()` apaga los botones de estado mientras Push espera su chequeo.
-  - `push_and_clear_tags()`: Clear Tag corre al terminar el Push, con los clips del click. Si Nuke Studio se cierra, no.
+  - `push_and_clear_tags()`: Clear Tag corre al terminar el Push, con los clips del click que sigan en ese timeline. Si Nuke Studio o el proyecto se cierran, no.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_NKS_Flow_Status_Config.py`
   - `PUSH_BUTTONS` y `get_push_buttons(mode)` son la fuente única de labels, códigos, colores y orden.
   - `get_task_status_codes(mode)` da los estados del popup de filtro del Pull; `PERSONAL_REVIEW_CODES`, los de "Only in review".
@@ -311,11 +311,12 @@ Esas responsabilidades pertenecen a Shots | S3 y Assignee.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py`
   - `push_from_selected_clips()` lee del timeline los clips, en el click, y lanza el chequeo previo.
   - `PushPreflight` corre `validate_push_preflight()` en otro hilo y sigue con Nuke Studio libre; a los 30 s
-    ocupado, cancela y avisa.
+    ocupado, cancela y avisa. Si el chequeo no contesta en `CHECK_LIMIT_SEC`, también, y lo que llegue se descarta.
   - `_when_free()` y `CloseWatch`: seguir sin un cartel, un menú, un arrastre o un cierre en el medio.
   - `_push_checked_clips()` sigue cuando contestó: diálogo de nota y Workers. No lee el timeline.
   - `PushCheck.blocker()` corre en el Worker antes de escribir: contexto y sesión siguen siendo los del chequeo.
     Si no se puede repetir, con Shift+Click y Submission Note no escribe.
+    `clips_text()` nombra los que salieron y los que no.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py`
   - `main()` resuelve el clip y abre `GUIWindow`; `ShotGridManager` consulta la información.
 - `LGA_HieroTools/LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_ReviewPic.py`

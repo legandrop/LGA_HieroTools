@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, is_open, project_of_clip  # noqa: E402
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, clips_by_guid, is_open  # noqa: E402
 
 FILES = (
     "LGA_NKS_Flow_Panel.py",
@@ -52,11 +52,27 @@ class ActiveProjectTest(unittest.TestCase):
         for project, expected in (("A", True), ("cerrado", False), (None, False)):
             self.assertIs(self.run_with(["A", "B"], None, lambda: is_open(project)), expected)
 
-    def test_el_del_clip_aunque_haya_otro_activo(self):
-        clip = types.SimpleNamespace(source=lambda: owner("B"))
-        self.assertEqual(self.run_with(["A", "B"], owner("A"), lambda: project_of_clip(clip)), "B")
-        broken = types.SimpleNamespace(source=lambda: None)
-        self.assertEqual(self.run_with(["A", "B"], owner("B"), lambda: project_of_clip(broken)), "B")
+    def test_los_clips_del_click_que_siguen_en_su_timeline(self):
+        def clip(name):
+            return types.SimpleNamespace(guid=lambda: name)
+
+        def track(*names):
+            return types.SimpleNamespace(items=lambda: [clip(n) for n in names])
+
+        def sequence(name, video, audio):
+            return types.SimpleNamespace(guid=lambda: name, videoTracks=lambda: video, audioTracks=lambda: audio)
+
+        project = types.SimpleNamespace(sequences=lambda: [
+            sequence("otra", [track("d")], []), sequence("101", [track("a", "b"), track("c")], [track("s")])])
+
+        def names(projects, sequence_guid, guids):
+            return self.run_with(projects, None, lambda: [
+                c.guid() for c in clips_by_guid(project, sequence_guid, guids)])
+
+        self.assertEqual(names([project], "101", ["s", "c", "borrado", "a"]), ["s", "c", "a"])
+        self.assertEqual(names([project], "101", ["d"]), [])
+        self.assertEqual(names([project], "sin timeline", ["a"]), [])
+        self.assertEqual(names(["otro"], "101", ["a"]), [])
 
     def test_nadie_elige_por_posicion(self):
         """Ni projects()[0] ni projects = projects(); projects[-1]."""

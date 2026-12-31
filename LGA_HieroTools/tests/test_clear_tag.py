@@ -12,6 +12,9 @@ from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import clips_by_guid, is_open  # noqa: E402
 
 
 class Effect:
@@ -21,6 +24,9 @@ class Effect:
 class Clip:
     def __init__(self, name, tags, broken=False):
         self.name, self.kept, self.broken = name, list(tags), broken
+
+    def guid(self):
+        return "guid " + self.name
 
     def tags(self):
         return tuple(self.kept)
@@ -48,8 +54,8 @@ class World:
 class FlowProject:
     """Rev Status llama a beginUndo() y endUndo()."""
 
-    def __init__(self, log):
-        self.log = log
+    def __init__(self, log, sequence):
+        self.log, self.sequences = log, lambda: [sequence]
 
     def beginUndo(self, name):
         self.log.append("undo " + name)
@@ -58,10 +64,13 @@ class FlowProject:
         self.log.append("fin")
 
 
-def run(panel, selection, pack=ROOT):
+def run(panel, selection, pack=ROOT, deleted=(), closed=False):
     """Corre Clear Tag con esa selección. Devuelve (lo que pasó, cargas, avisos)."""
     world = World()
-    project = world if panel == "LGA_NKS_Edit_Panel.py" else FlowProject(world.log)
+    timeline = list(selection)
+    track = types.SimpleNamespace(items=lambda: [c for c in timeline if not isinstance(c, Effect)])
+    sequence = types.SimpleNamespace(guid=lambda: "101", videoTracks=lambda: [track], audioTracks=lambda: [])
+    project = world if panel == "LGA_NKS_Edit_Panel.py" else FlowProject(world.log, sequence)
     tree = ast.parse((ROOT / panel).read_text(encoding="utf-8"))
     # Rev Status guarda los clips en el click y borra al terminar el Push.
     names = ("run_clear_tag_script", "selected_clips", "clear_tags")
@@ -69,14 +78,15 @@ def run(panel, selection, pack=ROOT):
     core = types.ModuleType("hiero.core")
     core.EffectTrackItem = Effect
     ui = types.ModuleType("hiero.ui")
-    ui.activeSequence = lambda: object()
+    ui.activeSequence = lambda: sequence
+    core.projects = lambda: [project]
     ui.getTimelineEditor = lambda _s: types.SimpleNamespace(selection=lambda: selection)
     hiero = types.ModuleType("hiero")
     hiero.core, hiero.ui = core, ui
     warnings, loads = [], []
     space = {
         "__file__": str(Path(pack) / panel), "os": os, "importlib": importlib, "hiero": hiero,
-        "active_project": lambda: project, "is_open": lambda p: p is project, "get_active_project": lambda: project,
+        "active_project": lambda: project, "is_open": is_open, "clips_by_guid": clips_by_guid, "get_active_project": lambda: project,
         "debug_print": warnings.append, "debug_print_b": warnings.append}
     exec(compile(ast.Module(body=methods, type_ignores=[]), panel, "exec"), space)
     real = importlib.machinery.SourceFileLoader.exec_module
@@ -89,7 +99,10 @@ def run(panel, selection, pack=ROOT):
     with mock.patch.dict(sys.modules, modules), \
          mock.patch.object(importlib.machinery.SourceFileLoader, "exec_module", counted):
         if "clear_tags" in space:
-            space["clear_tags"](None, project, space["selected_clips"]())
+            selected = space["selected_clips"]()
+            timeline[:] = [c for c in timeline if c not in deleted]  # mientras espera
+            core.projects = lambda: [] if closed else [project]
+            space["clear_tags"](None, project, *selected)
         else:
             space["run_clear_tag_script"](None)
     return world.log, loads.count("LGA_H_DeleteClipTags"), warnings
@@ -113,6 +126,15 @@ class ClearTagTest(unittest.TestCase):
                 log, _loads, warnings = run(panel, [Clip("a", ["x"], broken=True), Clip("b", ["y"])])
                 self.assertEqual(log[1:], [("b", "y"), "fin"])
                 self.assertEqual(len(warnings), 1)
+
+    def test_un_clip_borrado_durante_la_espera_no_se_toca(self):
+        gone, stays = Clip("a", ["x"]), Clip("b", ["y"])
+        log, _loads, warnings = run("LGA_NKS_Flow_Panel.py", [gone, stays], deleted=[gone])
+        self.assertEqual(log, ["undo Run External Script", ("b", "y"), "fin"])
+        self.assertEqual((gone.kept, warnings), (["x"], []))
+
+    def test_con_el_proyecto_cerrado_no_hace_nada(self):
+        self.assertEqual(run("LGA_NKS_Flow_Panel.py", [Clip("a", ["x"])], closed=True), ([], 0, []))
 
     def test_sin_clips_no_carga_nada(self):
         for panel in self.PANELS:

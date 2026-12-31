@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Panel v2.73 | Lega
+  LGA_NKS_Flow_Panel v2.74 | Lega
 
   Panel Rev Status con herramientas de review que interactuan con las tasks de
   Flow Production Tracking descargadas previamente con LGA_NKS_Flow_Downloader.
@@ -9,6 +9,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v2.74: El color del Push y Clear Tag se aplican solo si el proyecto sigue abierto, y
+         solo a los clips del click que siguen en ese timeline.
   v2.73: Mientras Push hace su chequeo previo, el boton dice "Checking..." y los de
          estado quedan apagados. Un segundo click no lanza otro Push. Clear Tag usa
          los clips del click y sigue corriendo al final.
@@ -96,7 +98,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     is_widget_alive,
 )
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
-from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, is_open, project_of_clip
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project, clips_by_guid, is_open
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import get_context_mode
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe as subscribe_context_change
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import get_push_buttons, is_note_capable
@@ -691,21 +693,22 @@ class ColorChangeWidget(QtWidgets.QWidget):
     #### Clear Tag
     @staticmethod
     def selected_clips():
-        """Los clips seleccionados en el timeline, sin los efectos."""
+        """(guid de la secuencia, guid de cada clip seleccionado), sin los efectos."""
         seq = hiero.ui.activeSequence()
         if not seq:
-            return []
-        return [
-            item for item in hiero.ui.getTimelineEditor(seq).selection()
-            if not isinstance(item, hiero.core.EffectTrackItem)
+            return "", []
+        return seq.guid(), [
+            item.guid() for item in hiero.ui.getTimelineEditor(seq).selection()
+            if not isinstance(item, hiero.core.EffectTrackItem) and hasattr(item, "guid")
         ]
 
-    def clear_tags(self, project, clips):
-        """Borra los tags de esos clips, en un undo de su proyecto."""
+    def clear_tags(self, project, sequence_guid, guids):
+        """Borra los tags de los clips que sigan en esa secuencia, en un undo de su proyecto."""
         import importlib.util
 
         if not is_open(project):
             return
+        clips = clips_by_guid(project, sequence_guid, guids)
         project.beginUndo("Run External Script")
         try:
             module = None
@@ -789,8 +792,8 @@ class ColorChangeWidget(QtWidgets.QWidget):
         """
         clear = None
         if button_name in self.CLEAR_TAG_BUTTONS:
-            project, clips = active_project(), self.selected_clips()
-            clear = lambda: self.clear_tags(project, clips)
+            project, selected = active_project(), self.selected_clips()
+            clear = lambda: self.clear_tags(project, *selected)
         started = self.change_clip_color_and_push_status(
             color, button_name, on_end=clear, **options
         )
@@ -972,10 +975,20 @@ class ColorChangeWidget(QtWidgets.QWidget):
             module = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(module)
 
+            # Los del click: el Push termina despues y puede haber otro timeline activo.
+            project, sequence = active_project(), hiero.ui.activeSequence()
+            sequence_guid = sequence.guid() if sequence else ""
+
             # Definir callback que cambia el color SOLO después de push exitoso
-            def change_color_callback(clip, base_name, exr_name):
+            def change_color_callback(clip_guid, base_name, exr_name):
                 """Callback que cambia el color del clip después de push exitoso"""
                 try:
+                    found = clips_by_guid(project, sequence_guid, [clip_guid])
+                    if not found:
+                        debug_print(f"Sin cambiar el color, el clip ya no esta abierto: {exr_name}")
+                        return
+                    clip = found[0]
+
                     def _clip_file_path(item):
                         try:
                             fileinfos = item.source().mediaSource().fileinfos()
@@ -1015,27 +1028,24 @@ class ColorChangeWidget(QtWidgets.QWidget):
                             status_color=status_color,
                         )
 
-                    # El del clip: el Push termina despues y puede haber otro timeline activo.
-                    project = project_of_clip(clip)
-                    if project:
-                        project.beginUndo("Change Clip Color")
-                        try:
-                            bin_item = clip.source().binItem()
-                            if bin_item:
-                                active_version = bin_item.activeVersion()
-                                if active_version:
-                                    bin_item.setColor(color)
-                                    _notify_open_pull_windows()
-                                    debug_print(
-                                        f"Color cambiado para clip (después de push exitoso): {exr_name}"
-                                    )
-                            if (
-                                submission_mode
-                                and button_name in self.CLEAR_TAG_BUTTONS
-                            ):
-                                self.delete_tags_from_clip(clip)
-                        finally:
-                            project.endUndo()
+                    project.beginUndo("Change Clip Color")
+                    try:
+                        bin_item = clip.source().binItem()
+                        if bin_item:
+                            active_version = bin_item.activeVersion()
+                            if active_version:
+                                bin_item.setColor(color)
+                                _notify_open_pull_windows()
+                                debug_print(
+                                    f"Color cambiado para clip (después de push exitoso): {exr_name}"
+                                )
+                        if (
+                            submission_mode
+                            and button_name in self.CLEAR_TAG_BUTTONS
+                        ):
+                            self.delete_tags_from_clip(clip)
+                    finally:
+                        project.endUndo()
                 except Exception as e:
                     debug_print(f"Error cambiando color del clip {exr_name}: {e}")
                     show_error(

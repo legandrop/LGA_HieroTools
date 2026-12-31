@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.34 | Lega
+  LGA_NKS_Flow_Push v4.35 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,9 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.35: Si el chequeo previo no contesta en 30 s, suelta el boton, avisa y descarta
+         la respuesta tardia. Despues del click no guarda clips de Hiero, solo su
+         guid(). Si se frena a mitad de varios clips, dice cuales salieron y cuales no.
   v4.34: El chequeo previo va en otro hilo: con ShotSync congelaba Nuke Studio
          ~0,9 s en cada click. Los clips, las rutas y las versiones se leen al
          hacer click, y sigue siendo la sesion del momento. Antes de escribir,
@@ -2529,7 +2532,7 @@ class Worker(QRunnable):
         if not self.push_check:
             return None
         try:
-            reason = self.push_check.blocker()
+            reason = self.push_check.blocker(self.base_name)
         except Exception as exc:
             debug_print(f"Worker: fallo el chequeo antes de escribir: {exc}")
             reason = self.push_check.block(f"The ShotSync session could not be checked:\n{exc}")
@@ -2537,11 +2540,8 @@ class Worker(QRunnable):
             return None
         self.blocked = True
         self.silent = not self.push_check.first_notice()
-        if self.push_check.clips > 1:
-            reason += (
-                "\n\nThe clips of this Push that were not written yet were not pushed. "
-                "They keep their color."
-            )
+        if len(self.push_check.names) > 1:
+            reason += self.push_check.clips_text()
         else:
             reason += f"\n\n{self.base_name} was not pushed."
         if self.message:
@@ -3474,6 +3474,19 @@ def handle_version_check_result(version_check_result, worker, update_callback):
 
 # Pasado este rato (el dialogo de la nota abierto), se vuelve a chequear antes de escribir.
 CHECK_FRESH_SEC = 5.0
+# Cuanto se espera al chequeo. El CLI tiene su propio tope (8 s), pero subprocess puede
+# quedar esperando a un proceso hijo que se quedo con la salida abierta.
+CHECK_LIMIT_SEC = 30
+_NO_ANSWER = (
+    "The check before the Push did not answer in %d seconds.\n\n"
+    "The status was not pushed. Try again." % CHECK_LIMIT_SEC
+)
+# Mientras un hilo sin respuesta siga vivo, cada cuanto se junta la basura a mano.
+_GC_MS = 5000
+_CHECK_THREAD = "LGA_PushPreflight"
+# Cuantos clips nombra el aviso de un Push frenado; el log los tiene todos.
+_MAX_NAMES = 12
+
 _TOO_LONG = (
     "Nuke Studio was busy for too long with a dialog, a menu or a timeline change.\n\n"
     "The status was not pushed. Try again."
@@ -3487,10 +3500,11 @@ class PushCheck:
     y Submission Note, que siempre chequearon de nuevo despues de leer del servidor.
     """
 
-    def __init__(self, mode, states, clips=1, strict=False):
+    def __init__(self, mode, states, names=(), strict=False):
         self.mode = mode
         self.states = states  # {app: estado del preflight, con checked_at}
-        self.clips = clips
+        self.names = list(dict.fromkeys(names))  # los clips del Push, en orden
+        self.sent = set()  # los que ya pasaron a escribirse
         self.strict = strict
         self.reason = ""
         self.noticed = False
@@ -3498,12 +3512,32 @@ class PushCheck:
         self.failure = ""
         self.lock = threading.Lock()
 
-    def blocker(self):
-        """Por que ya no se puede escribir, o "". Corre en el Worker, justo antes."""
+    def blocker(self, name=""):
+        """Por que ya no se puede escribir ese clip, o "". Corre en el Worker, justo antes."""
         with self.lock:
             if not self.reason:
                 self.reason = self._look()
+            if self.reason:
+                self.sent.discard(name)  # un reintento que no llego a salir
+            else:
+                self.sent.add(name)
             return self.reason
+
+    def clips_text(self):
+        """Que clips salieron y cuales no. Una vez frenado ya no cambia."""
+        with self.lock:
+            sent = [name for name in self.names if name in self.sent]
+            rest = [name for name in self.names if name not in self.sent]
+        debug_print(f"Push frenado. Enviados: {sent}. Sin enviar: {rest}")
+
+        def listed(title, names):
+            if not names:
+                return ""
+            more = len(names) - _MAX_NAMES
+            lines = names[:_MAX_NAMES] + (["and %d more" % more] if more > 0 else [])
+            return "\n\n%s\n%s" % (title, "\n".join("- " + line for line in lines))
+
+        return listed("Already sent:", sent) + listed("Not pushed, they keep their color:", rest)
 
     def block(self, reason):
         """Frena tambien a los clips que faltan. Devuelve el motivo que vale."""
@@ -3660,13 +3694,19 @@ def _when_free(callback, watch=None, limit=MAX_WAIT_S):
     QtCore.QTimer.singleShot(0, look)
 
 
-def _run_when_free(watch, action, gave_up=None, closing=None):
-    """Corre action() con Nuke Studio libre. Si no se libera, gave_up() y un aviso."""
+def _warn_when_free(watch, text):
+    """El cartel, cuando se pueda mostrar. Es lo ultimo: deja de escuchar los cierres."""
 
     def warn(outcome):
         watch.stop()
         if outcome == FREE:
-            show_warning(None, "Push", _TOO_LONG)
+            show_warning(None, "Push", text)
+
+    _when_free(warn, watch, limit=None)
+
+
+def _run_when_free(watch, action, gave_up=None, closing=None):
+    """Corre action() con Nuke Studio libre. Si no se libera, gave_up() y un aviso."""
 
     def go(outcome):
         if outcome == FREE:
@@ -3679,8 +3719,7 @@ def _run_when_free(watch, action, gave_up=None, closing=None):
             debug_print("Push cancelado: Nuke Studio estuvo ocupado demasiado tiempo")
             if gave_up:
                 gave_up()
-            # El cartel, cuando se pueda mostrar.
-            _when_free(warn, watch, limit=None)
+            _warn_when_free(watch, _TOO_LONG)
 
     _when_free(go, watch)
 
@@ -3709,6 +3748,7 @@ class PushPreflight(QObject):
 
     on_wait(True/False): empieza y termina la espera. resume(estados, error): sigue
     el Push. on_end(): termino, salga como salga, salvo que se cierre Nuke Studio.
+    Si no contesta en CHECK_LIMIT_SEC se deja de esperar y lo que llegue se descarta.
     """
 
     checked = Signal(object)
@@ -3718,7 +3758,6 @@ class PushPreflight(QObject):
         self.targets, self.on_wait, self.resume, self.on_end = targets, on_wait, resume, on_end
         self.watch = CloseWatch()
         self.thread = None
-        self.gc_was_enabled = False
         self.checked.connect(self._on_checked, Qt.QueuedConnection)
 
     def start(self):
@@ -3726,12 +3765,12 @@ class PushPreflight(QObject):
         self.thread = threading.Thread(
             target=_check_in_thread,
             args=(self.targets, self.checked),
-            name="LGA_PushPreflight",
+            name=_CHECK_THREAD,
             daemon=True,
         )
         # Python junta basura en el hilo que justo pide memoria: si es este, destruye
         # ahi objetos de la interfaz, y eso puede cerrar Nuke Studio.
-        self.gc_was_enabled = gc.isenabled()
+        self.thread.paused_gc = gc.isenabled()
         gc.disable()
         try:
             self.on_wait(True)
@@ -3744,6 +3783,13 @@ class PushPreflight(QObject):
             self.watch.stop()
             on_wait(False)
             raise
+        QtCore.QTimer.singleShot(CHECK_LIMIT_SEC * 1000, lambda: self._limit())
+
+    def _take(self):
+        """(on_wait, resume, on_end), y los suelta: no quedan colgados de este objeto."""
+        taken = self.on_wait, self.resume, self.on_end
+        self.on_wait = self.resume = self.on_end = None
+        return taken
 
     @Slot(object)
     def _on_checked(self, result):
@@ -3751,9 +3797,10 @@ class PushPreflight(QObject):
         _preflight = None
         self.thread.join()  # ya aviso: solo le falta morir
         self._resume_gc()
-        # Los clips viajan en estas funciones: no quedan colgados de este objeto.
-        on_wait, resume, on_end = self.on_wait, self.resume, self.on_end
-        self.on_wait = self.resume = self.on_end = None
+        if self.resume is None:
+            debug_print("Push: el chequeo contesto tarde, se descarta")
+            return
+        on_wait, resume, on_end = self._take()
 
         def let_go():
             self.watch.stop()
@@ -3774,18 +3821,48 @@ class PushPreflight(QObject):
                 if not quitting:
                     on_end()
 
-        def gave_up():
-            on_wait(False)
-            # Como al cancelar, pero sin tocar el proyecto mientras siga ocupado.
-            _when_free(
-                lambda outcome: on_end() if outcome == FREE else None,
-                self.watch, limit=None,
-            )
+        _run_when_free(
+            self.watch, go, lambda: self._cancel(on_wait, on_end), closing=let_go
+        )
 
-        _run_when_free(self.watch, go, gave_up, closing=let_go)
+    def _cancel(self, on_wait, on_end):
+        """El boton vuelve ya. on_end() toca el proyecto: recien con Nuke Studio libre."""
+        on_wait(False)
+        _when_free(
+            lambda outcome: on_end() if outcome == FREE else None, self.watch, limit=None
+        )
+
+    def _limit(self):
+        if self.resume is None or not self.thread.is_alive():
+            return  # ya contesto
+        debug_print(f"Push cancelado: el chequeo no contesto en {CHECK_LIMIT_SEC} s")
+        on_wait, _resume, on_end = self._take()
+        self.watch.closing = False  # un cierre que la persona cancelo no avisa
+        self._cancel(on_wait, on_end)
+        _warn_when_free(self.watch, _NO_ANSWER)
+        self._collect_while_checking()
+
+    def _collect_while_checking(self):
+        """El recolector sigue en pausa mientras el hilo viva: la basura se junta desde aca."""
+        if self.thread.is_alive():
+            gc.collect(1)
+            # La lambda sostiene este objeto aunque otro Push ya haya recargado el modulo.
+            QtCore.QTimer.singleShot(_GC_MS, lambda: self._collect_while_checking())
+        else:
+            self._resume_gc()
 
     def _resume_gc(self):
-        if self.gc_was_enabled:
+        """El recolector vuelve, salvo que quede otro hilo de Push vivo: ahi lo devuelve ese."""
+        if not self.thread.paused_gc:
+            return
+        self.thread.paused_gc = False
+        others = [
+            thread for thread in threading.enumerate()
+            if thread.name == _CHECK_THREAD and thread is not self.thread
+        ]
+        for thread in others:
+            thread.paused_gc = True
+        if not others:
             gc.enable()
 
 
@@ -4151,7 +4228,7 @@ def push_from_selected_clips(
     Args:
         button_name: Nombre del botón de estado (ej: "Corrections", "Rev Dir", etc.)
         per_clip_callback: Función opcional que se ejecuta después de cada push exitoso.
-                          Recibe (clip, base_name, exr_name) como parámetros.
+                          Recibe (guid del clip, base_name, exr_name).
                           Se ejecuta SOLO cuando el push es exitoso (no se cancela).
         flow_target_version_mode: Si True, activa el flujo Shift+Click para elegir
                           versión destino en Flow (solo permitido con 1 clip).
@@ -4347,6 +4424,9 @@ def push_from_selected_clips(
     for idx, (clip, _fp, _en) in enumerate(valid_clips, start=1):
         debug_print(f"  [final {idx}] {_describe_clip_for_log(clip)}")
 
+    # De aca en adelante no se guarda ningun clip: en la espera se puede borrar.
+    checked_clips = [(clip.guid(), file_path, exr_name) for clip, file_path, exr_name in valid_clips]
+
     clip_versions = None
     if len(valid_clips) == 1 and is_note_capable(status_translation.get(button_name)):
         clip_versions = get_clip_versions_from_timeline()
@@ -4366,13 +4446,13 @@ def push_from_selected_clips(
             return
         started = _push_checked_clips(
             button_name,
-            valid_clips,
+            checked_clips,
             targets,
             preflight_by_app,
             PushCheck(
                 context_mode,
                 preflight_by_app,
-                clips=len(valid_clips),
+                names=[clean_base_name(name.replace(".%", "_%")) for _, _, name in checked_clips],
                 strict=submission_mode or flow_target_version_mode,
             ),
             clip_versions,
@@ -4400,17 +4480,20 @@ def _push_checked_clips(
     flow_target_version_mode,
     submission_mode,
 ):
-    """El Push de los clips ya leídos y validados: diálogos y Workers. No lee el timeline."""
+    """El Push de los clips ya leídos y validados: diálogos y Workers. No lee el timeline.
+
+    valid_clips: [(guid del clip, ruta, nombre del archivo)].
+    """
     # Determinar si el estado requiere comentario.
     sg_status = status_translation.get(button_name, None)
     needs_message = is_note_capable(sg_status)
 
-    def create_clip_callback(current_clip, current_base_name, current_exr_name):
+    def create_clip_callback(clip_guid, current_base_name, current_exr_name):
         """Crea un callback que ejecuta per_clip_callback si existe."""
         def callback_wrapper(success):
             if success and per_clip_callback:
                 try:
-                    per_clip_callback(current_clip, current_base_name, current_exr_name)
+                    per_clip_callback(clip_guid, current_base_name, current_exr_name)
                 except Exception as e:
                     debug_print(f"Error ejecutando per_clip_callback: {e}")
                     show_error(
@@ -4434,9 +4517,9 @@ def _push_checked_clips(
             )
             return False
 
-        clip, file_path, exr_name = valid_clips[0]
+        clip_guid, file_path, exr_name = valid_clips[0]
         base_name = clean_base_name(exr_name.replace(".%", "_%"))
-        clip_callback = create_clip_callback(clip, base_name, exr_name)
+        clip_callback = create_clip_callback(clip_guid, base_name, exr_name)
 
         submission_loader = LoadSubmissionWorker(base_name, exr_name, file_path=file_path)
         watch = CloseWatch()
@@ -4542,10 +4625,10 @@ def _push_checked_clips(
             )
             return False
         else:
-            clip, file_path, exr_name = valid_clips[0]
+            clip_guid, file_path, exr_name = valid_clips[0]
             exr_name_processed = exr_name.replace(".%", "_%")
             base_name = clean_base_name(exr_name_processed)
-            clip_callback = create_clip_callback(clip, base_name, exr_name)
+            clip_callback = create_clip_callback(clip_guid, base_name, exr_name)
 
             loader_worker = LoadFlowVersionsWorker(
                 base_name, exr_name, file_path=file_path
@@ -4684,7 +4767,7 @@ def _push_checked_clips(
     success_count = 0
     failed_count = 0
 
-    for (clip, file_path, exr_name), target in zip(valid_clips, targets):
+    for (clip_guid, file_path, exr_name), target in zip(valid_clips, targets):
         try:
             # Extraer base_name del clip
             # Reemplazar patrón .% por _% para análisis
@@ -4700,7 +4783,7 @@ def _push_checked_clips(
             # Si son múltiples clips, ya tenemos el mensaje compartido
             if len(valid_clips) == 1:
                 # Un solo clip: usar Push_Task_Status con callback
-                clip_callback = create_clip_callback(clip, base_name, exr_name)
+                clip_callback = create_clip_callback(clip_guid, base_name, exr_name)
                 result = Push_Task_Status(
                     button_name,
                     base_name,
@@ -4716,7 +4799,7 @@ def _push_checked_clips(
                 # Necesitamos crear un worker manualmente porque ya tenemos el mensaje
                 if needs_message:
                     # Estados que necesitan mensaje: usar el mensaje compartido
-                    clip_callback = create_clip_callback(clip, base_name, exr_name)
+                    clip_callback = create_clip_callback(clip_guid, base_name, exr_name)
                     worker = Worker(
                         button_name,
                         base_name,
@@ -4743,7 +4826,7 @@ def _push_checked_clips(
                     result = True
                 else:
                     # Estados que NO necesitan mensaje: usar Push_Task_Status con callback
-                    clip_callback = create_clip_callback(clip, base_name, exr_name)
+                    clip_callback = create_clip_callback(clip_guid, base_name, exr_name)
                     result = Push_Task_Status(
                         button_name,
                         base_name,
