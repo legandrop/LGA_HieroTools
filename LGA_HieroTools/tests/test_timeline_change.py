@@ -6,11 +6,15 @@ timeline en curso (LGA_NKS_TimelineChange).
   - cerrar un proyecto procesa eventos con la ventana congelada;
   - Download Clip deja los marcadores para despues, sin perder ninguno;
   - un pedido de RemoteNav espera a que termine el cambio y despues se atiende;
-  - TL Refresh sin viewer avisa y no toca nada.
+  - TL Refresh sin viewer avisa y no toca nada;
+  - un segundo cambio espera a que termine el primero, y gana el ultimo pedido;
+  - TL Refresh, cerrar un proyecto y un click del Pull se ignoran en el medio;
+  - abrir un proyecto y terminar de abrirlo esperan, con tope.
 """
 
 import ast
 import json
+import os
 import sys
 import tempfile
 import types
@@ -70,28 +74,68 @@ class FreezeTest(ChangeCase):
             done.append(1)
         self.assertEqual((done, self.change.window_frozen()), ([1], False))
 
-    def test_a_switch_inside_a_switch(self):
-        switch, seen = self.load("switch_bajo_test", base.SWITCH), []
+
+class SecondRequestTest(ChangeCase):
+    def setUp(self):
+        super().setUp()
+        self.timers = []
+        sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"].QtCore.QTimer = (
+            types.SimpleNamespace(singleShot=lambda _ms, slot: self.timers.append(slot)))
+        self.switch = self.load("switch_bajo_test", base.SWITCH)
+        self.runs, self.inside = [], []
 
         def impl(name, _project, _force):
-            if name == "afuera":
-                switch.switch_to_sequence_hybrid("adentro")
-                seen.append(self.window.enabled)
+            self.runs.append(name)
+            while name == "afuera" and self.inside:
+                self.assertFalse(self.inside.pop(0)())
+                self.assertFalse(self.window.enabled)
             return True
 
-        switch._switch_to_sequence_impl = impl
-        self.assertTrue(switch.switch_to_sequence_hybrid("afuera"))
-        self.assertEqual((seen, self.window.enabled), ([False], True))
+        self.switch._switch_to_sequence_impl = impl
+
+    def ask(self, name, project=None):
+        return lambda: self.switch.switch_to_sequence_hybrid(name, project)
+
+    def run_timers(self):
+        pending, self.timers[:] = list(self.timers), []
+        for slot in pending:
+            slot()
+
+    def test_the_last_request_runs_when_the_change_ends(self):
+        self.inside = [self.ask("102"), self.ask("103", self.project)]
+        self.assertTrue(self.ask("afuera")())
+        self.assertEqual((self.runs, self.window.enabled), (["afuera"], True))
+        self.run_timers()
+        self.assertEqual(self.runs, ["afuera", "103"])
+        self.assertEqual(self.timers, [])
+
+    def test_it_runs_also_if_the_change_fails(self):
+        with self.assertRaises(ValueError):
+            with self.change.timeline_change():
+                self.ask("102")()
+                raise ValueError
+        self.run_timers()
+        self.assertEqual(self.runs, ["102"])
+
+    def test_a_project_closed_while_waiting_is_not_touched(self):
+        with self.change.timeline_change():
+            self.ask("102", types.SimpleNamespace())()
+        self.run_timers()
+        self.assertEqual(self.runs, [])
+
+    def test_a_change_alone_leaves_nothing_pending(self):
+        self.ask("afuera")()
+        self.assertEqual(self.timers, [])
 
 
 class PanelTest(ChangeCase):
-    def method(self, name, **values):
-        tree = ast.parse(PANEL.read_text(encoding="utf-8"))
+    def method(self, name, source=PANEL, **values):
+        tree = ast.parse(source.read_text(encoding="utf-8"))
         node = next(n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef) and n.name == name)
         scope = dict(hiero=sys.modules["hiero"], debug_print=lambda *_a: None,
                      in_progress=self.change.in_progress,
                      timeline_change=self.change.timeline_change, **values)
-        exec(compile(ast.Module([node], []), str(PANEL), "exec"), scope)
+        exec(compile(ast.Module([node], []), str(source), "exec"), scope)
         return scope[name]
 
     def test_closing_a_project_processes_events_frozen(self):
@@ -113,6 +157,113 @@ class PanelTest(ChangeCase):
         self.window.enabled = False
         end(None)
         self.assertTrue(self.window.enabled)
+
+
+    def test_closing_a_project_during_a_change_is_ignored(self):
+        close = self.method("close_project")
+        panel = types.SimpleNamespace(_closing_project_keys=mock.MagicMock())
+        with self.change.timeline_change():
+            close(panel, types.SimpleNamespace(guid=lambda: "g"))
+        self.assertEqual(panel._closing_project_keys.mock_calls, [])
+
+    def poll(self):
+        timers, clock, done = [], types.SimpleNamespace(now=100.0), []
+        self.ui.activeSequence = lambda: types.SimpleNamespace(
+            name=lambda: "101", project=lambda: self.project)
+        method = self.method(
+            "_poll_post_open", MAX_WAIT_S=self.change.MAX_WAIT_S, POST_OPEN_POLL_MS=50,
+            POST_OPEN_STABLE_MS=0, POST_OPEN_TIMEOUT_MS=5000,
+            time=types.SimpleNamespace(time=lambda: clock.now),
+            QtCore=types.SimpleNamespace(QTimer=types.SimpleNamespace(
+                singleShot=lambda _ms, slot: timers.append(slot))))
+        panel = types.SimpleNamespace(
+            _post_open={"project": self.project, "start": 100.0, "last": "101", "since": 100.0},
+            _finish_project_open=lambda _p, name, _ms: done.append(name),
+            _call_post_open_done=lambda _d: done.append("aviso"), _poll_post_open="otra vez")
+        return (lambda: method(panel)), timers, clock, done
+
+    def test_the_end_of_an_opening_waits_for_a_change(self):
+        poll, timers, _clock, done = self.poll()
+        with self.change.timeline_change():
+            poll()
+            self.assertEqual((timers, done), (["otra vez"], []))
+        poll()
+        self.assertEqual((timers, done), (["otra vez"], ["101", "aviso"]))
+
+    def test_an_opening_does_not_wait_for_itself(self):
+        self.window.enabled = False  # begin_project_open()
+        poll, timers, _clock, done = self.poll()
+        poll()
+        self.assertEqual((timers, done), ([], ["101", "aviso"]))
+
+    def test_the_wait_of_an_opening_has_a_limit(self):
+        poll, _timers, clock, done = self.poll()
+        with self.change.timeline_change():
+            poll()
+            clock.now += self.change.MAX_WAIT_S
+            poll()
+        self.assertEqual(done, ["101", "aviso"])
+
+    def test_a_click_in_the_pull_during_a_change_is_ignored(self):
+        source = base.PACK / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
+        ensure, warning = mock.Mock(return_value=False), mock.Mock()
+        go = self.method("navigate_to_pull_result", source=source, show_warning=warning,
+                         _ensure_pull_result_sequence_active=ensure)
+        with self.change.timeline_change():
+            self.assertFalse(go({}))
+        self.assertEqual((ensure.mock_calls, warning.mock_calls), ([], []))
+        go({})
+        self.assertEqual(len(ensure.mock_calls), 1)
+
+
+class OpenProjectTest(ChangeCase):
+    def setUp(self):
+        super().setUp()
+        self.timers, self.results, self.now, self.current = [], [], 0.0, True
+        source = base.SHARED / "LGA_NKS_ShotNavigation.py"
+        node = next(n for n in ast.parse(source.read_text(encoding="utf-8")).body
+                    if getattr(n, "name", "") == "_open_then_navigate")
+        self.core = types.SimpleNamespace(openProject=mock.Mock(return_value="proyecto"))
+        scope = dict(
+            os=os, traceback=mock.Mock(), hiero=types.SimpleNamespace(core=self.core),
+            time=types.SimpleNamespace(monotonic=lambda: self.now),
+            MAX_WAIT_S=self.change.MAX_WAIT_S, in_progress=self.change.in_progress,
+            QtCore=types.SimpleNamespace(QTimer=types.SimpleNamespace(
+                singleShot=lambda _ms, slot: self.timers.append(slot))),
+            find_project_hrox=lambda _p: ("x.hrox", ""), debug_print=lambda *_a: None,
+            _projects_panel_instance=mock.Mock(), STATUS_ERROR="error",
+            _result=lambda status, detail: status)
+        exec(compile(ast.Module([node], []), str(source), "exec"), scope)
+        scope["_open_then_navigate"](
+            "PROJA", "0100", None, None, self.results.append, None, lambda: self.current)
+
+    def step(self):
+        self.timers.pop(0)()
+
+    def test_the_project_opens_after_the_change(self):
+        with self.change.timeline_change():
+            self.step()
+            self.step()
+            self.core.openProject.assert_not_called()
+        self.step()
+        self.core.openProject.assert_called_once_with("x.hrox")
+        self.assertEqual((self.timers, self.results), ([], []))
+
+    def test_the_wait_has_a_limit(self):
+        with self.change.timeline_change():
+            self.step()
+            self.now = self.change.MAX_WAIT_S
+            self.step()
+        self.assertEqual((self.timers, self.results), ([], ["error"]))
+        self.core.openProject.assert_not_called()
+
+    def test_a_request_that_expired_waiting_opens_nothing(self):
+        with self.change.timeline_change():
+            self.step()
+        self.current = False
+        self.step()
+        self.assertEqual((self.timers, self.results), ([], ["error"]))
+        self.core.openProject.assert_not_called()
 
 
 class WatcherTest(ChangeCase):
@@ -241,6 +392,12 @@ class RefreshTest(ChangeCase):
         self.warnings.assert_called_once_with(True)
         self.assertEqual((self.runs, self.world.current_calls), ([], 0))
 
+    def test_during_a_change_it_is_ignored_without_a_false_warning(self):
+        self.wrap._refresh = self.runs.append
+        with self.change.timeline_change():  # el viewer ya se cerro
+            self.wrap.main()
+        self.assertEqual((self.runs, self.warnings.mock_calls, self.world.current_calls), ([], [], 0))
+
     def test_with_viewer_it_refreshes_searching_once(self):
         viewer = self.viewer("sequenceviewer.1", current=True)
         self.wrap._refresh = self.runs.append
@@ -249,7 +406,8 @@ class RefreshTest(ChangeCase):
         self.warnings.assert_not_called()
 
     def test_if_the_search_fails_it_refreshes_as_always(self):
-        self.wrap.open_viewers = mock.Mock(side_effect=RuntimeError("Qt"))
+        self.viewer("sequenceviewer.1", current=True)
+        self.wrap.find_host_windows = mock.Mock(side_effect=RuntimeError("Qt"))
         self.wrap._refresh = self.runs.append
         self.wrap.main()
         self.assertEqual(self.runs, [None])

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.50 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.51 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,10 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.51: El viewer y el timeline viejos se cierran solo si se abrio uno nuevo, y nunca
+         uno con el nombre del nuevo. Si el viewer activo no muestra el timeline
+         activo (el de un clip, por ejemplo) avisa y no toca nada. Durante otro
+         cambio de timeline se ignora.
   v1.50: Las busquedas de widgets de Hiero pausan el recolector de Python
          (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.49: Sin ningun viewer abierto avisa y no toca nada: currentViewer() creaba uno
@@ -51,14 +55,14 @@ import queue
 from logging.handlers import QueueHandler, QueueListener
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
-from LGA_NKS_Shared.LGA_NKS_TimelineChange import timeline_change
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, timeline_change
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtWidgets,
     QtCore,
     is_widget_alive,
     without_gc,
 )
-from LGA_NKS_Shared.LGA_NKS_HostWindows import find_host_windows, open_viewers
+from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows, open_viewers
 import time
 
 DEBUG = True
@@ -334,6 +338,14 @@ def restore_timeline_state(state, timeline_editor=None):
         debug_print(f"Error al restaurar el estado: {e}")
         return False
 
+def get_window_name(host_object):
+    """objectName de la ventana de un viewer o un timeline de hiero.ui, o "" si no se puede leer."""
+    try:
+        return host_object.window().objectName() or ""
+    except Exception:
+        return ""
+
+
 def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name=None, old_timeline_object_name=None):
     """
     Cierra viewers Y timelines viejos de forma SEGURA usando deleteLater() (no close()).
@@ -559,26 +571,56 @@ def main():
     Refresca con el repintado de la ventana principal congelado, igual que el
     cambio de timeline: se ve solo el estado final.
     """
+    # Antes que nada: en medio de otro cambio puede no haber viewer, y el aviso seria falso.
+    if in_progress():
+        debug_print("Hay un cambio de timeline en curso: se ignora")
+        return
     try:
-        viewers = open_viewers()
+        viewers = find_host_windows(VIEWER)
     except Exception as e:
         debug_print(f"No se pudieron buscar los viewers: {e}")
         viewers = None
-    if viewers is not None and not viewers:
-        from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
-
-        debug_print("No hay ningún viewer abierto: no se refresca")
-        show_warning(None, "TL Refresh", "There is no viewer open. Open the timeline in a viewer and try again.")
+    if viewers is not None and not open_viewers(viewers):
+        _warn("There is no viewer open. Open the timeline in a viewer and try again.")
+        return
+    if not active_viewer_shows_active_sequence():
+        _warn("The active viewer isn't showing the active timeline. Click the timeline's viewer and try again.")
         return
     with timeline_change(debug_print):
-        _refresh(viewers)
+        reopened = _refresh(viewers)
+    if reopened is False:
+        _warn("The timeline couldn't be reopened. The one you had is still open.")
+
+
+def _warn(text):
+    from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
+
+    debug_print(f"Aviso: {text}")
+    show_warning(None, "TL Refresh", text)
+
+
+def active_viewer_shows_active_sequence():
+    """
+    El refresh reabre la secuencia del viewer activo y cierra el timeline activo:
+    si no son la misma, cerraria uno que no reabrio.
+    """
+    try:
+        shown = hiero.ui.currentViewer().player().sequence()
+        active = hiero.ui.activeSequence()
+        if shown is None or active is None:
+            return False
+        return bool(shown == active or shown.guid() == active.guid())
+    except Exception as e:
+        debug_print(f"No se pudo comparar el viewer con el timeline: {e}")
+        return False
 
 
 def _refresh(viewers=None):
     """
     Función principal que coordina la ejecución de todos los scripts
 
-    viewers: resultado reciente de open_viewers(), para no buscar de nuevo.
+    viewers: resultado reciente de find_host_windows(VIEWER), para no buscar de nuevo.
+    Devuelve False si el timeline no se pudo reabrir; en ese caso no cierra nada.
     """
     try:
         start_total = time.time()
@@ -652,12 +694,18 @@ def _refresh(viewers=None):
         refresh_module = import_script('LGA_NKS_Timeline_Refresh')
         new_timeline = None
         new_viewer = None
+        sheets_touched = []
         if refresh_module:
             def close_sheets():
+                sheets_touched.append(True)
                 closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
                 debug_print(f"Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
 
-            result = refresh_module.main(before_open=close_sheets)
+            try:
+                result = refresh_module.main(before_open=close_sheets)
+            except Exception as e:
+                debug_print(f"❌ Error reabriendo el timeline: {e}")
+                result = None
             if result and len(result) >= 2:
                 new_timeline, new_viewer = result[:2]  # Solo necesitamos timeline y viewer nuevos
                 debug_print(f"Timeline nuevo recibido: {hex(id(new_timeline)) if new_timeline else None}")
@@ -665,15 +713,16 @@ def _refresh(viewers=None):
                 if len(result) >= 4:
                     debug_print(f"Viewer viejo objectName: {result[2]}")
                     debug_print(f"Timeline viejo objectName: {result[3]}")
-            wait_until_settled(lambda: get_timeline_state(new_timeline), 0.01, "Apertura")
+            if new_timeline:
+                wait_until_settled(lambda: get_timeline_state(new_timeline), 0.01, "Apertura")
         debug_print(f"Tiempo ejecutando refresh timeline: {time.time() - start_time:.3f} segundos")
 
-        # Si no obtuvimos el timeline nuevo, usar activeSequence() como fallback
+        # Sin timeline nuevo, el viejo es el unico que hay: no se cierra nada.
         if not new_timeline:
-            debug_print("⚠️ No se obtuvo timeline nuevo, usando activeSequence() como fallback")
-            active_seq = hiero.ui.activeSequence()
-            if active_seq:
-                new_timeline = hiero.ui.getTimelineEditor(active_seq)
+            debug_print("⚠️ El timeline no se reabrió: no se cierra nada")
+            if sheets_touched:
+                spreadsheet_columns.refresh(active_seq_before)
+            return False
 
         start_time = time.time()
         reduce_module = import_script('LGA_NKS_Reduce_SeqWin')
@@ -707,6 +756,15 @@ def _refresh(viewers=None):
         wait_until_settled(lambda: get_refreshed_view(new_timeline), 0.2, "Vista final")
 
         # 7. Cerrar JUNTOS el viewer y el timeline viejos: cerrar uno solo crashea Hiero.
+        # Nunca el nuevo: Hiero puede reusar la ventana o su nombre. Se compara contra
+        # lo que devolvio la apertura, porque la secuencia es la misma en los dos.
+        new_timeline_name = get_window_name(new_timeline)
+        if old_viewer_object_name in (get_window_name(new_viewer), get_window_name(hiero.ui.currentViewer())):
+            debug_print(f"El viewer nuevo se llama igual que el viejo: no se cierra ({old_viewer_object_name})")
+            old_viewer_object_name = None
+        if not new_timeline_name or old_timeline_object_name == new_timeline_name:
+            debug_print(f"El timeline viejo no se distingue del nuevo: no se cierra ({old_timeline_object_name})")
+            old_timeline_object_name = None
         if old_viewer_object_name or old_timeline_object_name:
             find_and_close_old_viewers_and_timelines_safe(
                 old_viewer_object_name=old_viewer_object_name,

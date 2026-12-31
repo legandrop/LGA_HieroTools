@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.48 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.49 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.49: Un pedido que llega durante otro cambio no entra: corre cuando ese termina, y si
+         hubo varios gana el ultimo. El cierre del par original saltea el Contact Sheet.
 
   v2.48: El congelado pasa a LGA_NKS_TimelineChange: un switch que corre adentro de otro
          ya no descongela la ventana del de afuera.
@@ -94,7 +97,7 @@ from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import (
 from LGA_NKS_Projects_Panel_py import LGA_NKS_TimelineMemory as timeline_memory
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
-from LGA_NKS_Shared.LGA_NKS_TimelineChange import timeline_change
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, run_after, timeline_change
 from LGA_NKS_Shared.LGA_NKS_ViewerColor import (
     apply_viewer_color as _apply_viewer_settings,
     get_viewer_color as _get_viewer_state,
@@ -165,7 +168,7 @@ SWITCH_CLEANUP_WAIT_TIMEOUT = 8.0
 SWITCH_CLEANUP_WAIT_INTERVAL = 0.10
 SWITCH_CLEANUP_LOG_INTERVAL = 0.50
 
-from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows, open_viewers
+from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows, is_contact_sheet, open_viewers
 
 # Qt import (según entorno)
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
@@ -549,6 +552,7 @@ def _close_old_viewer_and_timeline_safe(old_viewer_object_name, old_timeline_obj
 
                 if (
                     old_viewer_object_name
+                    and not is_contact_sheet(widget)
                     and obj_name == old_viewer_object_name
                     and "Foundry::Storm::UI::Viewer" in class_name
                 ):
@@ -1083,9 +1087,27 @@ def switch_to_sequence_hybrid(target_sequence_name, target_project=None, force_c
     force_cleanup: corre el switch completo aunque la secuencia ya este activa.
     Lo usa la post-apertura de proyecto: Hiero deja activo el timeline guardado
     pero sin top track, sin LUT y con restos del proyecto anterior abiertos.
+
+    Durante otro cambio devuelve False y el pedido queda para cuando ese termine:
+    adentro destruiria el timeline que el otro todavia esta usando.
     """
+    if in_progress():
+        debug_print(f"⏸️ Hay un cambio en curso: '{target_sequence_name}' queda para cuando termine")
+        run_after(lambda: _switch_pending(target_sequence_name, target_project, force_cleanup))
+        return False
     with timeline_change(debug_print, freeze=FREEZE_UI_DURING_SWITCH):
         return _switch_to_sequence_impl(target_sequence_name, target_project, force_cleanup)
+
+
+def _switch_pending(target_sequence_name, target_project, force_cleanup):
+    """El pedido que espero a que terminara otro cambio."""
+    try:
+        if target_project is not None and target_project not in hiero.core.projects():
+            debug_print(f"'{target_sequence_name}': su proyecto se cerro mientras esperaba")
+            return
+        switch_to_sequence_hybrid(target_sequence_name, target_project, force_cleanup)
+    except Exception as e:
+        debug_print(f"❌ Error en el cambio pendiente a '{target_sequence_name}': {e}")
 
 
 def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cleanup=False):
@@ -1201,12 +1223,12 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
 
     # Antes de leer el playhead: el que se guarda es el cuadro donde freno.
     try:
-        viewers = open_viewers()
+        viewers = find_host_windows(VIEWER)
     except Exception as e:
         debug_print(f"   [Viewers] No se pudieron buscar: {e}")
         viewers = None
     # Sin ninguno, currentViewer() crearia uno vacio. Si no se pudo saber, se sigue como siempre.
-    has_viewer = viewers is None or bool(viewers)
+    has_viewer = viewers is None or bool(open_viewers(viewers))
     if not has_viewer:
         debug_print("   [Viewers] Ninguno abierto: se abre el timeline sin heredar nada")
         reuse_active = False

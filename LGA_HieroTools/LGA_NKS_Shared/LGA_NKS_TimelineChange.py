@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineChange v1.00 | Lega
+  LGA_NKS_TimelineChange v1.01 | Lega
 
   Marca que hay un cambio de timeline en curso, con la ventana principal
   congelada. El cambio procesa eventos con el viewer y el timeline a medio
   cerrar: lo que corre por timer o por red mira window_frozen() y espera.
 
+  v1.01: run_after() guarda el ultimo pedido que llego durante un cambio y lo corre
+         cuando termina.
   v1.00: Version inicial, con el congelado que tenian por separado
          LGA_Projects_Panel_SwitchSequence y LGA_NKS_Timeline_Refresh_Wrap.
 ____________________________________________________________________
@@ -14,7 +16,11 @@ ____________________________________________________________________
 
 from contextlib import contextmanager
 
+# Tope para quien se reagenda hasta que termine el cambio.
+MAX_WAIT_S = 30
+
 _depth = 0
+_after = None
 
 
 @contextmanager
@@ -35,8 +41,30 @@ def timeline_change(log=None, freeze=True):
         yield
     finally:
         _depth -= 1
-        if freeze and not _depth:
-            _set_updates(True, log)
+        if not _depth:
+            if freeze:
+                _set_updates(True, log)
+            _schedule_after(log)
+
+
+def run_after(callback):
+    """Corre `callback` cuando termine el cambio en curso. Gana el ultimo pedido."""
+    global _after
+    _after = callback
+
+
+def _schedule_after(log):
+    """Diferido: quien abrio el cambio todavia puede tener trabajo por terminar."""
+    global _after
+    callback, _after = _after, None
+    if callback is None:
+        return
+    try:
+        from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+
+        QtCore.QTimer.singleShot(0, callback)
+    except Exception as e:
+        log(f"No se pudo programar el pedido pendiente: {e}")
 
 
 def _set_updates(enabled, log):

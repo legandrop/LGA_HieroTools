@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_StopPlayback v1.02 | Lega
+  LGA_NKS_StopPlayback v1.03 | Lega
 
   Frena la reproduccion de todos los visores antes de cerrar paneles.
 
@@ -12,6 +12,7 @@ ____________________________________________________________________
   hiero.ui solo da el visor activo. Los demas se buscan como widgets de Qt y
   se frenan con stopPlaying(), un slot propio del visor en NKS 16 y 17.
 
+  v1.03: El Contact Sheet a la vista se frena, pero no cuenta como visor abierto.
   v1.02: Con el Contact Sheet oculto como unico visor no se pide currentViewer().
          stop_all_viewers() acepta los visores ya buscados.
   v1.01: La busqueda de visores pasa a LGA_NKS_HostWindows.
@@ -22,7 +23,9 @@ ____________________________________________________________________
 import time
 
 import hiero.ui
-from LGA_NKS_Shared.LGA_NKS_HostWindows import open_viewers
+from LGA_NKS_Shared.LGA_NKS_HostWindows import (
+    VIEWER, find_host_windows, is_contact_sheet, open_viewers,
+)
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, is_widget_alive
 
 
@@ -60,18 +63,16 @@ def stop_all_viewers(log=None, widgets=None):
 
     No reanuda la reproduccion. Devuelve True si el visor activo reproducia.
     log: funcion que recibe un texto (cada tool pasa su debug_print).
-    widgets: resultado reciente de open_viewers(), para no buscar de nuevo.
+    widgets: resultado reciente de find_host_windows(VIEWER), para no buscar de nuevo.
     """
     log = log or (lambda _text: None)
     stopped = False
     try:
-        widgets = open_viewers() if widgets is None else widgets
-        if not widgets:
-            # currentViewer() crea un visor vacio si no hay ninguno.
-            return False
+        widgets = find_host_windows(VIEWER) if widgets is None else widgets
 
         current_name = None
-        viewer = hiero.ui.currentViewer()
+        # currentViewer() crea un visor vacio si no hay ninguno.
+        viewer = hiero.ui.currentViewer() if open_viewers(widgets) else None
         if viewer:
             current_name = viewer.window().objectName()
             stopped = _stop_current(viewer, log)
@@ -81,6 +82,8 @@ def stop_all_viewers(log=None, widgets=None):
                 continue
             name = widget.objectName()
             if name == current_name:
+                continue
+            if is_contact_sheet(widget) and not widget.isVisible():
                 continue
             # De un visor que no es el activo no se puede saber si reproduce.
             if widget.metaObject().indexOfMethod("stopPlaying()") < 0:

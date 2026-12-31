@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotNavigation v1.00 | Lega
+  LGA_NKS_ShotNavigation v1.01 | Lega
 
   Lleva el timeline de Hiero/NKS hasta un shot pedido por nombre: busca el
   clip en los proyectos abiertos, cambia de secuencia con el switch del
@@ -20,6 +20,7 @@ ____________________________________________________________________
   Nunca muestra carteles en NKS: devuelve un resultado explicito (dict con
   "status" y "detail") y el que llamo decide como avisar.
 
+  v1.01: No abre un proyecto en medio de un cambio de timeline: espera, con tope.
   v1.00: Primera version.
 ____________________________________________________________________
 """
@@ -42,6 +43,7 @@ from LGA_NKS_Shared.LGA_NKS_Flow_NamingUtils import (
     extract_task_name,
     normalize_task_name,
 )
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import MAX_WAIT_S, in_progress
 from LGA_NKS_Shared.LGA_NKS_GetClip import TASK_EXR_TRACKS, TRACK_comp_EXR
 
 DEBUG = False
@@ -649,7 +651,19 @@ def _open_then_navigate(project, shot, sequence, task, finish, on_progress, is_c
         except Exception:
             finish(_result(STATUS_ERROR, traceback.format_exc()))
 
+    asked_at = time.monotonic()
+
     def _open():
+        if in_progress():
+            # Abrir un proyecto en medio de un cambio de timeline lo pisaria.
+            if time.monotonic() - asked_at < MAX_WAIT_S:
+                QtCore.QTimer.singleShot(50, _open)
+            else:
+                finish(_result(STATUS_ERROR, "Hay un cambio de timeline que no termina."))
+            return
+        if not is_current():
+            finish(_result(STATUS_ERROR, "Pedido vencido antes de abrir el proyecto."))
+            return
         # Mismos pasos que ProjectHandler.on_project_click, con on_done.
         panel.begin_project_open()
         try:

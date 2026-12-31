@@ -49,14 +49,23 @@ class ClosePairTest(base.Case):
         self.assertEqual(sorted(self.deleted), ["sequenceviewer.1", "timeline.1"])
 
     def test_refresh_searches_once(self):
-        self.wrap.import_script = lambda _name: None
+        new = types.SimpleNamespace(window=lambda: types.SimpleNamespace(
+            objectName=lambda: "uk.co.thefoundry.timeline.3"))
+
+        def reopen(before_open=None):
+            return new, self.viewer("sequenceviewer.3", current=True)
+
+        self.wrap.import_script = lambda name: (
+            types.SimpleNamespace(main=reopen) if name == "LGA_NKS_Timeline_Refresh" else None)
+        self.wrap.spreadsheet_columns.refresh = lambda *_a: 0
         self.wrap.get_timeline_state = lambda *_a: {"zoom_factor": 1}
         self.wrap.restore_timeline_state = lambda *_a: True
         window = types.SimpleNamespace(objectName=lambda: "uk.co.thefoundry.timeline.1")
         base.sys.modules["hiero.ui"].getTimelineEditor = (
             lambda _s: types.SimpleNamespace(window=lambda: window))
         self.wrap.main()
-        self.assertEqual(self.searches, 1)
+        # una para saber si hay viewer y una para cerrar
+        self.assertEqual(self.searches, 2)
         self.assertEqual(sorted(self.deleted), ["sequenceviewer.2", "timeline.1"])
 
 

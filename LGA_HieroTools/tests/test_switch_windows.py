@@ -38,6 +38,11 @@ class SwitchWindowsTest(base.Case):
         self.assertEqual(sorted(self.deleted), ["sequenceviewer.1", "timeline.1"])
         self.assertEqual((result[:2], self.walks), ((1, 1), 0))
 
+    def test_the_contact_sheet_is_never_the_original(self):
+        self.switch._close_old_viewer_and_timeline_safe(
+            "uk.co.thefoundry.viewer.contactsheet.1", "uk.co.thefoundry.timeline.1")
+        self.assertEqual(self.deleted, ["timeline.1"])
+
     def test_closes_the_rest_but_not_the_contact_sheet(self):
         self.switch._close_all_other_viewers_and_timelines_safe(
             "uk.co.thefoundry.sequenceviewer.2", "uk.co.thefoundry.timeline.2")

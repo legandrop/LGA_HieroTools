@@ -87,13 +87,15 @@ class BlankViewerTest(base.Case):
         self.switch()
         self.assertEqual((self.blank, self.opened), ([], ["105"]))
 
-    def test_a_visible_contact_sheet_is_an_open_viewer(self):
-        sheet = self.viewer("viewer.contactsheet.1", current=True)
-        self.assertEqual(self.windows.open_viewers(), [sheet.widget])
+    def test_a_contact_sheet_is_never_an_open_viewer(self):
+        self.viewer("viewer.contactsheet.1")
+        self.assertEqual(self.windows.open_viewers(), [])
+        self.switch()
+        self.assertEqual((self.blank, self.opened, self.told), ([], ["105"], [False]))
 
     def test_if_the_search_fails_the_viewer_is_read_as_always(self):
         self.viewer("sequenceviewer.1", current=True)
-        self.windows.open_viewers = mock.Mock(side_effect=RuntimeError("Qt"))
+        self.windows.find_host_windows = mock.Mock(side_effect=RuntimeError("Qt"))
         self.switch()
         self.assertGreater(self.world.saved_playhead or 0, 0)
         self.assertEqual(self.told, [True])
@@ -176,6 +178,48 @@ class BlankViewerTest(base.Case):
             for _tick in range(10):
                 burnin._mask_tick()
         search.assert_not_called()
+
+    def test_the_contact_sheet_does_not_hide_a_closed_viewer(self):
+        self.viewer("viewer.contactsheet.1")
+        viewer = self.viewer("sequenceviewer.1", current=True)
+        burnin = self.burnin()
+        burnin._mask_tick()
+        self.assertIs(burnin._state["open_viewer"], viewer.widget)
+        viewer.widget.alive = False
+        self.world.main.kids.remove(viewer.widget)
+        self.world.current = None
+        burnin._mask_tick()
+        self.assertEqual((self.blank, self.errors), ([], []))
+
+    def test_a_reference_that_never_lasts_pauses_the_search(self):
+        self.viewer("sequenceviewer.1", current=True)
+        burnin, searches = self.burnin(), []
+        search = self.windows.open_viewers
+        self.windows.open_viewers = lambda: searches.append(1) or search()
+        adapter = base.sys.modules["LGA_NKS_Shared.LGA_QtAdapter_HieroTools"]
+        adapter.is_widget_alive = lambda _w: False  # la busqueda ya tomo el suyo
+        effect = base.sys.modules["LGA_NKS_BurnIn_Effect"]
+        for n in range(20):  # 10 s; a los 5 se saca la mascara
+            effect.viewer_mask_aspect = lambda value=1.5 if n < 10 else 0.0: value
+            with mock.patch("time.monotonic", return_value=10 + n * 0.5):
+                burnin._mask_tick()
+        self.assertLessEqual(len(searches), 6)
+        self.assertEqual(burnin._state["mask_key"][0], 0.0)
+        self.assertEqual((self.blank, self.errors), ([], []))
+
+    def test_every_change_finds_its_viewer_in_the_next_tick(self):
+        viewer = self.viewer("sequenceviewer.1", current=True)
+        burnin, now = self.burnin(), 10.0
+        for number in range(2, 7):  # un cambio por segundo
+            for _tick in range(2):
+                now += 0.5
+                burnin._state["mask_key"] = None
+                with mock.patch("time.monotonic", return_value=now):
+                    burnin._mask_tick()
+                self.assertIsNotNone(burnin._state["mask_key"])
+            viewer.widget.alive = False
+            self.world.main.kids.remove(viewer.widget)
+            viewer = self.viewer("sequenceviewer.%d" % number, current=True)
 
     def test_a_viewer_closed_by_hand_is_not_replaced(self):
         viewer = self.viewer("sequenceviewer.1", current=True)

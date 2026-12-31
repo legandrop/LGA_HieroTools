@@ -147,7 +147,8 @@ adentro para quedar en el area visible. Cuenta tambien la mascara al 50%
   ventana principal congelada (`updatesEnabled()`): el cambio de timeline y TL
   Refresh procesan eventos sin viewer, y `currentViewer()` crearia uno vacio. Desde
   v1.15 tampoco lo pide si no hay ningun viewer abierto (`_has_open_viewer()`):
-  guarda uno y mira si sigue vivo, sin recorrer las ventanas en cada tick.
+  guarda uno y mira si sigue vivo, sin recorrer las ventanas en cada tick. El
+  Contact Sheet no cuenta: existe siempre.
 - **Layout**: `Layout.mask_inset(aspect, W, H)` da lo que tapa cada barra
   (3:2 en 3840x2160: 300 px por costado; 2.35:1: 263 px arriba y abajo) y
   `compute(..., inset=)` ubica todo dentro de lo visible. Las franjas de Band

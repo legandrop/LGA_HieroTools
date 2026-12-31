@@ -2,7 +2,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel v2.67 | Lega
+  LGA_NKS_Projects_Panel v2.68 | Lega
 
   Panel de Proyectos LGA integrado para Hiero con recarga inteligente.
   - Escanea proyectos en AltTPath (PipeSync) o la raiz de T: como fallback.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - Incluye botón de reimport/redock para aplicar cambios al vuelo.
   - Toggle pill Studio/Client (arriba de la lista, a la izquierda) visible para lega@wanka.tv.
 
+  v2.68: Durante un cambio de timeline no se cierra un proyecto, y el final de una
+         apertura espera a que termine, con tope.
   v2.67: Al cerrar un proyecto los eventos se procesan con la ventana congelada: sin
          viewer, el vigia de mascara del BurnIn creaba uno vacio. El final de una
          apertura no descongela un cambio de timeline en curso.
@@ -181,7 +183,7 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Color, Style
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared import LGA_NKS_LocalSync as local_sync
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
-from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, timeline_change
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import MAX_WAIT_S, in_progress, timeline_change
 from LGA_NKS_Shared.LGA_NKS_ContextProfile import (
     get_backend_label,
     get_backend_mode,
@@ -1487,6 +1489,10 @@ class ProjectsPanel(QtWidgets.QWidget):
             return
         project = state["project"]
         now = time.time()
+        # in_progress() y no window_frozen(): la apertura misma congela la ventana.
+        if in_progress() and now - state.setdefault("waiting", now) < MAX_WAIT_S:
+            QtCore.QTimer.singleShot(POST_OPEN_POLL_MS, self._poll_post_open)
+            return
         try:
             seq = hiero.ui.activeSequence()
             current = seq.name() if seq and seq.project() == project else None
@@ -1565,6 +1571,9 @@ class ProjectsPanel(QtWidgets.QWidget):
         en silencio (medido con explore_project_close). Por eso se pregunta aca,
         con modifiedSinceLastSave(); si esa llamada falla, se pregunta igual.
         """
+        if in_progress():
+            debug_print("[Cerrar] Hay un cambio de timeline en curso: se ignora")
+            return
         try:
             proj_guid = project.guid() if hasattr(project, "guid") else None
         except Exception:

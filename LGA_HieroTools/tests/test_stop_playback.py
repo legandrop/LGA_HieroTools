@@ -240,6 +240,7 @@ class Case(unittest.TestCase):
 
     def viewer(self, name, current=False, **options):
         viewer = Viewer(self.world, "uk.co.thefoundry." + name, **options)
+        viewer.player = lambda: types.SimpleNamespace(sequence=lambda: self.active)
         if current:
             self.world.current = viewer
         return viewer
@@ -297,6 +298,11 @@ class StopTest(Case):
         self.viewer("viewer.contactsheet.1").widget.visible = False
         self.stop.stop_all_viewers()
         self.assertEqual(self.world.current_calls, 0)
+
+    def test_a_visible_contact_sheet_is_stopped_without_asking_for_the_viewer(self):
+        sheet = self.viewer("viewer.contactsheet.1", playing=True)
+        self.stop.stop_all_viewers()
+        self.assertEqual((sheet.speed, self.world.current_calls), (0, 0))
 
     def test_hidden_contact_sheet_is_left_alone(self):
         self.viewer("sequenceviewer.1", current=True)
@@ -380,6 +386,10 @@ class CallersTest(Case):
         wrap.import_script = script
         wrap.get_timeline_state = lambda *_a: {"zoom_factor": 1}
         sys.modules["hiero.ui"].getTimelineEditor = lambda _s: None
+        box = types.ModuleType("LGA_NKS_Shared.LGA_NKS_MessageBox")
+        box.show_warning = lambda *_a: None  # la apertura falsa no devuelve un timeline
+        sys.modules["LGA_NKS_Shared.LGA_NKS_MessageBox"] = box
+        self.sheets.refresh = lambda *_a: 0
         wrap.main()
         self.assertIn(("precleanup", [0, 0]), steps)
         self.assert_closed_quiet()

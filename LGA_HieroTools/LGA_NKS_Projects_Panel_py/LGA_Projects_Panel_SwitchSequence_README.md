@@ -235,6 +235,9 @@ Desde v2.47, si no hay ningun viewer abierto (`open_viewers()`) no se llama a
 reabre en vez de reusarse. Desde v2.36 el scroll al top track
 corre despues de aplicar la vista.
 
+Desde v2.49, un pedido que llega durante otro cambio (`in_progress()`) devuelve `False`
+y corre cuando ese termina; si hubo varios, gana el ultimo (`run_after()`).
+
 ### Flags de velocidad (v2.35)
 
 | Flag | Default | Efecto |

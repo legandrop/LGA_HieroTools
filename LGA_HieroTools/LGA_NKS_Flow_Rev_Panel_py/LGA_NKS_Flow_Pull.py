@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.01 | Lega
+  LGA_NKS_Flow_Pull v4.02 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.02: Un click en una fila durante un cambio de timeline se ignora.
   v4.01: No repite carpetas en sys.path en cada click.
   v4.00: Cada shot se lee de la base una sola vez por Pull, aunque tenga varios
          clips. Se va una variable sin uso que tomaba projects()[0].
@@ -666,6 +667,11 @@ def _ensure_pull_result_sequence_active(nav_data):
 
 def navigate_to_pull_result(nav_data):
     """Abre/enfoca el timeline y ubica el playhead en el clip de la fila."""
+    from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress
+
+    if in_progress():
+        debug_print("Hay un cambio de timeline en curso: se ignora el click")
+        return False
     if not _ensure_pull_result_sequence_active(nav_data):
         show_warning(
             None,

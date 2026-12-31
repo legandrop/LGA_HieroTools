@@ -42,7 +42,8 @@ un server local que arranca solo con HieroTools. La busqueda y la navegacion viv
   linea completa, y 170 s de tope por pedido (watchdog que libera el `busy`).
 - Un pedido que llega durante un cambio de timeline, o mientras el panel abre un
   proyecto, no se rechaza: espera a que termine (`window_frozen()`, cada 100 ms) y
-  despues navega. La espera cuenta para los 170 s.
+  despues navega. La espera cuenta para los 170 s. Abrir el proyecto tambien espera a
+  que no haya un cambio en curso, hasta 30 s (`MAX_WAIT_S`); si no termina, `error`.
 
 ## Como se busca el shot
 
