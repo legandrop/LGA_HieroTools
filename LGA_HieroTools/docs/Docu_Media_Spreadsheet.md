@@ -116,6 +116,20 @@ de 100 a 51 px sin hacerlo visible.
 Las sondas quedan en `+Building_Blocks/explore_spreadsheet_tabs.py`; el módulo
 runtime ya no vive en Building Blocks.
 
+## Frenar la reproducción antes de cerrar
+
+Cerrar un tab de Media Spreadsheet con un visor reproduciendo congela Nuke
+Studio unos 20 segundos: medido en 17.0v4, 20.023 ms en el `close()` del panel.
+Por eso `close_for_refresh()` llama antes a `stop_all_viewers()`
+(`LGA_NKS_Shared/LGA_NKS_StopPlayback.py`). El switch y TL Refresh lo llaman
+ellos mismos al empezar, para guardar el cuadro donde frenó, y pasan
+`playback_stopped=True` para no buscar los visores dos veces.
+
+`hiero.ui` sólo da el visor activo: se frena con `stop()` si `playbackSpeed()`
+no es 0. Los demás se buscan por `objectName` y se frenan con `stopPlaying()`,
+un slot de Qt del visor que está en 16.0 y 17.0; de ésos no se puede saber si
+reproducen.
+
 ## Rapidez y repintado
 
 Los nombres de columna se resuelven una vez en un diccionario por vista. Se

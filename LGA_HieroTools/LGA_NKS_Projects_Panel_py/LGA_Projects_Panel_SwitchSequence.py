@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.41 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.42 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.42: Se frena la reproduccion antes de guardar la vista y de cerrar nada.
+         Cambiar de timeline reproduciendo congelaba NKS unos 20 segundos.
 
   v2.41: Cambiar de timeline ya no cierra NKS cuando el que estaba abierto salio
          del proyecto con un Ctrl+Z (un timeline recien creado o duplicado).
@@ -69,6 +72,7 @@ from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import (
 )
 from LGA_NKS_Projects_Panel_py import LGA_NKS_TimelineMemory as timeline_memory
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
+from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
 
 # Segundo intento de restaurar la vista guardada. openInTimeline deja el layout
 # del timeline a medio armar y Hiero lo sigue ajustando en eventos posteriores,
@@ -1211,6 +1215,9 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
             spreadsheet_columns.refresh(active_seq)
             return True
 
+    # Antes de leer el playhead: el que se guarda es el cuadro donde freno.
+    stop_all_viewers(debug_print)
+
     # 2b. Guardar zoom, scroll y playhead del timeline que se va a destruir,
     # para restaurarlos si despues se vuelve a esta secuencia.
     try:
@@ -1285,7 +1292,7 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
     close_time = 0
 
     if not reuse_active:
-        closed_sheets = spreadsheet_columns.close_for_refresh()
+        closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
         debug_print(f"   Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
 
     if reuse_active:

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.45 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.46 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,8 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.46: Se frena la reproduccion antes de empezar: cerrar el Media Spreadsheet
+         con un visor reproduciendo congelaba NKS unos 20 segundos.
   v1.45: _stop_previous_listener() en setup_debug_logging() guardando el
          QueueListener en logger._lga_queue_listener.
   v1.44: Cierra spreadsheets antes de reconstruir el timeline y aplica al final
@@ -38,6 +40,7 @@ import logging
 import queue
 from logging.handlers import QueueHandler, QueueListener
 from LGA_NKS_Shared import LGA_NKS_MediaSpreadsheetColumns as spreadsheet_columns
+from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtWidgets,
     QtCore,
@@ -512,6 +515,7 @@ def main():
     """
     try:
         start_total = time.time()
+        stop_all_viewers(debug_print)
 
         # 1. Limpieza previa del timeline actual
         start_time = time.time()
@@ -582,7 +586,7 @@ def main():
         new_timeline = None
         new_viewer = None
         if refresh_module:
-            closed_sheets = spreadsheet_columns.close_for_refresh()
+            closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
             debug_print(f"Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
             result = refresh_module.main()
             if result and len(result) >= 2:

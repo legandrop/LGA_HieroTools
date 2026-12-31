@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Cambiar de timeline desde el Projects Panel, o usar `TL | Refresh`, mientras se está reproduciendo ya no congela Nuke Studio unos 20 segundos. La reproducción se frena y el timeline nuevo queda quieto.
 - [fixed] `Shot Priority` ya no congela Nuke Studio mientras cambia la prioridad, tampoco con varios shots seleccionados.
 - [fixed] `Check Frames` ya no marca como faltantes los cuadros con ceros adelante (`0001`), y revisa también los EXR sueltos, que siempre salían sanos.
 - [fixed] `Check Frames` es más rápido, ya no usa los datos del timeline desde otro hilo (podía cerrar Nuke Studio) y el botón `Cancelar` ahora corta la revisión.

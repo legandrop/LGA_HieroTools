@@ -1,13 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_MediaSpreadsheetColumns v1.05 | Lega
+  LGA_NKS_MediaSpreadsheetColumns v1.06 | Lega
 
   Ajusta las columnas del Media Spreadsheet abierto de Hiero/Nuke Studio.
   La API de SpreadsheetView no expone este control, pero su tabla interna
   usa un QHeaderView; se identifica por clase y cabeceras para no tocar
   otras tablas del host. Solo modifica la vista, nunca los clips.
 
+  v1.06: close_for_refresh() frena antes la reproducción: cerrar el tab con un
+         visor reproduciendo congelaba NKS unos 20 segundos.
   v1.05: Módulo compartido de TL Refresh y Projects Panel. Cierra los tabs
          anteriores antes de reconstruir el timeline; ajusta también tabs ocultos.
   v1.04: Clip Media queda segunda a 99 px; filas ordenadas por Clip ascendente.
@@ -29,6 +31,7 @@ import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtCore, QtWidgets, is_widget_alive, iter_live_widgets,
 )
+from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
 
 
 DEBUG = False
@@ -76,9 +79,15 @@ def tab_count():
     return len(_panels())
 
 
-def close_for_refresh():
-    """Cierra solo las vistas de media antes de openInTimeline; no toca clips."""
+def close_for_refresh(playback_stopped=False):
+    """Cierra solo las vistas de media antes de openInTimeline; no toca clips.
+
+    playback_stopped: True si quien llama ya corrió stop_all_viewers(), para no
+    buscar los visores dos veces.
+    """
     _start_log("Media Spreadsheet: cierre previo al refresh")
+    if not playback_stopped:
+        stop_all_viewers(_log)
     panels = _panels()
     for panel in panels:
         if is_widget_alive(panel) and not panel.close():
