@@ -192,6 +192,7 @@ class ImportShotsMainTests(unittest.TestCase):
             "hiero": SimpleNamespace(ui=SimpleNamespace(activeSequence=lambda: object())),
             "show_warning": lambda *args: None,
             "debug_print": lambda *args, **kwargs: None,
+            "_scan_in_progress": lambda _roots: False,
             "_pick_and_remember_shot_folders": picker,
             "_get_shot_name_from_folder": shot_name,
         }

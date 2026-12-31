@@ -1,13 +1,30 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots v1.56 | Lega
+  LGA_import_shots v1.59 | Lega
 
   Importa shots al proyecto de Nuke Studio.
   Analiza la carpeta _input del shot, detecta plates/editrefs/seqrefs
   y versiones en publish, y los coloca en el timeline en la posicion
   alfabeticamente correcta.
 
+  v1.59: Preview de Bulk Import: una celda sin clips ya no lleva widget (con
+         SeqRef y 60 shots eran unos 4000, vacios) y la tabla no se rearma si nada
+         cambio desde la ultima vez (_preview_key).
+  v1.58: Bulk Import arma la tabla de cada shot recien al abrir su pestana
+         (_BulkShotPanel.ensure_built): con 60 shots, abrir la ventana congelaba
+         Nuke Studio. Para eso lo tildado y el track de cada fila viven en datos
+         (_checked y _track_keys) y no en el checkbox y el combo: Import,
+         Preview y los botones leen eso, este o no abierta la pestana.
+         Si un shot falla a mitad del import, un cartel dice cual y que quedo
+         importado. El combo de Track ocupa siempre su celda (_TrackComboBox).
+  v1.57: El escaneo de las carpetas ya no congela Nuke Studio: lee la media en
+         otro hilo (_ScanTask, LGA_import_shots_scan) y la ventana de import se
+         abre completa al terminar. Si tarda, sale una ventana de espera que
+         se puede cancelar. Los EXR se leen juntos en pocas llamadas a oiiotool. Un
+         segundo Import Shot durante el escaneo trae esa espera al frente, que
+         dice que shots no se sumaron. Al terminar se saltea lo que otra ventana
+         haya importado mientras tanto.
   v1.56: La ultima version de CG sale de la base de la app que tiene el
          proyecto (LGA_NKS_ProjectBackend).
   v1.55: Destino Bin only: el SeqRef, el MOV de un plate en EXR y los MOV
@@ -269,15 +286,16 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
+import functools
 import os
 import re
 import sys
-import json
 import importlib
 import logging
 import platform
 import queue
 import subprocess
+import threading
 import time
 import traceback
 from pathlib import Path
@@ -328,7 +346,13 @@ from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import (
     set_custom_tooltip,
     tooltip_label,
 )
-from LGA_NKS_Shared.LGA_UI_Style_HieroTools import Style, Color, apply_ui_font
+from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
+    Style,
+    Color,
+    Metric,
+    apply_ui_font,
+    emphasis,
+)
 from LGA_NKS_Flow_Task_Config import get_task_color
 from LGA_NKS_Flow_NamingUtils import clean_base_name, extract_shot_code
 from LGA_NKS_TaskScope import (
@@ -366,6 +390,26 @@ def _has_visible_top_level_by_name(object_name):
 
 def _has_visible_import_shot_dialogs():
     return _has_visible_top_level_by_name("LGA_ImportShotDialog")
+
+
+_SCAN_WINDOW_NAME = "LGA_ImportShotScanWindow"
+# Una lectura mas corta que esto no muestra la espera: seria un parpadeo.
+_SCAN_WINDOW_DELAY_MS = 400
+_SCAN_POOL_NAME = "LGA_ImportShotScanPool"
+
+
+def _running_scan_window():
+    """
+    La ventana del escaneo en curso, este a la vista o no; None si no hay.
+
+    Se busca entre los widgets de Qt y no en una variable global: cada click
+    ejecuta el script de nuevo, con globales nuevas.
+    """
+    for widget in iter_live_widgets(only_top_level=True):
+        if (safe_widget_call(widget, "objectName") == _SCAN_WINDOW_NAME
+                and widget_property(widget, "scan_running") == "1"):
+            return widget
+    return None
 
 
 def _has_visible_transcode_queue_window():
@@ -460,6 +504,11 @@ if _TRACKS_HELPER in sys.modules:
     del sys.modules[_TRACKS_HELPER]
 tracks_mod = importlib.import_module(_TRACKS_HELPER)
 
+_SCAN_HELPER = "LGA_NKS_Edit_Panel_py.LGA_import_shots_scan"
+if _SCAN_HELPER in sys.modules:
+    del sys.modules[_SCAN_HELPER]
+scan_mod = importlib.import_module(_SCAN_HELPER)
+
 _PREVIEW_HELPER = "LGA_NKS_Edit_Panel_py.LGA_import_shots_preview"
 if _PREVIEW_HELPER in sys.modules:
     del sys.modules[_PREVIEW_HELPER]
@@ -521,7 +570,9 @@ def setup_debug_logging(script_name="ImportShots"):
     log_path = STARTUP_DIR / "logs" / ("debugPy_%s.log" % script_name)
     log_path.parent.mkdir(exist_ok=True)
     try:
-        if _has_visible_import_shot_dialogs() and log_path.exists():
+        if log_path.exists() and (
+                _has_visible_import_shot_dialogs()
+                or _running_scan_window() is not None):
             with log_path.open("a", encoding="utf-8") as fh:
                 fh.write("\n--- Nueva ventana: %s ---\n" % time.strftime("%Y-%m-%d %H:%M:%S"))
         else:
@@ -924,117 +975,15 @@ def _scan_exr_sequence(folder_path):
     return min(frames), max(frames), len(files), os.path.join(folder_path, files[0])
 
 
-def _read_exr_metadata(exr_path):
-    """Resolucion, compresion, bit depth, channels y PAR de un frame EXR via oiiotool --info -v."""
-    w, h, fps, comp, bitdepth, channels, par = None, None, None, None, None, None, None
-    if not (_OIIOTOOL and _OIIOTOOL.exists()):
-        debug_print("_read_exr_metadata: oiiotool no disponible", level="warning")
-        return w, h, fps, comp, bitdepth, channels, par
-    try:
-        r = subprocess.run(
-            [str(_OIIOTOOL), "--info", "-v", str(exr_path)],
-            capture_output=True, text=True, timeout=10,
-            **_SUBPROCESS_EXTRA,
-        )
-        out = r.stdout + r.stderr
-        debug_print("oiiotool output para %s:\n%s" % (Path(exr_path).name, out[:600]))
-        # "path/to/file.exr:  1920 x 1080, 3 channel, half openexr"
-        m = re.search(r"(\d+)\s*x\s*(\d+),\s*(\d+)\s*channel,\s*(\w+)", out)
-        if m:
-            w, h = int(m.group(1)), int(m.group(2))
-            channels = int(m.group(3))
-            bitdepth = m.group(4)
-        else:
-            m = re.search(r"(\d+)\s*x\s*(\d+)", out)
-            if m:
-                w, h = int(m.group(1)), int(m.group(2))
-            m = re.search(r"(\d+)\s*channel", out)
-            if m:
-                channels = int(m.group(1))
-            m = re.search(r"channel,\s*(\w+)", out)
-            if m:
-                bitdepth = m.group(1)
-        # 'framesPerSecond: 24/1'  o  'framesPerSecond: 24'
-        m = re.search(r'[Ff]rames[Pp]er[Ss]econd[:\s]+"?(\d+)/(\d+)"?', out)
-        if m:
-            num, den = int(m.group(1)), int(m.group(2))
-            if den:
-                fps = float(num) / float(den)
-        if fps is None:
-            m = re.search(r'[Ff]rames[Pp]er[Ss]econd[:\s]+"?([\d.]+)"?', out)
-            if m:
-                try:
-                    fps = float(m.group(1))
-                except Exception:
-                    pass
-        # '    compression: "zip"'  o  '    compression: dwaa'
-        m = re.search(r'compression[:\s]+"?([A-Za-z0-9_]+)"?', out, re.IGNORECASE)
-        if m:
-            comp = m.group(1)
-        # '    PixelAspectRatio: 1'  o  '    PixelAspectRatio: 2'
-        m = re.search(r'[Pp]ixel[Aa]spect[Rr]atio[:\s]+"?([\d.]+)"?', out)
-        if m:
-            try:
-                par = float(m.group(1))
-            except Exception:
-                pass
-        debug_print("EXR meta: %sx%s fps=%s comp=%s bd=%s ch=%s par=%s" % (
-            w, h, fps, comp, bitdepth, channels, par))
-    except Exception as e:
-        debug_print("_read_exr_metadata error: %s" % e, level="error")
-    return w, h, fps, comp, bitdepth, channels, par
+def _media_reader():
+    return scan_mod.MediaReader(
+        _OIIOTOOL, _FFPROBE, log=debug_print, popen_kwargs=_SUBPROCESS_EXTRA)
 
 
-def _read_mov_metadata(mov_path):
-    """Resolucion, fps, codec y nb_frames de un MOV/MXF via ffprobe (JSON)."""
-    w, h, fps, codec, nb_frames = None, None, None, None, None
-    if not (_FFPROBE and _FFPROBE.exists()):
-        debug_print("_read_mov_metadata: ffprobe no disponible", level="warning")
-        return w, h, fps, codec, nb_frames
-    try:
-        r = subprocess.run(
-            [str(_FFPROBE), "-v", "quiet", "-print_format", "json",
-             "-show_streams", str(mov_path)],
-            capture_output=True, text=True, timeout=15,
-            **_SUBPROCESS_EXTRA,
-        )
-        data = json.loads(r.stdout)
-        for stream in data.get("streams", []):
-            if stream.get("codec_type") == "video":
-                w     = stream.get("width")
-                h     = stream.get("height")
-                codec = stream.get("codec_name")
-                rfr   = stream.get("r_frame_rate", "")
-                if "/" in rfr:
-                    num, den = rfr.split("/")
-                    try:
-                        fps = float(num) / float(den)
-                    except Exception:
-                        pass
-                # nb_frames: campo directo o calculado desde duracion * fps
-                raw_nb = stream.get("nb_frames")
-                if raw_nb:
-                    try:
-                        nb_frames = int(raw_nb)
-                    except Exception:
-                        pass
-                if nb_frames is None and fps and stream.get("duration"):
-                    try:
-                        nb_frames = int(round(float(stream["duration"]) * fps))
-                    except Exception:
-                        pass
-                break
-        debug_print("MOV meta %s: %sx%s fps=%s codec=%s frames=%s" % (
-            Path(mov_path).name, w, h, fps, codec, nb_frames))
-    except Exception as e:
-        debug_print("_read_mov_metadata error: %s" % e, level="error")
-    # codec se almacena en el campo "compression" del item
-    return w, h, fps, codec, nb_frames
-
-
-def _scan_input_folder(shot_root):
+def _scan_input_folder(shot_root, media=None):
     """
     Escanea {shot_root}/_input/ y retorna lista de dicts con info de cada item.
+    `media` lee la metadata (read_exr / read_mov); sin el, archivo por archivo.
     Cada dict: {name, path, kind, track, first_frame, last_frame, frame_count,
                 first_file, width, height, fps, compression, is_latest, version_num}
     kind: 'exr_seq' | 'mov' | 'other'
@@ -1042,6 +991,7 @@ def _scan_input_folder(shot_root):
     input_dir = Path(shot_root) / "_input"
     if not input_dir.exists():
         return []
+    media = media or _media_reader()
 
     items = []
 
@@ -1082,7 +1032,7 @@ def _scan_input_folder(shot_root):
             # Leer metadata solo del primer archivo
             w, h, fps, comp, bd, ch, par = (None,) * 7
             if entry["first_file"]:
-                w, h, fps, comp, bd, ch, par = _read_exr_metadata(entry["first_file"])
+                w, h, fps, comp, bd, ch, par = media.read_exr(entry["first_file"])
             entry.update({"width": w, "height": h, "fps": fps, "compression": comp,
                           "bitdepth": bd, "channels": ch, "pixel_aspect_ratio": par})
             items.append(entry)
@@ -1114,7 +1064,7 @@ def _scan_input_folder(shot_root):
                 track = "EditRef"
             else:
                 track = "?"           # desconocido, usuario decide
-            mw, mh, mfps, mcodec, mnb = _read_mov_metadata(str(f))
+            mw, mh, mfps, mcodec, mnb = media.read_mov(str(f))
             entry = {
                 "name": f.stem,
                 "path": str(f),
@@ -1174,8 +1124,11 @@ def _scan_input_folder(shot_root):
     return items
 
 
-def _scan_publish_folders(shot_root):
+def _scan_publish_folders(shot_root, media=None, task_folders=None):
     """
+    Con `task_folders` (el escaneo en otro hilo) toca solo el disco, y quien
+    llama marca despues la ultima version de CG con _mark_latest_cg().
+
     Escanea las carpetas de task en shot_root y retorna una lista de dicts,
     una entrada por cada version encontrada (no solo la mas alta).
     Cada dict incluye is_latest=True solo para la version mas alta de cada task.
@@ -1185,7 +1138,9 @@ def _scan_publish_folders(shot_root):
     """
     results = []
     shot_path = Path(shot_root)
-    for task, (folder_name, track) in _task_folders_for_context().items():
+    media = media or _media_reader()
+    folders = _task_folders_for_context() if task_folders is None else task_folders
+    for task, (folder_name, track) in folders.items():
         # El nombre de la carpeta se resuelve contra el disco: un shot puede
         # tenerla con otro caso (`comp/`) y en macOS esa no es la misma
         # carpeta que `Comp/`.
@@ -1213,34 +1168,22 @@ def _scan_publish_folders(shot_root):
         version_dirs.sort(key=lambda d: _version_number(d.name), reverse=True)
         max_ver = _version_number(version_dirs[0].name)
 
-        # En CG el numero NO decide cual es la ultima: la task junta entregas
-        # de varias disciplinas y cada una lleva su propio contador, asi que
-        # un `lighting_v004` puede ser mas nuevo que un `animation_v013`. La
-        # ultima es la ULTIMA SUBIDA, y esa fecha solo esta en la DB de
-        # PipeSync: el disco no la tiene (la mtime de la carpeta cambia por
-        # cualquier motivo). Si no se puede consultar la DB, ninguna version
-        # de CG queda marcada como ultima, que es preferible a marcar la
-        # equivocada.
+        # En CG el numero no decide cual es la ultima: ver _mark_latest_cg().
         # Las demas tasks conservan el maximo por numero, como siempre.
         es_cg = task == CG_TASK_NAME
-        ultima_cg = _ultima_version_cg_del_shot(shot_root) if es_cg else None
 
         for vd in version_dirs:
             first_f, last_f, count, first_file = _scan_exr_sequence(str(vd))
             w, h, fps, comp, bd, ch, par = (None,) * 7
             if first_file:
-                w, h, fps, comp, bd, ch, par = _read_exr_metadata(first_file)
+                w, h, fps, comp, bd, ch, par = media.read_exr(first_file)
             ver_num = _version_number(vd.name)
             item = {
                 "task": task, "folder_name": folder_name, "track": track,
                 "publish_exists": True, "has_versions": True,
                 "version_dir": str(vd), "version_name": vd.name,
                 "version_num": ver_num,
-                "is_latest": (
-                    _mismo_codigo(vd.name, ultima_cg)
-                    if es_cg
-                    else ver_num == max_ver
-                ),
+                "is_latest": not es_cg and ver_num == max_ver,
                 "first_file": first_file,
                 "first_frame": first_f, "last_frame": last_f, "frame_count": count,
                 "width": w, "height": h, "fps": fps, "compression": comp,
@@ -1252,7 +1195,52 @@ def _scan_publish_folders(shot_root):
             }
             results.append(item)
 
+    if task_folders is None:
+        _mark_latest_cg(shot_root, results)
     return results
+
+
+def _mark_latest_cg(shot_root, publish_items):
+    """
+    Marca la ultima version de CG de un shot.
+
+    La task junta entregas de varias disciplinas y cada una lleva su propio
+    contador, asi que un `lighting_v004` puede ser mas nuevo que un
+    `animation_v013`. La ultima es la ULTIMA SUBIDA, y esa fecha solo esta en
+    la DB de la app: el disco no la tiene (la mtime de la carpeta cambia por
+    cualquier motivo). Si no se puede consultar la DB, ninguna version de CG
+    queda marcada como ultima, que es preferible a marcar la equivocada.
+    """
+    cg_items = [it for it in publish_items if it["task"] == CG_TASK_NAME]
+    if not cg_items:
+        return
+    ultima_cg = _ultima_version_cg_del_shot(shot_root)
+    for it in cg_items:
+        it["is_latest"] = _mismo_codigo(it["version_name"], ultima_cg)
+
+
+def _scan_shots(shot_roots, task_folders, reader):
+    """
+    Escanea varios shots leyendo toda la media junta. Corre en otro hilo: solo
+    disco y procesos. Retorna [(input_items, publish_items), ...] en el orden de
+    `shot_roots`, sin la ultima version de CG marcada.
+    """
+    def scan(media):
+        found = []
+        for root in shot_roots:
+            reader.check_cancelled()
+            found.append((
+                _scan_input_folder(root, media),
+                _scan_publish_folders(root, media, task_folders),
+            ))
+        return found
+
+    # Primera pasada: que archivos hay que leer. La segunda arma los items con
+    # la metadata ya leida.
+    paths = scan_mod.MediaPaths()
+    scan(paths)
+    reader.preload(paths.exrs, paths.movs)
+    return scan(reader)
 
 
 def _trim_render_slates(input_items, publish_items):
@@ -1590,33 +1578,34 @@ def _import_bin_only(entries, target_bin, errors):
             bin_item.setColor(QtGui.QColor(color))
 
 
-def _shot_exists_in_timeline(seq, shot_name, shot_root):
+def _timeline_check(seq):
     """
+    Devuelve in_timeline(nombre, carpeta) para lo que hay ahora en el timeline.
     Doble criterio: nombre del TrackItem O media dentro de la carpeta del shot.
+    Lo recorre una sola vez, aunque se pregunte por muchos shots.
     """
-    shot_name_lower = shot_name.lower()
-    # Con la barra final: sin ella PROJA_0010 tambien coincidia con PROJA_0010_SUP.
-    shot_root_norm = shot_root.replace("\\", "/").rstrip("/").lower() + "/"
-
+    names, media = set(), set()
     for track in seq.videoTracks():
         for item in track.items():
             if isinstance(item, hiero.core.EffectTrackItem):
                 continue
             try:
-                if item.name().lower() == shot_name_lower:
-                    return True
-                # Chequear path de media
-                try:
-                    fi = item.source().mediaSource().fileinfos()
-                    if fi:
-                        media_path = fi[0].filename().replace("\\", "/").lower()
-                        if shot_root_norm in media_path:
-                            return True
-                except Exception:
-                    pass
+                names.add(item.name().lower())
+                fi = item.source().mediaSource().fileinfos()
+                if fi:
+                    media.add(fi[0].filename().replace("\\", "/").lower())
             except Exception:
                 continue
-    return False
+
+    def in_timeline(shot_name, shot_root):
+        # Con la barra final: sin ella PROJA_0010 tambien coincidia con PROJA_0010_SUP.
+        folder = shot_root.replace("\\", "/").rstrip("/").lower() + "/"
+        return shot_name.lower() in names or any(folder in path for path in media)
+    return in_timeline
+
+
+def _shot_exists_in_timeline(seq, shot_name, shot_root):
+    return _timeline_check(seq)(shot_name, shot_root)
 
 
 def _find_insert_frame(seq, shot_name, duration):
@@ -1878,11 +1867,12 @@ class _ArrowComboBox(QtWidgets.QComboBox):
 
 
 class _TrackComboBox(_ArrowComboBox):
-    """Combo de la columna Track: su ancho incluye la flecha pintada encima."""
+    """
+    Combo de la columna Track: su ancho incluye la flecha pintada encima.
 
-    def __init__(self, parent=None):
-        super().__init__(parent)
-        self.setSizeAdjustPolicy(QtWidgets.QComboBox.AdjustToContents)
+    El tamano se lo da la tabla. No ponerle AdjustToContents: con un timer de
+    20 ms se encoge a su sizeHint, y el texto y la flecha quedan corridos.
+    """
 
     def sizeHint(self):
         hint = super().sizeHint()
@@ -2803,6 +2793,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         layout = QtWidgets.QVBoxLayout(page)
         layout.setSpacing(6)
 
+        self._init_rows_state()
         self._media_table = self._build_media_table()
         layout.addWidget(self._media_table, 1)
 
@@ -2852,6 +2843,24 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         self._update_action_btns()
         return page
 
+    def _init_rows_state(self):
+        """
+        Estado de las filas, sin widgets. Es lo que leen el import, el preview y
+        los botones; el checkbox y el combo lo muestran y lo modifican.
+          _checked     {fila: bool}, todas las filas de datos
+          _track_keys  {fila: clave de track o None}, las filas que llevan combo
+        Las dos en el orden de la tabla: los empates se resuelven por ese orden.
+        """
+        self._table_rows = self._build_table_rows()
+        # Tildada por defecto solo la version mas reciente.
+        self._checked = {
+            i: bool(row["item"].get("is_latest", True))
+            for i, row in enumerate(self._table_rows) if row["type"] == "data"}
+        self._checkboxes = {}
+        self._track_combos = {}
+        self._publish_track_labels = {}
+        self._plan_input_tracks()
+
     def _build_media_table(self):
         # col 0: barra de color (4 px)  col 1: checkbox (34 px)
         # col 2: Nombre  3: Tipo  4: Resolución  5: FPS  6: Compresión  7: Frames/Duration  8: Track
@@ -2868,14 +2877,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         table.setStyleSheet(_TABLE_STYLE)
         table.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarAsNeeded)
 
-        rows = self._build_table_rows()
-        self._table_rows = rows
+        rows = self._table_rows
         table.setRowCount(len(rows))
-
-        self._checkboxes = {}
-        self._track_combos = {}
-        self._publish_track_labels = {}
-        self._plan_input_tracks()
 
         for i, row_data in enumerate(rows):
             if row_data["type"] == "section_header":
@@ -3111,9 +3114,10 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         bar_item.setFlags(QtCore.Qt.NoItemFlags)
         table.setItem(row_i, 0, bar_item)
 
-        # Col 1: checkbox — marcado por defecto solo para la versión más reciente
+        # Col 1: checkbox. _on_row_check_changed va primero: pasa el tilde a
+        # _checked, que es lo que leen los demas.
         chk = QtWidgets.QCheckBox()
-        chk.setChecked(is_latest)
+        chk.setChecked(self._checked[row_i])
         chk.stateChanged.connect(lambda _state, ri=row_i: self._on_row_check_changed(ri))
         chk.stateChanged.connect(self._update_action_btns)
         chk.clicked.connect(lambda _checked=False, ri=row_i: self._on_media_chk_clicked(ri))
@@ -3306,7 +3310,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         """
         Calcula el track sugerido de cada fila de _input (tracks_mod.assign_tracks).
 
-        Deja en self._planned_tracks {fila: clave de track o None}. Un track que
+        Deja en self._track_keys {fila: clave de track o None}. Un track que
         no existe lleva la clave 'dPlate||new': se crea recien al importar. Lo que
         no va al timeline lleva BIN_ONLY_KEY.
         """
@@ -3318,7 +3322,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         # Los tracks a los que se refieren las claves de los combos.
         self._stack_names = [t.name() for t in self.seq.videoTracks()]
         names = tracks_mod.assign_tracks(items, [e["name"] for e in entries])
-        self._planned_tracks = {
+        planned = {
             row: (self._track_key_for_name(name, entries)
                   or tracks_mod.new_track_key(name)) if name
             else tracks_mod.BIN_ONLY_KEY if tracks_mod.goes_to_bin(item, items) else None
@@ -3326,7 +3330,18 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         }
         for item, row in zip(items, rows):
             debug_print("_plan_input_tracks: '%s' → %s" % (
-                item.get("name"), self._planned_tracks[row]))
+                item.get("name"), planned[row]))
+        self._set_track_keys(planned)
+
+    def _set_track_keys(self, keys):
+        """
+        Fija el track de cada fila y las opciones de los combos. Una clave que no
+        esta entre las opciones queda en None, que es "No track".
+        """
+        self._track_choices = self._track_options([k for k in keys.values() if k])
+        offered = {key for _text, key in self._track_choices}
+        self._track_keys = {
+            row: key if key in offered else None for row, key in keys.items()}
 
     def _track_options(self, used_keys):
         """[(texto, clave)] para los combos: sin track, solo al bin, los tracks del
@@ -3357,23 +3372,34 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
     def _refresh_track_combo_options(self):
         """
-        Reconstruye las opciones de todos los combos conservando lo elegido. Si
-        el timeline cambio desde afuera (otra ventana importo, un undo), cada
-        clave se pasa a los tracks de ahora con tracks_mod.rekey().
+        Reconstruye las opciones de todos los combos conservando lo elegido.
         """
         if not is_widget_alive(self):
             return
+        self._refresh_track_keys()
+        self._show_track_keys()
+
+    def _refresh_track_keys(self):
+        """
+        Pone al dia los tracks elegidos, sin widgets. Si el timeline cambio desde
+        afuera (otra ventana importo, un undo), cada clave se pasa a los tracks
+        de ahora con tracks_mod.rekey().
+        """
         names = [t.name() for t in self.seq.videoTracks()]
-        chosen = {}
-        for row, combo in self._track_combos.items():
-            key = combo.currentData(QtCore.Qt.UserRole)
-            chosen[row] = tracks_mod.rekey(key, self._stack_names, names) if key else None
+        chosen = {
+            row: tracks_mod.rekey(key, self._stack_names, names) if key else None
+            for row, key in self._track_keys.items()}
         self._stack_names = names
-        options = self._track_options([k for k in chosen.values() if k])
+        self._set_track_keys(chosen)
+
+    def _show_track_keys(self):
+        """Muestra en los combos y en la columna Track lo que dice el estado."""
         for row, combo in self._track_combos.items():
-            self._fill_track_combo(combo, options, chosen[row])
+            self._fill_track_combo(combo, self._track_choices, self._track_keys[row])
         for row in self._publish_track_labels:
             self._update_publish_track_label(row)
+        # Las opciones cambiaron: la columna toma el ancho del nombre mas largo.
+        self._media_table.resizeColumnToContents(8)
 
     # ── construcción de combo de track ───────────────────────────────────────
 
@@ -3387,11 +3413,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         ))
         combo.setView(view)
         combo.setProperty("media_row", row_id)
-        self._fill_track_combo(
-            combo,
-            self._track_options([k for k in self._planned_tracks.values() if k]),
-            self._planned_tracks.get(row_id),
-        )
+        self._fill_track_combo(combo, self._track_choices, self._track_keys[row_id])
         combo.currentIndexChanged.connect(
             lambda _idx, rid=row_id, cmb=combo: self._on_track_combo_changed(
                 rid, cmb.currentData(QtCore.Qt.UserRole)
@@ -3403,7 +3425,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         """Colorea el valor visible según track, versión o falta de asignación."""
         if combo is None:
             return
-        track_key = combo.currentData(QtCore.Qt.UserRole)
+        track_key = self._track_keys[combo.property("media_row")]
         unassigned = track_key is None
         combo.setProperty("unassigned", "true" if unassigned else "false")
         tooltip = ""
@@ -3448,10 +3470,10 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         destildadas no ocupan lugar, y solo un track de plates admite varios.
         """
         key = self._get_track_for_row(row)
-        if not key or not self._checkboxes[row].isChecked():
+        if not key or not self._checked[row]:
             return []
-        others = [r for r in self._track_combos
-                  if r != row and self._checkboxes[r].isChecked()
+        others = [r for r in self._track_keys
+                  if r != row and self._checked[r]
                   and self._get_track_for_row(r) == key]
         sharing = [self._table_rows[r]["item"] for r in others + [row]]
         if (classify_track_type(self._track_name_from_key(key)) == "plate"
@@ -3464,6 +3486,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         combo = self._track_combos[row]
         debug_print("_clear_row_track: '%s' cede el track %s" % (
             self._table_rows[row]["item"].get("name"), self._get_track_for_row(row)))
+        self._track_keys[row] = None
         combo.blockSignals(True)
         combo.setCurrentIndex(0)  # "No track"
         combo.blockSignals(False)
@@ -3474,6 +3497,7 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         Aplica el track elegido a mano. Los otros plates tildados que ya estaban
         ahi se quedan si entran todos en el largo del aPlate; si no, lo ceden.
         """
+        self._track_keys[changed_row] = new_track_key
         self._update_track_combo_warning(self._track_combos.get(changed_row))
         for row in self._track_conflicts(changed_row):
             self._clear_row_track(row)
@@ -3484,10 +3508,12 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
     def _on_row_check_changed(self, row):
         """
-        Una fila que se tilda puede no entrar mas en su track. Se mira recien
-        cuando termino el click: Select All y Shift+click cambian muchas juntas.
+        Pasa el tilde al estado. Una fila que se tilda puede no entrar mas en su
+        track: se mira recien cuando termino el click, porque Select All y
+        Shift+click cambian muchas juntas.
         """
-        if row in self._track_combos and self._checkboxes[row].isChecked():
+        self._checked[row] = self._checkboxes[row].isChecked()
+        if row in self._track_keys and self._checked[row]:
             QtCore.QTimer.singleShot(0, lambda: self._yield_track_if_full(row))
 
     def _yield_track_if_full(self, row):
@@ -3504,9 +3530,9 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
         Un track que no es de plates lleva un solo clip: la version mas alta.
         """
         by_track, bin_only, skipped = {}, [], []
-        for row, chk in self._checkboxes.items():
+        for row, checked in self._checked.items():
             row_data = self._table_rows[row]
-            if (not chk.isChecked() or row_data.get("type") == "section_header"
+            if (not checked or row_data.get("type") == "section_header"
                     or not row_data.get("item")):
                 continue
             key = self._get_track_for_row(row)
@@ -3560,8 +3586,8 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 
     def _get_track_for_row(self, row):
         """Clave del track de la fila; None si no va al timeline."""
-        if row in self._track_combos:
-            key = self._track_combos[row].currentData(QtCore.Qt.UserRole)
+        if row in self._track_keys:
+            key = self._track_keys[row]
             return None if key == tracks_mod.BIN_ONLY_KEY else key or None
         row_data = self._table_rows[row]
         if row_data.get("type") == "section_header":
@@ -3574,19 +3600,17 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
                     else None))
 
     def _is_bin_only(self, row):
-        combo = self._track_combos.get(row)
-        return (combo is not None
-                and combo.currentData(QtCore.Qt.UserRole) == tracks_mod.BIN_ONLY_KEY)
+        return self._track_keys.get(row) == tracks_mod.BIN_ONLY_KEY
 
     def has_timeline_items(self):
         """True si hay algo tildado que va al timeline."""
-        return any(chk.isChecked() and self._get_track_for_row(row) is not None
-                   for row, chk in self._checkboxes.items())
+        return any(checked and self._get_track_for_row(row) is not None
+                   for row, checked in self._checked.items())
 
     def _update_action_btns(self):
-        if not hasattr(self, "_checkboxes"):
+        if not hasattr(self, "_checked"):
             return
-        any_checked = any(chk.isChecked() for chk in self._checkboxes.values())
+        any_checked = any(self._checked.values())
         has_track_assigned = self.has_timeline_items()
 
         if hasattr(self, "_tab_bar") and self._tab_bar.count() > self.TAB_PREVIEW:
@@ -7127,19 +7151,18 @@ QWidget#LGA_ImportShotHeader { background: %(field)s; }
 # ══════════════════════════════════════════════════════════════════
 
 class _BulkShotPanel(ImportShotDialog):
-    """Editor liviano que reutiliza exactamente la tabla del import individual."""
+    """
+    Editor liviano que reutiliza exactamente la tabla del import individual.
+
+    Nace vacio, con el estado de sus filas y sin widgets: cada tabla cuesta unos
+    40 ms y la mayoria de las pestanas no se abre nunca. ensure_built() la arma.
+    """
 
     selection_changed = QtCore.Signal()
 
     def __init__(self, entry, seq, parent=None):
         QtWidgets.QDialog.__init__(self, parent)
         self.setWindowFlags(QtCore.Qt.Widget)
-        # Este objeto es una pagina embebida, equivalente al QWidget de
-        # _build_import_main(), no una ventana: se anula cualquier borde
-        # heredado y se fija el fondo de ventana del pack.
-        self.setStyleSheet(
-            "QDialog { border: 0px; background-color: %s; }" % Color.WINDOW
-        )
         self.shot_root = entry["shot_root"]
         self.shot_name = entry["shot_name"]
         self.seq = seq
@@ -7155,9 +7178,36 @@ class _BulkShotPanel(ImportShotDialog):
         except Exception:
             self._fps = 24.0
 
+        self._built = False
+        self._init_rows_state()
+
+    def ensure_built(self):
+        """Arma la tabla y los botones, una sola vez, con el estado de ahora."""
+        if self._built:
+            return
+        try:
+            self._build_content()
+        except Exception:
+            # Sin lo que llego a armar: con un layout puesto, Qt ignora el del
+            # proximo intento y la pagina queda vacia.
+            if self.layout() is not None:
+                QtWidgets.QWidget().setLayout(self.layout())
+            self._checkboxes, self._track_combos = {}, {}
+            self._publish_track_labels = {}
+            raise
+        self._built = True
+
+    def _build_content(self):
+        # Este objeto es una pagina embebida, equivalente al QWidget de
+        # _build_import_main(), no una ventana: se anula cualquier borde
+        # heredado y se fija el fondo de ventana del pack.
+        self.setStyleSheet(
+            "QDialog { border: 0px; background-color: %s; }" % Color.WINDOW
+        )
         layout = QtWidgets.QVBoxLayout(self)
         layout.setContentsMargins(9, 9, 9, 9)
-        layout.addWidget(self._build_media_table(), 1)
+        self._media_table = self._build_media_table()
+        layout.addWidget(self._media_table, 1)
         buttons = QtWidgets.QHBoxLayout()
         for label, slot in [
             ("Select All", self._select_all),
@@ -7172,6 +7222,8 @@ class _BulkShotPanel(ImportShotDialog):
             buttons.addWidget(button)
         buttons.addStretch()
         layout.addLayout(buttons)
+        # El de la ventana solo alcanza a los widgets que existian al abrirla.
+        apply_ui_font(self)
 
     def showEvent(self, event):
         """No ejecutar lógica de header del diálogo principal en panel embebido."""
@@ -7193,11 +7245,7 @@ class _BulkShotPanel(ImportShotDialog):
 
     def master_duration(self):
         """Largo del shot: el plate o lo seleccionado si es mas largo (retime)."""
-        try:
-            items = [item for _track, item, _c, _pc in self.selected_items()]
-        except Exception:
-            # La tabla todavia no existe: lo que el dialogo propone de entrada.
-            items = _default_import_items(self.input_items, self.publish_items)
+        items = [item for _track, item, _c, _pc in self.selected_items()]
         return _shot_frames(self.input_items, items) or 100
 
 
@@ -7263,7 +7311,7 @@ class BulkImportDialog(QtWidgets.QDialog):
         self.preview_page = self._build_preview_page()
         self._tab_widget.addWidget(self.preview_page)
         self._tab_bar.addTab("PREVIEW")
-        self._tab_bar.currentChanged.connect(self._tab_widget.setCurrentIndex)
+        # Un solo slot: el shot se arma antes de mostrar su pagina.
         self._tab_bar.currentChanged.connect(self._on_tab_changed)
         root.addWidget(_body, 1)
 
@@ -7289,8 +7337,8 @@ class BulkImportDialog(QtWidgets.QDialog):
 
         if self._tab_bar.count() > 0:
             self._tab_bar.setCurrentIndex(0)
+            self._open_panel(0)
             self._tab_widget.setCurrentIndex(0)
-            self._on_tab_changed(0)
 
         # Fuente del pack: sin esto la ventana se dibuja con la del host.
         apply_ui_font(self)
@@ -7391,6 +7439,7 @@ class BulkImportDialog(QtWidgets.QDialog):
         self.preview_skipped.setWordWrap(True)
         self.preview_skipped.setStyleSheet("color:#c69a58; padding:3px;")
         layout.addWidget(self.preview_skipped)
+        self._preview_key = None  # lo que muestra la tabla; None: hay que armarla
         self.preview_table = QtWidgets.QTableWidget()
         self.preview_table.setHorizontalHeader(
             _PreviewHeaderView(QtCore.Qt.Horizontal, self.preview_table)
@@ -7406,13 +7455,39 @@ class BulkImportDialog(QtWidgets.QDialog):
 
     def _on_tab_changed(self, index):
         self._log_bulk_tab_metrics("tabChanged:%d" % index)
-        # Un tab puede haber creado un track. Refrescar las opciones del resto
-        # sin alterar sus selecciones actuales.
-        for panel in self.panels:
-            panel._refresh_track_combo_options()
+        if index == self._tab_widget.currentIndex():
+            return  # la barra volvio, abajo, a la pagina que se ve
+        try:
+            self._refresh_tracks()
+            self._open_panel(index)
+        except Exception as exc:
+            # La pestana vuelve a la pagina que se sigue viendo.
+            debug_print(traceback.format_exc(), level="error")
+            self._tab_bar.setCurrentIndex(self._tab_widget.currentIndex())
+            show_error(self, "Bulk Import", "This shot could not be shown.\n\n%s" % exc)
+            return
+        self._tab_widget.setCurrentIndex(index)
         self._update_import_buttons()
         if index == self._tab_bar.count() - 1:
             self._refresh_preview()
+
+    def _refresh_tracks(self):
+        """
+        Pasa los tracks elegidos en todos los shots, armados o no, al timeline de
+        ahora: otra ventana pudo importar, o hubo un undo.
+        """
+        for panel in self.panels:
+            panel._refresh_track_keys()
+
+    def _open_panel(self, index):
+        """Deja la tabla de ese shot armada y al dia. PREVIEW no tiene."""
+        if index >= len(self.panels):
+            return
+        panel = self.panels[index]
+        if panel._built:
+            panel._show_track_keys()
+        else:
+            panel.ensure_built()
 
     def _preview_shots(self, layout_data):
         alpha = sorted(layout_data["final_shots"], key=lambda s: s["shot_name"].lower())
@@ -7496,6 +7571,13 @@ class BulkImportDialog(QtWidgets.QDialog):
                     (panel.shot_name, item) for item in items)
 
         existing, existing_ranges = self._existing_preview_data()
+        # Todo lo que se dibuja sale de aca. Como texto: los items son dicts que
+        # pueden cambiar despues. Si algo falla a la mitad, queda en None.
+        key = repr((new_data, shots, track_entries, selected, off_timeline,
+                    existing, existing_ranges))
+        if key == self._preview_key:
+            return
+        self._preview_key = None
         table = self.preview_table
         table.clearSpans()
         table.clear()
@@ -7533,9 +7615,11 @@ class BulkImportDialog(QtWidgets.QDialog):
                 continue
 
             for col, shot in enumerate(shots, 2):
-                key = (shot["shot_name"], track_key)
+                cell = (shot["shot_name"], track_key)
+                if not (selected if shot.get("is_new") else existing).get(cell):
+                    continue  # sin clips: sin widget, que con muchos shots pesa
                 if shot.get("is_new"):
-                    entries = selected.get(key, [])
+                    entries = selected[cell]
                     items = [item for item, _hc, _pc in entries]
                     groups = [
                         (_parse_track_key(tk)[0], [item for item, _hc, _pc in values])
@@ -7550,16 +7634,16 @@ class BulkImportDialog(QtWidgets.QDialog):
                          for offset, item in zip(offsets, items)],
                         _placed_span(groups, master)
                         or shot["tl_out"] - shot["tl_in"] + 1,
-                        entries[0][1] if entries else bar_color,
+                        entries[0][1],
                         track_type=track_type, is_new=True, margins=(2, 3, 2, 3),
                         shot_name=shot["shot_name"],
-                        border_color=entries[0][2] if entries else bar_color,
+                        border_color=entries[0][2],
                     )
                 else:
                     bounds = existing_ranges.get(shot["shot_name"], [0, 0])
                     cell_widget = helper._build_clips_cell(
                         [(c["tl_in"] - bounds[0], c["duration"], c["name"])
-                         for c in existing.get(key, [])],
+                         for c in existing[cell]],
                         bounds[1] - bounds[0] + 1, bar_color,
                         track_type=track_type, margins=(2, 3, 2, 3),
                         shot_name=shot["shot_name"],
@@ -7598,12 +7682,6 @@ class BulkImportDialog(QtWidgets.QDialog):
                 bar2.setBackground(QtGui.QColor(item_color))
                 bar2.setFlags(QtCore.Qt.NoItemFlags)
                 table.setItem(row, 0, bar2)
-
-                # Limpiar columnas no usadas de la fila
-                for empty_col in range(1, len(shots) + 2):
-                    empty_w = QtWidgets.QWidget()
-                    empty_w.setStyleSheet("background: transparent;")
-                    table.setCellWidget(row, empty_col, empty_w)
 
                 target_col = shot_col_by_name.get(shot_name)
                 if target_col is not None:
@@ -7661,6 +7739,7 @@ class BulkImportDialog(QtWidgets.QDialog):
                     else _PREVIEW_EXISTING_SHOT_HEADER_COLOR,
                 )
             )
+        self._preview_key = key
 
     def _do_bulk_import_and_v000(self):
         self._do_bulk_import(launch_create_v000=True)
@@ -7669,8 +7748,8 @@ class BulkImportDialog(QtWidgets.QDialog):
         if not timeline_mod.ensure_sequence_open(self.seq):
             show_warning(self, "Bulk Import", _SEQUENCE_GONE_TEXT)
             return
-        for panel in self.panels:
-            panel._refresh_track_combo_options()
+        self._refresh_tracks()
+        self._open_panel(self._tab_widget.currentIndex())
         # Antes de crear los tracks: las claves son las del timeline de ahora.
         selection = [(p, p.selected_items()) for p in sorted(
             self._active_panels(), key=lambda p: p.shot_name.lower())]
@@ -7692,13 +7771,15 @@ class BulkImportDialog(QtWidgets.QDialog):
             pass
         errors, placed_items = [], []
         placed_items_by_shot = {}
+        done, failure = [], []  # shots completos; el que fallo y su error
 
         def run():
             key_map = _create_missing_tracks(self.seq, {
                 track_key for _panel, items in selection
                 for track_key, _item, _hc, _pc in items
             }, errors)
-            for panel, selected_items in selection:
+
+            def import_shot(panel, selected_items):
                 shot_placed_items = placed_items_by_shot.setdefault(panel.shot_name, [])
                 duration = panel.master_duration()
                 items_by_track = {}
@@ -7760,6 +7841,15 @@ class BulkImportDialog(QtWidgets.QDialog):
                             )
                         placed_items.append(timeline_item)
                         shot_placed_items.append(timeline_item)
+
+            for panel, selected_items in selection:
+                try:
+                    import_shot(panel, selected_items)
+                except Exception as exc:
+                    debug_print(traceback.format_exc(), level="error")
+                    failure[:] = [panel.shot_name, exc]
+                    break
+                done.append(panel.shot_name)
             if placed_items:
                 timeline_mod.stretch_burnin(self.seq)
                 valid = [item for item in placed_items if item.parentTrack() is not None]
@@ -7776,6 +7866,9 @@ class BulkImportDialog(QtWidgets.QDialog):
                     run()
             else:
                 run()
+        except Exception as exc:
+            debug_print(traceback.format_exc(), level="error")
+            failure[:] = failure or [None, exc]
         finally:
             self.import_button.setEnabled(True)
             if hasattr(self, "import_v000_button"):
@@ -7787,7 +7880,12 @@ class BulkImportDialog(QtWidgets.QDialog):
             tc_out = max(int(item.timelineOut()) for item in placed_items
                          if item.parentTrack() is not None)
             timeline_mod.set_viewer_to_shot(self.seq, tc_in, tc_out)
-        if errors:
+        if failure:
+            shot, exc = failure
+            show_error(self, "Bulk Import", "\n\n".join(_bulk_failure_lines(
+                shot, exc, len(placed_items_by_shot.get(shot, [])), done,
+                [p.shot_name for p in active if p.shot_name not in done + [shot]]) + errors))
+        elif errors:
             show_warning(
                 self, "Bulk Import — errores parciales",
                 "%d items colocados.\n\n%s" % (len(placed_items), "\n".join(errors)),
@@ -7795,6 +7893,8 @@ class BulkImportDialog(QtWidgets.QDialog):
         create_targets = []
         if launch_create_v000:
             for panel in active:
+                if panel.shot_name not in done:
+                    continue
                 valid_items = [
                     item
                     for item in placed_items_by_shot.get(panel.shot_name, [])
@@ -7821,12 +7921,25 @@ class BulkImportDialog(QtWidgets.QDialog):
                     0,
                     lambda payload=create_targets: _launch_create_v000(payload),
                 )
-            else:
+            elif not failure:
                 _show_tool_message(
                     None,
                     "Bulk Import",
                     "No se importaron shots elegibles para abrir Create v000.",
                 )
+
+
+def _bulk_failure_lines(shot, exc, placed, done, pending):
+    """El import se corto en `shot` (None: fuera de los shots). Que quedo hecho."""
+    reason = str(exc) or type(exc).__name__
+    lines = ["%s could not be imported: %s" % (shot, reason) if shot
+             else "The import did not finish: %s" % reason]
+    if placed:
+        lines.append("Clips of %s already placed on the timeline: %d" % (shot, placed))
+    lines.append("Imported: %s" % (", ".join(done) or "none"))
+    if pending:
+        lines.append("Not imported: %s" % ", ".join(pending))
+    return lines
 
 
 _open_dialogs = []
@@ -7857,6 +7970,254 @@ def _visible_import_dialog_for_shot(shot_name):
         if widget_property(widget, "shot_name").strip().lower() == shot_key:
             return widget
     return None
+
+
+def _scan_pool():
+    """
+    Hilos propios del escaneo. El pool global lo comparten las demas tools, y
+    alguna lo deja en dos hilos para toda la sesion: la lectura quedaria en cola.
+
+    Cuelga de la aplicacion y se busca por nombre: cada click ejecuta el script de
+    nuevo, y destruir un QThreadPool espera a que terminen sus hilos.
+    """
+    app = QtCore.QCoreApplication.instance()
+    pool = app.findChild(QtCore.QThreadPool, _SCAN_POOL_NAME)
+    if pool is None:
+        pool = QtCore.QThreadPool(app)
+        pool.setObjectName(_SCAN_POOL_NAME)
+        # Hay un escaneo a la vez; el resto es para los cancelados que aun salen.
+        pool.setMaxThreadCount(4)
+    return pool
+
+
+class _ScanSignals(QtCore.QObject):
+    # lista de _scan_shots() o None, texto del error o ""
+    done = QtCore.Signal(object, str)
+
+
+class _ScanTask(QtCore.QRunnable):
+    def __init__(self, shot_roots, task_folders, reader):
+        super(_ScanTask, self).__init__()
+        self.shot_roots = shot_roots
+        self.task_folders = task_folders
+        self.reader = reader
+        self.signals = _ScanSignals()
+        self.started = threading.Event()
+        self.finished = threading.Event()
+
+    def run(self):
+        self.started.set()
+        found, error = None, ""
+        try:
+            self.reader.check_cancelled()
+            found = _scan_shots(self.shot_roots, self.task_folders, self.reader)
+        except scan_mod.ScanCancelled:
+            pass
+        except Exception as exc:
+            error = str(exc) or type(exc).__name__
+            debug_print(traceback.format_exc(), level="error")
+        try:
+            self.signals.done.emit(found, error)
+        except RuntimeError:
+            pass  # Nuke Studio se esta cerrando y Qt ya destruyo las señales
+        finally:
+            self.finished.set()
+
+
+class _ScanWindow(QtWidgets.QDialog):
+    """
+    Espera del escaneo. Se muestra solo si tarda, y cerrarla cancela.
+    on_ready(resultado, hide) corre en el hilo principal, y nunca despues de
+    cancelar. hide() saca la espera: va antes de mostrar un cartel.
+    """
+
+    def __init__(self, shot_roots, label, on_ready, requested=None):
+        super(_ScanWindow, self).__init__(None)
+        self.setObjectName(_SCAN_WINDOW_NAME)
+        self.setWindowTitle("Import Shot")
+        # Que esta ventana sola no mantenga abierto a Nuke Studio.
+        self.setAttribute(QtCore.Qt.WA_QuitOnClose, False)
+        self.setStyleSheet(Style.FORM)
+        self.setMinimumWidth(Metric.DIALOG_MIN_WIDTH)
+        self._on_ready = on_ready
+        self._closed = False
+        # Todas las carpetas del pedido, tambien las que se saltearon.
+        self._requested = {_root_key(root) for root in requested or shot_roots}
+        self._not_added = []
+        self._task = _ScanTask(shot_roots, _task_folders_for_context(), _media_reader())
+        self._task.signals.done.connect(self._on_done)
+        # Hijo de la ventana: si ella se destruye, el timer tambien.
+        self._show_timer = QtCore.QTimer(self)
+        self._show_timer.setSingleShot(True)
+        self._show_timer.timeout.connect(self._show_if_running)
+
+        layout = QtWidgets.QVBoxLayout(self)
+        margin = Metric.WINDOW_MARGIN
+        layout.setContentsMargins(margin, margin, margin, margin)
+        layout.setSpacing(Metric.SPACING)
+        text = QtWidgets.QLabel("Reading the media of %s..." % emphasis(label))
+        text.setWordWrap(True)
+        layout.addWidget(text)
+        progress = QtWidgets.QProgressBar()
+        progress.setStyleSheet(Style.PROGRESS)
+        progress.setTextVisible(False)
+        progress.setRange(0, 0)
+        layout.addWidget(progress)
+        self._note = QtWidgets.QLabel()
+        self._note.setWordWrap(True)
+        self._note.setStyleSheet("color: %s;" % Color.WARNING_TEXT)
+        self._note.hide()
+        layout.addWidget(self._note)
+        buttons = QtWidgets.QHBoxLayout()
+        buttons.addStretch()
+        cancel = QtWidgets.QPushButton("Cancel")
+        cancel.setStyleSheet(Style.BTN_SECONDARY)
+        cancel.clicked.connect(self.reject)
+        buttons.addWidget(cancel)
+        layout.addLayout(buttons)
+        apply_ui_font(self)
+
+    def start(self):
+        # La referencia dura hasta que el worker avisa, aunque se cancele antes.
+        _open_dialogs.append(self)
+        QtCore.QCoreApplication.instance().aboutToQuit.connect(self._on_quit)
+        self.setProperty("scan_running", "1")
+        self._show_timer.start(_SCAN_WINDOW_DELAY_MS)
+        _scan_pool().start(self._task)
+
+    def note_request(self, shot_roots):
+        """
+        Otro pedido durante la lectura: no se suma a este, y se dice aca. El mismo
+        pedido repetido (un doble click, un drop doble) no necesita texto.
+        """
+        if shot_roots:
+            names = [_get_shot_name_from_folder(root) for root in shot_roots
+                     if _root_key(root) not in self._requested]
+            if not names:
+                return
+            self._not_added += [name for name in names if name not in self._not_added]
+        count = len(self._not_added)
+        if not count:
+            text = "You can start another import when this one finishes."
+        elif count <= 3:
+            text = "Not added to this import: %s. Import again when this one finishes." % (
+                ", ".join(self._not_added))
+        else:
+            text = "%d more shots were not added to this import. " \
+                   "Import again when this one finishes." % count
+        self._note.setText(text)
+        self._note.show()
+        self.adjustSize()
+
+    def _show_if_running(self):
+        if self._closed:
+            return
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
+    def _close_scan(self):
+        """El escaneo termino o se cancelo: ya no se muestra ni frena a otro."""
+        self._closed = True
+        self._show_timer.stop()
+        self.setProperty("scan_running", "")
+
+    def reject(self):
+        """Cancel, Escape o la X."""
+        if not self._closed:
+            self._close_scan()
+            debug_print("Escaneo cancelado")
+            self._task.reader.cancel()
+        super(_ScanWindow, self).reject()
+
+    def _on_quit(self):
+        self._close_scan()
+        self._task.reader.cancel()
+        # Los procesos ya estan muertos: el worker sale enseguida. Se lo espera
+        # para que no corra Python mientras el interprete se cierra. Si no llego
+        # a empezar no hay nada que esperar: al arrancar ve que esta cancelado.
+        if self._task.started.is_set():
+            self._task.finished.wait(3)
+
+    def _on_done(self, found, error):
+        try:
+            QtCore.QCoreApplication.instance().aboutToQuit.disconnect(self._on_quit)
+        except Exception:
+            pass
+        try:
+            if not self._closed:
+                self._close_scan()
+                failed = "The shot folders could not be read."
+                if not error:
+                    failed = "The import window could not be opened."
+                    try:
+                        # Si ya se veia, sigue a la vista mientras se arma la ventana de import.
+                        self._on_ready(found, self.hide)
+                    except Exception as exc:
+                        error = str(exc) or type(exc).__name__
+                        debug_print(traceback.format_exc(), level="error")
+                self.accept()
+                if error:
+                    show_error(None, "Import Shot", "%s\n\n%s" % (failed, error))
+        finally:
+            # Se suelta en otro evento: destruirla adentro de su propio slot
+            # puede cerrar NKS.
+            QtCore.QTimer.singleShot(0, lambda: _release_scan_window(self))
+
+
+def _release_scan_window(window):
+    if window in _open_dialogs:
+        _open_dialogs.remove(window)
+
+
+def _root_key(root):
+    return root.replace("\\", "/").rstrip("/").lower()
+
+
+def _scan_in_progress(shot_roots=None):
+    """
+    Muestra ya la espera del escaneo en curso y la trae al frente. True si habia
+    uno. Sin cartel: si el escaneo termina con un modal puesto, la ventana de
+    import se abre encima y bloqueada.
+    """
+    window = _running_scan_window()
+    if window is None:
+        return False
+    for method in ("show", "raise_", "activateWindow"):
+        safe_widget_call(window, method)
+    window.note_request(shot_roots)
+    debug_print("Ya hay un escaneo en curso: no se arranca otro")
+    return True
+
+
+def _sequence_still_open(seq):
+    """False si el proyecto de la secuencia se cerro durante el escaneo."""
+    try:
+        guid = seq.project().guid()
+        return any(p.guid() == guid for p in hiero.core.projects())
+    except Exception as exc:
+        debug_print("_sequence_still_open: %s" % exc, level="warning")
+        return False
+
+
+def _scan_then(seq, shot_roots, label, on_ready, requested=None):
+    """
+    Escanea en otro hilo y llama on_ready([(input_items, publish_items), ...], hide).
+    requested: las carpetas que se pidieron, si se salteo alguna.
+    """
+    def ready(found, hide):
+        if not _sequence_still_open(seq):
+            debug_print("Aborted — the project was closed during the scan", level="warning")
+            hide()
+            show_warning(None, "Import Shot",
+                         "The project was closed while the shots were being read.")
+            return
+        for root, (input_items, publish_items) in zip(shot_roots, found):
+            _mark_latest_cg(root, publish_items)
+            _trim_render_slates(input_items, publish_items)
+        on_ready(found, hide)
+
+    _ScanWindow(shot_roots, label, ready, requested).start()
 
 
 def _launch_create_v000(shot_targets=None):
@@ -7926,6 +8287,9 @@ def main(shot_roots=None):
     """
     debug_print("=== LGA_import_shots start ===")
 
+    if _scan_in_progress(shot_roots):
+        return
+
     seq = hiero.ui.activeSequence()
     if not seq:
         show_warning(
@@ -7947,47 +8311,30 @@ def main(shot_roots=None):
     if len(shot_roots) > 1:
         seen_names = set()
         skipped = []
-        entries = []
-        timeline_shots = _collect_timeline_shots(seq)
-        timeline_names = {shot["shot_name"].lower() for shot in timeline_shots}
+        roots, names = [], []
+        in_timeline = _timeline_check(seq)
         for root in shot_roots:
             name = _get_shot_name_from_folder(root)
             key = name.lower()
-            if (key in seen_names or key in timeline_names
-                    or _shot_exists_in_timeline(seq, name, root)):
+            if key in seen_names or in_timeline(name, root):
                 skipped.append(name)
                 continue
             seen_names.add(key)
             debug_print("Bulk scan: %s" % root)
-            input_items = _scan_input_folder(root)
-            publish_items = _scan_publish_folders(root)
-            _trim_render_slates(input_items, publish_items)
-            max_frames = _shot_frames(
-                input_items, _default_import_items(input_items, publish_items)
-            ) or 100
-            entries.append({
-                "shot_root": root,
-                "shot_name": name,
-                "input_items": input_items,
-                "publish_items": publish_items,
-                "max_frames": max_frames,
-            })
+            roots.append(root)
+            names.append(name)
 
-        if not entries:
+        if not roots:
             _show_tool_message(
                 None, "Bulk Import",
                 "Todos los shots seleccionados ya existen en el timeline o estan repetidos."
             )
             return
 
-        placements = bulk_mod.simulate_bulk_layout(
-            timeline_shots, entries
-        )["placements"]
-        dlg = BulkImportDialog(seq, placements, skipped=skipped)
-        _keep_open(dlg)
-        dlg.show()
-        dlg.raise_()
-        dlg.activateWindow()
+        _scan_then(
+            seq, roots, "%d shots" % len(roots) if len(roots) > 1 else names[0],
+            functools.partial(_open_bulk_dialog, seq, roots, names, skipped),
+            requested=shot_roots)
         return
 
     shot_name = _get_shot_name_from_folder(shot_root)
@@ -8008,22 +8355,73 @@ def main(shot_roots=None):
         return
 
     # Verificar si ya existe
-    if _shot_exists_in_timeline(seq, shot_name, shot_root):
-        confirm = _show_shot_exists_confirm(shot_name)
-        if not confirm:
-            debug_print("Aborted — shot already exists: %s" % shot_name, level="warning")
-            return
-        debug_print("User chose to continue despite existing shot: %s" % shot_name, level="warning")
+    existed = _shot_exists_in_timeline(seq, shot_name, shot_root)
+    if existed and not _import_existing_shot(shot_name):
+        return
 
     # Analizar carpeta
-    debug_print("Scanning _input...")
-    input_items = _scan_input_folder(shot_root)
-    debug_print("Found %d input items" % len(input_items))
+    debug_print("Scanning...")
+    _scan_then(
+        seq, [shot_root], shot_name,
+        functools.partial(_open_import_dialog, seq, shot_root, shot_name, existed))
 
-    debug_print("Scanning publish folders...")
-    publish_items = _scan_publish_folders(shot_root)
-    debug_print("Found %d publish entries" % len(publish_items))
-    _trim_render_slates(input_items, publish_items)
+
+def _import_existing_shot(shot_name):
+    """Pregunta si se importa igual un shot que ya esta en el timeline."""
+    if _show_shot_exists_confirm(shot_name):
+        debug_print("User chose to continue despite existing shot: %s" % shot_name, level="warning")
+        return True
+    debug_print("Aborted — shot already exists: %s" % shot_name, level="warning")
+    return False
+
+
+def _open_bulk_dialog(seq, roots, names, skipped, found, hide):
+    """Abre el Bulk Import con los shots ya escaneados."""
+    # Otra ventana pudo importar alguno durante la lectura.
+    in_timeline = _timeline_check(seq)
+    skipped = list(skipped)
+    entries = []
+    for root, name, (input_items, publish_items) in zip(roots, names, found):
+        if in_timeline(name, root):
+            skipped.append(name)
+            continue
+        max_frames = _shot_frames(
+            input_items, _default_import_items(input_items, publish_items)
+        ) or 100
+        entries.append({
+            "shot_root": root,
+            "shot_name": name,
+            "input_items": input_items,
+            "publish_items": publish_items,
+            "max_frames": max_frames,
+        })
+    if not entries:
+        hide()
+        show_info(None, "Bulk Import",
+                  "Nothing left to import: the shots were added to the timeline "
+                  "while they were being read.")
+        return
+    # El timeline se lee ahora: pudo cambiar durante el escaneo.
+    placements = bulk_mod.simulate_bulk_layout(
+        _collect_timeline_shots(seq), entries
+    )["placements"]
+    dlg = BulkImportDialog(seq, placements, skipped=skipped)
+    _keep_open(dlg)
+    dlg.show()
+    dlg.raise_()
+    dlg.activateWindow()
+
+
+def _open_import_dialog(seq, shot_root, shot_name, existed, found, hide):
+    """Abre la ventana de un shot ya escaneado. existed: ya se pregunto por el."""
+    if not existed and _shot_exists_in_timeline(seq, shot_name, shot_root):
+        # Aparecio durante la lectura.
+        hide()
+        if not _import_existing_shot(shot_name):
+            return
+    input_items, publish_items = found[0]
+    debug_print("Found %d input items, %d publish entries" % (
+        len(input_items), len(publish_items)))
 
     # Calcular duracion del plate mas largo para posicionamiento
     # Largo del shot: el plate, o el render mas largo si lo supera (retime).

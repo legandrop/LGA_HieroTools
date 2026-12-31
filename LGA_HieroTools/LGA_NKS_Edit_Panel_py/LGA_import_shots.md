@@ -152,9 +152,9 @@ un track secundario no puede acortar el rango master del shot.
 
 ## Archivos principales
 
-- **Script principal:** `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Edit_Panel_py\LGA_import_shots.py` (v1.33)
+- **Script principal:** `LGA_HieroTools\LGA_NKS_Edit_Panel_py\LGA_import_shots.py` (v1.59)
 - **Boton:** Edit Panel → "Import shot" (verde `#2a4d3a`)
-- **Plan de desarrollo:** `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\docs\LGA_import_shots_PLAN.md`
+- **Plan de desarrollo:** `LGA_HieroTools\docs\LGA_import_shots_PLAN.md`
 
 ### Modulos auxiliares
 
@@ -170,7 +170,7 @@ un track secundario no puede acortar el rango master del shot.
 | `LGA_import_shots_bin.py` | Helpers de bin para el import real. `find_or_create_shot_bin`, `import_item_to_bin`, `set_debug_print` | **implementado** |
 | `LGA_import_shots_bulk.py` | Browser multi-carpeta y simulacion pura del layout final. `pick_shot_folders`, `get_last_browser_directory`, `simulate_bulk_layout` | **implementado** |
 | `LGA_tab_width_config.py` | Configuración central `ANCHO_TAB_EXRA` para el margen horizontal extra de tabs en Import Shot y Create V000 | **implementado** |
-| `LGA_import_shots_scan.py` | Helpers de escaneo de carpetas y metadata | pendiente |
+| `LGA_import_shots_scan.py` | Lectura de metadata EXR y MOV, en grupos y cancelable. Sin hiero ni Qt. `MediaReader`, `MediaPaths`, `parse_exr_info`, `split_batch_output`, `make_batches` | **implementado** |
 | `LGA_import_shots_ui.py` | Estilos CSS, widgets helpers, separadores | pendiente |
 
 ### Documentación de secciones
@@ -206,6 +206,100 @@ ventana** en `_open_dialogs` y la suelta al cerrarse. Con una sola variable comp
 destruía el primero, y el aviso de cierre del primero borraba la referencia del segundo: desaparecían los dos.
 
 Cada ventana queda marcada con propiedades Qt (`shot_name` y `shot_root`). Si el usuario elige una carpeta cuyo `shot_name` ya tiene una ventana de Import Shot visible, la herramienta muestra un aviso con estilo propio, trae la ventana existente al frente y aborta la segunda apertura.
+
+### Escaneo en otro hilo
+
+Leer la media lanza procesos, así que no corre en el hilo de la interfaz:
+
+- `_scan_then()` crea `_ScanWindow` (la espera, con `Cancel`) y lanza `_ScanTask`. Al terminar, la
+  señal `done` vuelve al hilo principal y recién ahí se abre la ventana de import, completa. La espera se cierra después.
+- Los hilos son propios (`_scan_pool()`): el pool global de Qt lo comparten las demás tools, y Show in Flow lo deja en dos
+  hilos para toda la sesión. Cuelga de la aplicación, porque cada click ejecuta el script de nuevo y destruir un pool
+  espera a sus hilos.
+- La espera se muestra sólo si la lectura pasa de `_SCAN_WINDOW_DELAY_MS` (400 ms): con pocas carpetas era un parpadeo.
+  Mientras no se ve existe igual, y cerrar Nuke Studio cancela lo mismo.
+- Al otro hilo va sólo disco y procesos. El contexto studio | client se lee antes de lanzarlo; la última versión de CG
+  (`_mark_latest_cg()`, que consulta la base) y todo lo de hiero, después. El timeline se lee al terminar, porque pudo
+  cambiar durante la espera.
+- `_scan_shots()` recorre las carpetas dos veces: la primera anota qué archivos hay que leer, `MediaReader.preload()` los
+  lee juntos y la segunda arma los items. Así el contenido y el orden salen del mismo código que leyendo de a uno.
+- Los EXR van en grupos de hasta 40 archivos y 24.000 caracteres (Windows corta la línea de comandos en 32.767). Un EXR
+  roto o que falta corta la llamada de `oiiotool` y deja sin leer a los que siguen. Se conserva lo leído antes del corte,
+  el roto se lee aparte y el grupo sigue con los de después: un roto son tres procesos y no uno por archivo. Después de
+  `MAX_BATCH_CUTS` (4) cortes, lo que queda se lee de a uno.
+- Para conservar algo de una llamada cortada, las cabeceras `Reading <ruta>` tienen que ser exactamente las primeras
+  pedidas y en orden, y el error tiene que nombrar al archivo que seguía y a ningún otro (`cut_by()`). Si no, o si venció
+  el tiempo, lo que quedaba se lee de a uno, en paralelo dentro del mismo tope de procesos. Una ruta con `#`, `@`, `%`, `{` o `}` va siempre sola: `oiiotool` la toma como comodín o expresión.
+- No se usa `--missingfile black`, que haría seguir al grupo: con el `oiiotool` del pack el ilegible queda sin bloque, pero
+  la opción promete una imagen negra en su lugar y una resolución inventada no puede llegar a la tabla.
+- Hay cuatro procesos a la vez como máximo, y cada uno con su tiempo límite.
+- Cancelar, la X, Escape o cerrar Nuke Studio (`aboutToQuit`) matan los procesos en curso. Un resultado que llega
+  después no abre nada. La ventana se suelta cuando el worker avisa que terminó, no antes.
+- Un segundo Import Shot durante la lectura no arranca otro: muestra ya la espera, aunque no hayan pasado los 400 ms, y la
+  trae al frente. Si pidió otros shots, la espera dice cuáles no se sumaron (`note_request()`); el mismo pedido repetido no
+  lleva texto. Sin cartel modal, porque la ventana de import se abriría encima y bloqueada. `_running_scan_window()` busca la ventana por
+  `objectName` y la propiedad `scan_running`, esté a la vista o no: cada click ejecuta el script de nuevo con sus propias
+  variables globales. `setup_debug_logging()` usa lo mismo para no vaciar el log.
+- Si el proyecto se cerró durante la espera, avisa y no abre la ventana.
+- Al terminar se vuelve a mirar el timeline (`_timeline_check()`): otra ventana pudo importar un shot durante la lectura.
+  En Bulk pasa a los omitidos, y si no queda ninguno avisa; con un solo shot hace la misma pregunta de «ya existe».
+- Un error al leer y uno al armar la ventana dan carteles distintos.
+- **Riesgo conocido, sin mitigar:** el recolector de basura de Python corre en el hilo que está creando objetos. Si cae en
+  el de la lectura, puede destruir ahí basura cíclica del hilo principal, que puede tener objetos de hiero o de Qt. Se vio
+  en una simulación, nunca en Nuke Studio. Con 60 shots corre unas seis veces, siempre sobre los objetos más nuevos. Lo
+  mismo vale para cualquier otro hilo del pack. No se apaga el recolector durante la lectura: es de todo el proceso, y si
+  algo falla quedaría apagado para toda la sesión.
+
+### Estado de las filas
+
+Lo que decide el import son dos valores por fila, y viven en datos, no en los widgets:
+
+- `_checked` `{fila: bool}`: si está tildada. Todas las filas de datos; arranca tildada la última versión.
+- `_track_keys` `{fila: clave}`: el track elegido, en las filas que llevan combo. `None` es «No track».
+
+`_init_rows_state()` los calcula sin widgets. `_split_checked_rows()`, `_get_track_for_row()`, `_is_bin_only()`,
+`has_timeline_items()`, `_track_conflicts()` y los botones leen sólo eso. El checkbox y el combo lo muestran y lo
+modifican: `_on_row_check_changed()` y `_on_track_combo_changed()` lo escriben antes de hacer cualquier otra cosa.
+
+- `_refresh_track_keys()` pone al día las claves si el timeline cambió; `_show_track_keys()` las pasa a los widgets.
+  `_refresh_track_combo_options()` hace las dos.
+- Una clave que no está entre las opciones del combo queda en `None` (`_set_track_keys()`).
+- Los dos diccionarios van en el orden de la tabla: los empates de versión se resuelven por ese orden.
+
+### Bulk Import: cada tabla se arma al abrir su pestaña
+
+Armar la tabla de un shot cuesta unos 40 ms, casi todo Qt aplicando la hoja de estilo a cada widget. Con 60 shots eran
+2,5 segundos de ventana congelada para tablas que en general nadie mira.
+
+- `_BulkShotPanel` nace vacío, sólo con su estado. `ensure_built()` arma la tabla y los botones, una sola vez.
+- Al abrir la ventana se arma la primera pestaña. Las demás, al entrar.
+- `_on_tab_changed()` es el único slot de la barra y su orden importa: `_refresh_tracks()` pone al día el estado de todos
+  los shots, `_open_panel()` arma el que se va a ver (o actualiza sus combos si ya estaba) y recién después cambia la
+  página. Al revés, la pestaña se vería vacía. Si cualquiera de los dos falla, avisa una vez y la barra vuelve a la
+  pestaña anterior. Un armado que falló a la mitad se descarta entero, para que el próximo intento parta limpio.
+- Import, Preview, los botones y el contador leen el estado: no arman ninguna tabla. **Nada que use `self.panels` puede
+  leer un checkbox o un combo**, porque en una pestaña sin abrir no existen.
+- Si un shot falla a mitad del import, se corta ahí. No deshace nada: un cartel dice cuál falló, cuáles entraron y cuáles
+  no, y la ventana se cierra, para no importar dos veces lo que ya entró.
+
+### Preview de Bulk: sólo los widgets que se ven
+
+- Una celda sin clips **no lleva widget**: el fondo de la tabla ya es el mismo. Con SeqRef hay una fila por shot en BIN
+  ONLY, cada una con un solo chip: con 60 shots, los widgets vacíos del resto de las columnas eran unos 4.000 y casi todo
+  el tiempo de abrir Preview. `clear()` suelta los widgets de la vez anterior, así que no quedan restos.
+- `_refresh_preview()` junta primero los datos y los compara con `_preview_key`, lo que muestra la tabla. Si son iguales no
+  la rearma, y quedan el scroll y los anchos que haya puesto la persona. **Todo lo que se dibuje tiene que salir de esos
+  datos**: algo que se lea después de armar la clave no haría rearmar la tabla cuando cambie.
+
+### El combo de Track ocupa su celda
+
+El tamaño del combo se lo da la tabla cada vez que se acomoda (`QStyledItemDelegate::updateEditorGeometry`): así el texto
+queda alineado con la fila y la flecha entera, también al redimensionar. **No ponerle `AdjustToContents`**: con esa opción
+Qt lo encoge a su `sizeHint` con un timer de 20 ms, y según quién llegue último la fila queda bien o con el texto 5 px más
+arriba y la flecha corrida.
+
+El `sizeHint` sólo decide el ancho de la columna, que toma el del nombre más largo. Qt no la vuelve a medir cuando cambian
+las opciones: lo pide `_show_track_keys()` con `resizeColumnToContents()`.
 
 ---
 
@@ -324,7 +418,7 @@ Transcode_TEST_Mode = False   # Output a /test_transcode; checkboxes de
 
 ### Archivo de log
 
-`C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\logs\debugPy_ImportShots.log`
+`LGA_HieroTools\logs\debugPy_ImportShots.log`
 
 Formato: `[0.123s] mensaje` antes de elegir shot, y `[0.123s] [SHOT] mensaje`
 cuando ya existe contexto de shot.
@@ -378,8 +472,10 @@ main()
     ├── QFileDialog.getExistingDirectory()  -> shot_root elegido por usuario
     ├── _visible_import_dialog_for_shot()   -> evita dos ventanas abiertas del mismo shot
     ├── _shot_exists_in_timeline()          -> verificacion de duplicado (aborta si existe)
-    ├── _scan_input_folder()                -> lista de media en _input/
-    ├── _scan_publish_folders()             -> versiones en {Task}/*_publish/ (4_publish; 3_publish en DMP)
+    ├── _scan_then()                        -> ventana de espera; el resto sigue al terminar
+    │      └── _scan_shots() (otro hilo)
+    │             ├── _scan_input_folder()     -> lista de media en _input/
+    │             └── _scan_publish_folders()  -> versiones en {Task}/*_publish/ (4_publish; 3_publish en DMP)
     ├── _find_insert_frame()                -> posicion alfabetica en el timeline
     └── ImportShotDialog(...)               -> ventana abre siempre en Import
             |
@@ -598,7 +694,7 @@ Estilo PowerRename: find/replace con preview en tiempo real sobre los nombres
 de los items marcados.
 
 > **Estado actual:** implementado.
-> Documentación detallada: `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Edit_Panel_py\LGA_import_shots_rename.md`
+> Documentación detallada: `LGA_HieroTools\LGA_NKS_Edit_Panel_py\LGA_import_shots_rename.md`
 
 ### Coloreado del shotname en la tabla de Rename
 
@@ -849,7 +945,10 @@ donde se distribuya la repo.
 
 | Archivo | Funciones / clases clave |
 |---------|--------------------------|
-| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `main()`, `_open_dialogs`, `_keep_open()`, `_visible_import_dialog_for_shot()`, `_show_tool_message()`, `_launch_create_v000()`, `ImportShotDialog`, `_do_import_and_v000()`, `_show_page()`, `_build_page_media()`, `_build_page_rename()`, `_update_rename_page()`, `_refresh_rename_preview()`, `_populate_rename_section_header()`, `_on_rename_chk_changed()`, `_update_rename_btn_state()`, `_run_rename()`, `_rn_escape()`, `_swap_sr()`, `_update_rename_summary()`, `_build_page_convert()`, `_update_convert_page()`, `_on_res_preset_changed()`, `_on_keep_ar_changed()`, `_update_match_dim_visibility()`, `_get_representative_res()`, `_on_custom_w_changed()`, `_on_custom_h_changed()`, `_current_target_res()`, `_target_compression()`, `_refresh_convert_destinos()`, `_update_res_combo_labels()`, `_on_dwaa_chk_changed()`, `_on_deana_chk_changed()`, `_apply_deana_if_active()`, `_load_settings_to_ui()`, `_save_all_settings()`, `_rebuild_res_combo()`, `_on_delete_preset()`, `_on_save_preset_clicked()`, `_run_transcode()`, `_start_next_sequence()`, `_on_sequence_started()`, `_poll_transcode_progress()`, `_on_sequence_done()`, `_on_worker_batch_done()`, `_finalize_transcode()`, `_on_transcode_error()`, `_fmt_bd()`, `_fmt_par()`, `_ar_str()`, `_read_exr_metadata()`, `_read_mov_metadata()`, `_find_insert_frame()` (retorna `insert_frame, frames_to_push, prev_shot_name, next_shot_name`), `_collect_timeline_shots()`, `_build_track_combo()`, `_on_track_combo_changed()`, `_refresh_track_combo_options()`, `_split_checked_rows()`, `_get_seq_track_entries()` — widgets: `_TrackComboBox`, `_TrackComboDelegate` |
+| `LGA_NKS_Edit_Panel_py/LGA_import_shots.py` | `main()`, `_open_dialogs`, `_keep_open()`, `_visible_import_dialog_for_shot()`, `_show_tool_message()`, `_launch_create_v000()`, `ImportShotDialog`, `_do_import_and_v000()`, `_show_page()`, `_build_page_media()`, `_build_page_rename()`, `_update_rename_page()`, `_refresh_rename_preview()`, `_populate_rename_section_header()`, `_on_rename_chk_changed()`, `_update_rename_btn_state()`, `_run_rename()`, `_rn_escape()`, `_swap_sr()`, `_update_rename_summary()`, `_build_page_convert()`, `_update_convert_page()`, `_on_res_preset_changed()`, `_on_keep_ar_changed()`, `_update_match_dim_visibility()`, `_get_representative_res()`, `_on_custom_w_changed()`, `_on_custom_h_changed()`, `_current_target_res()`, `_target_compression()`, `_refresh_convert_destinos()`, `_update_res_combo_labels()`, `_on_dwaa_chk_changed()`, `_on_deana_chk_changed()`, `_apply_deana_if_active()`, `_load_settings_to_ui()`, `_save_all_settings()`, `_rebuild_res_combo()`, `_on_delete_preset()`, `_on_save_preset_clicked()`, `_run_transcode()`, `_start_next_sequence()`, `_on_sequence_started()`, `_poll_transcode_progress()`, `_on_sequence_done()`, `_on_worker_batch_done()`, `_finalize_transcode()`, `_on_transcode_error()`, `_fmt_bd()`, `_fmt_par()`, `_ar_str()`, `_scan_then()`, `_scan_shots()`, `_mark_latest_cg()`, `_ScanWindow`, `_ScanTask`, `_scan_in_progress()`, `_open_import_dialog()`, `_open_bulk_dialog()`, `_find_insert_frame()` (retorna `insert_frame, frames_to_push, prev_shot_name, next_shot_name`), `_collect_timeline_shots()`, `_build_track_combo()`, `_on_track_combo_changed()`, `_refresh_track_combo_options()`, `_split_checked_rows()`, `_init_rows_state()`, `_set_track_keys()`, `_refresh_track_keys()`, `_show_track_keys()`, `_get_seq_track_entries()`; en el bulk, `_BulkShotPanel.ensure_built()`, `BulkImportDialog._open_panel()`, `_refresh_tracks()`, `_on_tab_changed()` — widgets: `_TrackComboBox`, `_TrackComboDelegate` |
+| `LGA_NKS_Edit_Panel_py/LGA_import_shots_scan.py` | `MediaReader` (`preload()`, `read_exr()`, `read_mov()`, `cancel()`), `MediaPaths`, `parse_exr_info()`, `split_batch_output()`, `cut_by()`, `make_batches()`, `ScanCancelled` |
+| `tests/test_import_shots_bulk.py` | Las tablas se arman al abrir la pestaña; Bulk Import igual que en v1.57 (`import_shots_v157.json`), sobre el Qt y el timeline falsos de `fake_import_shots.py` |
+| `tests/test_import_shots_scan.py` | Igualdad contra la lectura de a uno, EXR roto, grupos, tiempo límite, cancelación y doble disparo |
 | `LGA_NKS_Edit_Panel_py/LGA_tab_width_config.py` | `ANCHO_TAB_EXRA`, margen horizontal compartido por todos los tabs de Import Shot y Create V000 |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode.py` | `TranscodeWorkerSignals` (señales: `log_message`, `sequence_started(row_i, dst_dir, total_frames)`, `sequence_done`, `all_done`, `error`), `TranscodeWorker`, `build_manifest_for_sequence(channels, pixel_aspect_ratio)`, `check_existing_outputs()`, `delete_existing_outputs()`, `show_overwrite_warning()` |
 | `LGA_NKS_Edit_Panel_py/LGA_import_shots_transcode_queue.py` | `TranscodeQueueManager`, `get_manager()`, `enqueue_jobs()`, `snapshot()`, `_start_next_if_idle()`, `_prepare_job_or_cancel()`, `_launch_worker()`, logging propio `debugPy_ImportShotsTranscodeQueue.log` |
