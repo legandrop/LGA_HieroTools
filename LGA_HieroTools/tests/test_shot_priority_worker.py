@@ -74,7 +74,7 @@ class _HeldPool:
 class ShotPriorityWorkerTest(unittest.TestCase):
     def setUp(self):
         self.pool = _HeldPool()
-        self.said, self.dual = [], []
+        self.said, self.dual, self.later = [], [], []
         self.core = types.SimpleNamespace()
         self.module = self.load()
         self.target = types.SimpleNamespace(backend="pipesync", mode="studio", certain=True, project="PROJA")
@@ -84,6 +84,8 @@ class ShotPriorityWorkerTest(unittest.TestCase):
         module = flows._load_module("shot_priority_worker", SCRIPT)
         module.hiero = types.SimpleNamespace(core=self.core)
         module.QThreadPool = types.SimpleNamespace(globalInstance=lambda: self.pool)
+        timer = types.SimpleNamespace(singleShot=lambda _ms, slot: self.later.append(slot))
+        module.QtCore = types.SimpleNamespace(QTimer=timer)
         module.show_info = lambda _parent, title, text: self.said.append(("info", title, text))
         module.show_warning = lambda _parent, title, text: self.said.append(("warning", title, text))
         module.is_shotsync_backend = lambda: False
@@ -98,6 +100,22 @@ class ShotPriorityWorkerTest(unittest.TestCase):
         clips = [{"project_name": "PROJA", "shot_code": c, "base_name": c, "file_path": c} for c in codes]
         with mock.patch.object(module.HieroOperations, "get_selected_clips_info", lambda _self: clips):
             module.toggle_shot_priority_from_selected_clip()
+
+    def next_event(self):
+        while self.later:
+            self.later.pop(0)()
+
+    def test_worker_is_released_in_another_event_after_the_message(self):
+        held = []
+        self.click(_Flow({1: None}), ["1"])
+        worker = self.pool.workers[0]
+        self.module.show_info = lambda *_args: held.append(
+            (self.core._lga_shot_priority_worker is worker, list(self.later)))
+        self.pool.run()
+        self.assertEqual(held, [(True, [])])  # con el cartel a la vista, nada pendiente
+        self.assertIs(self.core._lga_shot_priority_worker, worker)
+        self.next_event()
+        self.assertIsNone(self.core._lga_shot_priority_worker)
 
     def test_click_does_no_network_in_the_main_thread(self):
         flow = _Flow({1: None, 2: "high"})
@@ -135,6 +153,7 @@ class ShotPriorityWorkerTest(unittest.TestCase):
             self.pool.workers, self.said[:] = [], []
             self.click(_Flow(shots, fail), codes)
             self.pool.run()
+            self.next_event()
             self.assertEqual(self.said, [expected])
 
     def test_second_click_while_working_writes_nothing(self):
@@ -146,6 +165,7 @@ class ShotPriorityWorkerTest(unittest.TestCase):
         self.pool.run()
         self.assertEqual([call for call in flow.calls if call[0] == "update"], [("update", 1, "high")])
         self.pool.workers = []
+        self.next_event()
         self.click(flow, ["1"], self.load())  # termino: se puede de nuevo
         self.assertEqual(len(self.pool.workers), 1)
 
@@ -157,6 +177,7 @@ class ShotPriorityWorkerTest(unittest.TestCase):
         self.click(_Flow({}), ["1"])
         self.pool.run()
         self.assertEqual(self.said, [("warning", "Error", "Error al cambiar prioridad: config rota")])
+        self.next_event()
         self.assertIsNone(self.core._lga_shot_priority_worker)
 
     def test_worker_runs_with_the_app_of_the_project(self):

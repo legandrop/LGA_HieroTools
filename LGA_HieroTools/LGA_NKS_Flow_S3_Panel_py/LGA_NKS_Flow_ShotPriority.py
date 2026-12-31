@@ -402,9 +402,18 @@ def start_priority_worker(clips_info, target):
 
 
 def _show_result(success, title, text):
-    # Antes del cartel, que frena aca hasta que lo cierran
-    setattr(hiero.core, _RUNNING, None)
-    (show_info if success else show_warning)(None, title, text)
+    worker = getattr(hiero.core, _RUNNING, None)
+    try:
+        (show_info if success else show_warning)(None, title, text)
+    finally:
+        # Se suelta en otro evento y con el cartel ya cerrado: el cartel procesa
+        # eventos, y destruir las señales adentro de su propio slot puede cerrar NKS.
+        QtCore.QTimer.singleShot(0, lambda: _release_worker(worker))
+
+
+def _release_worker(worker):
+    if getattr(hiero.core, _RUNNING, None) is worker:
+        setattr(hiero.core, _RUNNING, None)
 
 
 def _toggle_priority(clips_info):

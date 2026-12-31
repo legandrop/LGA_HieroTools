@@ -60,7 +60,7 @@ Cómo se elige, y qué botones quedan limitados en un proyecto client de ShotSyn
 ### 6. Shot Priority
 - **Función**: Cambia la prioridad del shot (alta ↔ normal)
 - **Script utilizado**: `LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ShotPriority.py`
-- **Hilos**: `toggle_shot_priority_from_selected_clip()` lee los clips en el hilo principal y `PriorityWorker` hace la red, un worker por click con los shots de a uno. Mientras trabaja queda en `hiero.core._lga_shot_priority_worker`, y otro click avisa y no escribe.
+- **Hilos**: `toggle_shot_priority_from_selected_clip()` lee los clips en el hilo principal y `PriorityWorker` hace la red, un worker por click con los shots de a uno. Queda en `hiero.core._lga_shot_priority_worker` hasta que se cierra el cartel, y lo suelta `_release_worker()` en otro evento. Mientras trabaja, otro click avisa y no escribe.
 - **Presentación**: Gradiente verde/rojo. El anclaje verde lo mantiene dentro del bloque Flow; el rojo comunica prioridad.
 
 ### 7. Reveal in Web
