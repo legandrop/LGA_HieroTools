@@ -488,6 +488,40 @@ def find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name=None, o
         debug_print(traceback.format_exc())
         return False
 
+def wait_until_settled(read, timeout, label):
+    """
+    Procesa eventos hasta que read() da dos veces seguidas el mismo valor.
+
+    Reemplaza esperas fijas: timeout, en segundos, es lo que duraba cada una, asi
+    que nunca espera mas que antes. None no cuenta como valor.
+    """
+    limit = time.perf_counter() + timeout
+    previous = None
+    while True:
+        QtCore.QCoreApplication.processEvents()
+        current = read()
+        if current is not None and current == previous:
+            return True
+        if time.perf_counter() >= limit:
+            debug_print(f"{label}: no se asento en {timeout:.3f}s")
+            return False
+        previous = current
+        QtCore.QThread.msleep(1)
+
+
+def get_refreshed_view(timeline_editor):
+    """Zoom y scroll del timeline nuevo mas el viewer activo, para comparar."""
+    state = get_timeline_state(timeline_editor)
+    if state is None:
+        return None
+    try:
+        viewer = hiero.ui.currentViewer()
+        return state, viewer.window().objectName() if viewer else ""
+    except Exception as e:
+        debug_print(f"Error leyendo el viewer activo: {e}")
+        return None
+
+
 def import_script(script_name):
     """
     Importa un script desde la carpeta privada del panel y, si no existe,
@@ -600,8 +634,7 @@ def main():
                 if len(result) >= 4:
                     debug_print(f"Viewer viejo objectName: {result[2]}")
                     debug_print(f"Timeline viejo objectName: {result[3]}")
-            QtCore.QThread.msleep(10)
-            QtCore.QCoreApplication.processEvents()
+            wait_until_settled(lambda: get_timeline_state(new_timeline), 0.01, "Apertura")
         debug_print(f"Tiempo ejecutando refresh timeline: {time.time() - start_time:.3f} segundos")
 
         # Si no obtuvimos el timeline nuevo, usar activeSequence() como fallback
@@ -615,8 +648,7 @@ def main():
         reduce_module = import_script('LGA_NKS_Reduce_SeqWin')
         if reduce_module:
             reduce_module.main(new_timeline)  # Pasar el timeline nuevo
-            QtCore.QThread.msleep(10)
-            QtCore.QCoreApplication.processEvents()
+            wait_until_settled(lambda: get_timeline_state(new_timeline), 0.01, "Reduce")
         debug_print(f"Tiempo ejecutando reduce window: {time.time() - start_time:.3f} segundos")
 
         start_time = time.time()
@@ -625,8 +657,7 @@ def main():
             if hasattr(scroll_module, 'set_debug_handler'):
                 scroll_module.set_debug_handler(debug_print)
             scroll_module.main(new_timeline)  # Pasar el timeline nuevo
-            QtCore.QThread.msleep(10)
-            QtCore.QCoreApplication.processEvents()
+            wait_until_settled(lambda: get_timeline_state(new_timeline), 0.01, "Top track")
         debug_print(f"Tiempo ejecutando scroll to top: {time.time() - start_time:.3f} segundos")
 
         # 4. Primer intento de restauración usando el timeline nuevo
@@ -641,9 +672,8 @@ def main():
         success = restore_timeline_state(original_state, new_timeline)
         debug_print(f"Tiempo segunda restauración: {time.time() - start_time:.3f} segundos")
 
-        # 6. Procesar eventos finales
-        QtCore.QCoreApplication.processEvents()
-        time.sleep(0.2)
+        # 6. Que la vista restaurada y el viewer nuevo dejen de moverse antes de cerrar
+        wait_until_settled(lambda: get_refreshed_view(new_timeline), 0.2, "Vista final")
 
         # 7. ANALIZAR viewers/timelines para cierre (SIN CERRAR AÚN)
         debug_print(f"\n--- ANÁLISIS DE VIEWERS/TIMELINES PARA CIERRE ---")
