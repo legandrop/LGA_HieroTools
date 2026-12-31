@@ -53,6 +53,9 @@ nueva.
    - ~2 s: los clips con versión atrasada (doScan, `setActiveVersion`, tag
      Version Mismatch). Es API de Hiero: no se puede pasar a otro hilo.
    - El resto, unos ms por clip (parseo, color, habilitar/deshabilitar).
+     `enable_or_disable_clips()` buscaba cada clip en las listas de todos los tracks y
+     escribía `setEnabled()` aunque ya estuviera bien; ahora usa `parentTrack()` y
+     escribe sólo lo que cambia.
 
    Con v3.85 quedó en ~3,1 s. **v3.86** saca otro ~1,3 s: el Pull borraba
    todos los tags de cada clip al empezar y volvía a poner el Version Mismatch

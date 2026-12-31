@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v3.98 | Lega
+  LGA_NKS_Flow_Pull v3.99 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v3.99: enable_or_disable_clips() le pregunta el track al clip, en vez de buscarlo
+         en todos los tracks, y solo escribe los clips que cambian.
   v3.98: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
          v1.02).
   v3.97: Encuentra las versiones con y sin vendor en el nombre del render
@@ -4768,16 +4770,22 @@ class HieroOperations:
             # catalogo compartido para no volver a quedar desfasado de los
             # colores reales de los clips.
             review_status_colors = get_personal_review_colors()
-            
+
+            def set_enabled(item, enabled):
+                # Cada setEnabled() modifica el proyecto aunque no cambie nada.
+                if item.isEnabled() != enabled:
+                    item.setEnabled(enabled)
+
             for item in selected_clips:
                 if not isinstance(item, hiero.core.EffectTrackItem):
                     # Encontrar el track del clip
                     clip_track = None
-                    for track in seq.videoTracks():
-                        if item in track.items():
-                            clip_track = track
-                            break
-                    
+                    if isinstance(item, hiero.core.TrackItem):
+                        parent = item.parentTrack()
+                        # Un clip de audio no se saltea por el nombre del track.
+                        if isinstance(parent, hiero.core.VideoTrack):
+                            clip_track = parent
+
                     # Solo procesar clips de los task tracks registrados (comp, roto, etc.)
                     if clip_track and clip_track.name() not in TASK_EXR_TRACKS:
                         debug_print(f"Clip '{item.name()}' no está en ningún task track, saltando")
@@ -4803,23 +4811,23 @@ class HieroOperations:
                         
                         # Si el clip está en un estado de review, habilitarlo
                         if current_color_hex and current_color_hex.lower() in [c.lower() for c in review_status_colors]:
-                            item.setEnabled(True)
+                            set_enabled(item, True)
                             version_info = f" (versión v{version_match.group(1)})" if version_match else " (sin versión detectada)"
                             debug_print(f"Clip '{item.name()}' habilitado por estar en estado de review (color: {current_color_hex}){version_info}")
                         # Si es v00 o v000 (versión cero), deshabilitarlo
                         elif version_match:
                             version_number = version_match.group(1)
                             if version_number == '00' or version_number == '000':
-                                item.setEnabled(False)
+                                set_enabled(item, False)
                                 debug_print(f"Clip '{item.name()}' deshabilitado (versión v{version_number})")
                             else:
-                                item.setEnabled(True)
+                                set_enabled(item, True)
                                 debug_print(f"Clip '{item.name()}' habilitado (versión v{version_number})")
                         else:
-                            item.setEnabled(True)
+                            set_enabled(item, True)
                             debug_print(f"Clip '{item.name()}' habilitado (sin versión detectada)")
                     else:
-                        item.setEnabled(True)
+                        set_enabled(item, True)
         except Exception as e:
             debug_print(f"Error during enable/disable operation: {e}")
 
