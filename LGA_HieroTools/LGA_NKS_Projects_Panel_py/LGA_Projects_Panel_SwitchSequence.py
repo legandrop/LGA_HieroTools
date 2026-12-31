@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.46 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.47 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,10 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.47: Sin ningun viewer abierto (proyecto recien cerrado, primera apertura) no se pide
+         currentViewer(), que creaba uno vacio justo antes de openInTimeline. En ese caso
+         el timeline activo no se reusa: se reabre, y asi queda con su viewer.
 
   v2.46: Un cuadro invalido no se hereda, y si la vista guardada del destino no trae
          un playhead valido se hereda el del timeline anterior.
@@ -157,7 +161,7 @@ SWITCH_CLEANUP_WAIT_TIMEOUT = 8.0
 SWITCH_CLEANUP_WAIT_INTERVAL = 0.10
 SWITCH_CLEANUP_LOG_INTERVAL = 0.50
 
-from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows
+from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows, open_viewers
 
 # Qt import (según entorno)
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
@@ -1207,12 +1211,22 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
             return True
 
     # Antes de leer el playhead: el que se guarda es el cuadro donde freno.
-    stop_all_viewers(debug_print)
+    try:
+        viewers = open_viewers()
+    except Exception as e:
+        debug_print(f"   [Viewers] No se pudieron buscar: {e}")
+        viewers = None
+    # Sin ninguno, currentViewer() crearia uno vacio. Si no se pudo saber, se sigue como siempre.
+    has_viewer = viewers is None or bool(viewers)
+    if not has_viewer:
+        debug_print("   [Viewers] Ninguno abierto: se abre el timeline sin heredar nada")
+        reuse_active = False
+    stop_all_viewers(debug_print, viewers)
 
     # 2b. Guardar zoom, scroll y playhead del timeline que se va a destruir,
     # para restaurarlos si despues se vuelve a esta secuencia.
     try:
-        timeline_memory.capture_active()
+        timeline_memory.capture_active(has_viewer)
     except Exception as e:
         debug_print(f"   [Memoria] Error guardando la vista: {e}")
 
@@ -1229,12 +1243,12 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
 
     # 3. Capturar ajustes del viewer ACTUAL (gain/gamma para transferir)
     step_start = time.time()
-    current_viewer = hiero.ui.currentViewer()
+    current_viewer = hiero.ui.currentViewer() if has_viewer else None
     viewer_state = _get_viewer_state(current_viewer) if current_viewer else None
     viewer_capture_time = time.time() - step_start
 
     # 4. Capturar viewer + timeline actuales ANTES de duplicar (método refresh)
-    old_viewer_object_name = _get_current_viewer_object_name()
+    old_viewer_object_name = _get_current_viewer_object_name() if has_viewer else None
     old_timeline_object_name = _get_current_timeline_object_name()
     debug_print(
         f"   [Targets] Original viewer={old_viewer_object_name} | "
@@ -1287,7 +1301,7 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
     if not reuse_active:
         # Antes de cerrar la planilla: ese cierre se lleva el visor activo, y
         # currentViewer() crearia uno vacio con un cuadro invalido.
-        playhead_original = _get_current_playhead()
+        playhead_original = _get_current_playhead() if has_viewer else None
         debug_print(f"   [Playhead] Original: {playhead_original}")
         closed_sheets = spreadsheet_columns.close_for_refresh(playback_stopped=True)
         debug_print(f"   Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")

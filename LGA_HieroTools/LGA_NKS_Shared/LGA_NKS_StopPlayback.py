@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_StopPlayback v1.01 | Lega
+  LGA_NKS_StopPlayback v1.02 | Lega
 
   Frena la reproduccion de todos los visores antes de cerrar paneles.
 
@@ -12,6 +12,8 @@ ____________________________________________________________________
   hiero.ui solo da el visor activo. Los demas se buscan como widgets de Qt y
   se frenan con stopPlaying(), un slot propio del visor en NKS 16 y 17.
 
+  v1.02: Con el Contact Sheet oculto como unico visor no se pide currentViewer().
+         stop_all_viewers() acepta los visores ya buscados.
   v1.01: La busqueda de visores pasa a LGA_NKS_HostWindows.
   v1.00: Version inicial.
 ____________________________________________________________________
@@ -20,7 +22,7 @@ ____________________________________________________________________
 import time
 
 import hiero.ui
-from LGA_NKS_Shared.LGA_NKS_HostWindows import VIEWER, find_host_windows
+from LGA_NKS_Shared.LGA_NKS_HostWindows import open_viewers
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore, is_widget_alive
 
 
@@ -52,17 +54,18 @@ def _stop_current(viewer, log):
     return True
 
 
-def stop_all_viewers(log=None):
+def stop_all_viewers(log=None, widgets=None):
     """
     Frena todos los visores. Llamar ANTES de leer el playhead y de cerrar nada.
 
     No reanuda la reproduccion. Devuelve True si el visor activo reproducia.
     log: funcion que recibe un texto (cada tool pasa su debug_print).
+    widgets: resultado reciente de open_viewers(), para no buscar de nuevo.
     """
     log = log or (lambda _text: None)
     stopped = False
     try:
-        widgets = find_host_windows(VIEWER)
+        widgets = open_viewers() if widgets is None else widgets
         if not widgets:
             # currentViewer() crea un visor vacio si no hay ninguno.
             return False
@@ -78,9 +81,6 @@ def stop_all_viewers(log=None):
                 continue
             name = widget.objectName()
             if name == current_name:
-                continue
-            # El Contact Sheet existe siempre, aunque nunca se haya abierto.
-            if "contactsheet" in name.lower() and not widget.isVisible():
                 continue
             # De un visor que no es el activo no se puede saber si reproduce.
             if widget.metaObject().indexOfMethod("stopPlaying()") < 0:

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn v1.13 | Lega
+  LGA_NKS_BurnIn v1.14 | Lega
 
   Registra el soft effect LGA_BurnIn (solo Text2; fondos redondeados
   con la fuente LGA Shapes) en el menu Effects del timeline de NKS. Muestra
@@ -13,6 +13,9 @@ ____________________________________________________________________
   "foundry.timeline.effect." + setData(clase del nodo), via
   hiero.ui.registerAction (patron oficial de custom_soft_effect.py).
 
+  v1.14: El vigia de mascara no hace nada mientras la ventana principal esta
+         congelada: en medio de un cambio de timeline o de TL Refresh no hay
+         viewer, y currentViewer() creaba uno vacio.
   v1.13: Vigia de mascara (_mask_tick): clave estable con seq.guid() (no
          id(seq)), ignora secuencias de proyectos cerrados (zombi), saltea si
          el viewer/player no coincide con la secuencia activa y aplica debounce
@@ -283,6 +286,14 @@ def _mask_tick():
     try:
         import hiero.ui
         import LGA_NKS_BurnIn_Effect as bi_effect
+
+        # El cambio de timeline y TL Refresh congelan la ventana principal
+        # desde antes de cerrar hasta el final (lo levantan en un finally) y
+        # procesan eventos en el medio, sin viewer: currentViewer() crearia uno.
+        if not hiero.ui.mainWindow().updatesEnabled():
+            _state["mask_in_transition"] = True
+            _state["mask_zero_streak"] = 0
+            return
 
         seq = hiero.ui.activeSequence()
         if seq is None or not _seq_project_open(seq):

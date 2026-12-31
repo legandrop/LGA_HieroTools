@@ -143,7 +143,9 @@ adentro para quedar en el area visible. Cuenta tambien la mascara al 50%
   secuencias zombi cuyo proyecto ya no esta en `hiero.core.projects()`; y (3)
   `_viewer_matches_sequence()` junto con `_MASK_ZERO_DEBOUNCE_TICKS` (2 ticks)
   filtran transitorios a `0.0` durante cambios de viewer o `SwitchSequence`
-  sin impedir apagar la mascara manualmente.
+  sin impedir apagar la mascara manualmente. Desde v1.14 no hace nada con la
+  ventana principal congelada (`updatesEnabled()`): el cambio de timeline y TL
+  Refresh procesan eventos sin viewer, y `currentViewer()` crearia uno vacio.
 - **Layout**: `Layout.mask_inset(aspect, W, H)` da lo que tapa cada barra
   (3:2 en 3840x2160: 300 px por costado; 2.35:1: 263 px arriba y abajo) y
   `compute(..., inset=)` ubica todo dentro de lo visible. Las franjas de Band

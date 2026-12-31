@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineMemory v1.08 | Lega
+  LGA_NKS_TimelineMemory v1.09 | Lega
 
   Memoria de vista por timeline para el Projects Panel.
 
@@ -33,6 +33,8 @@ ____________________________________________________________________
   sesion: que se guardo al salir de cada timeline y que se restauro al
   volver, con el valor pedido y el que quedo.
 
+  v1.09: capture_active() no pide el viewer si no hay ninguno abierto:
+         currentViewer() crea uno vacio.
   v1.08: Un playhead invalido no se guarda ni se restaura: el de un viewer vacio
          (-2**63) quedaba en el JSON y volvia en cada cambio. Al leer, el
          invalido vale como no guardado, y el proximo guardado sana el archivo.
@@ -76,6 +78,7 @@ import time
 import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore, is_widget_alive
+from LGA_NKS_Shared.LGA_NKS_HostWindows import open_viewers
 from LGA_NKS_Shared.LGA_NKS_ViewerColor import valid_frame
 from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import debug_print
 
@@ -380,8 +383,13 @@ def has_playhead(seq):
     return bool(state) and state["playhead"] is not None
 
 
-def capture_active():
-    """Guarda la vista del timeline activo. Llamar ANTES de destruirlo."""
+def capture_active(has_viewer=None):
+    """
+    Guarda la vista del timeline activo. Llamar ANTES de destruirlo.
+
+    has_viewer: si hay algun viewer abierto, para no buscarlo de nuevo. Sin ninguno
+    queda el playhead que hubiera.
+    """
     try:
         seq = hiero.ui.activeSequence()
         # Un Ctrl+Z puede sacar del proyecto al timeline abierto: sigue en
@@ -401,7 +409,9 @@ def capture_active():
 
     # Playhead primero y por separado: no depende de los widgets del timeline
     try:
-        viewer = hiero.ui.currentViewer()
+        if has_viewer is None:
+            has_viewer = bool(open_viewers())
+        viewer = hiero.ui.currentViewer() if has_viewer else None
         state["playhead"] = valid_frame(viewer.time()) if viewer else None
     except Exception as e:
         _log(f"Guardar: no se pudo leer el playhead: {e}", level="warning")

@@ -1,12 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_HostWindows v1.00 | Lega
+  LGA_NKS_HostWindows v1.01 | Lega
 
   Encuentra los visores y timelines de Hiero sin recorrer desde Python todas
   las ventanas: Qt filtra por objectName y solo se revisa la clase de lo que
   coincide.
 
+  v1.01: open_viewers(), para no pedir currentViewer() cuando no hay ninguno.
   v1.00: Version inicial.
 ____________________________________________________________________
 """
@@ -42,6 +43,17 @@ def find_host_windows(*kinds):
     finally:
         if was_enabled:
             gc.enable()
+
+
+def open_viewers():
+    """
+    Widgets de los visores abiertos. Sin ninguno no hay que llamar a
+    hiero.ui.currentViewer(): crea uno vacio.
+
+    El Contact Sheet existe siempre: cuenta solo si esta a la vista.
+    """
+    return [widget for widget in find_host_windows(VIEWER)
+            if "contactsheet" not in widget.objectName().lower() or widget.isVisible()]
 
 
 def _search(kinds):

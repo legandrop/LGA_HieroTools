@@ -228,7 +228,11 @@ Gain/gamma/saturation no se guardan por timeline: siguen transfiriendose.
 Desde v2.35, con `APPLY_MEMORY_EARLY` la vista se aplica en el paso 11, apenas
 despues del reduce, y se saltea el playhead heredado: antes se veia como un salto
 intermedio que la memoria corregia al final. Desde v2.46 se hereda igual cuando la
-vista guardada no trae un playhead valido. Desde v2.36 el scroll al top track
+vista guardada no trae un playhead valido.
+
+Desde v2.47, si no hay ningun viewer abierto (`open_viewers()`) no se llama a
+`currentViewer()` antes de abrir, porque crea uno vacio, y el timeline activo se
+reabre en vez de reusarse. Desde v2.36 el scroll al top track
 corre despues de aplicar la vista.
 
 ### Flags de velocidad (v2.35)

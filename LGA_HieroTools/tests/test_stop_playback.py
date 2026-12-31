@@ -148,7 +148,7 @@ class World:
         for viewer in self.viewers:
             viewer.tick()
 
-    def capture(self):
+    def capture(self, _has_viewer=True):
         self.log.append(("capture", self.current.time()))
         self.saved_playhead = self.current.time()
 
@@ -287,6 +287,11 @@ class StopTest(Case):
         self.assertEqual(viewer.stops, 1)
 
     def test_without_viewers_does_not_ask_for_the_current_one(self):
+        self.stop.stop_all_viewers()
+        self.assertEqual(self.world.current_calls, 0)
+
+    def test_a_hidden_contact_sheet_is_not_an_open_viewer(self):
+        self.viewer("viewer.contactsheet.1").widget.visible = False
         self.stop.stop_all_viewers()
         self.assertEqual(self.world.current_calls, 0)
 

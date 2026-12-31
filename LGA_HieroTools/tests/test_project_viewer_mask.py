@@ -176,6 +176,7 @@ def load_modules(estado):
     stop_mod.stop_all_viewers = lambda *args: False
     windows_mod = types.ModuleType("LGA_NKS_Shared.LGA_NKS_HostWindows")
     windows_mod.find_host_windows = lambda *args: []
+    windows_mod.open_viewers = lambda: []
     windows_mod.VIEWER = "viewer"
     color_mod = types.ModuleType("LGA_NKS_Shared.LGA_NKS_ViewerColor")
     color_mod.get_viewer_color = lambda viewer: None

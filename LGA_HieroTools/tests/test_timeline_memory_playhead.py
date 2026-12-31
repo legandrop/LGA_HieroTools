@@ -76,6 +76,14 @@ class MemoryTest(base.Case):
         self.assertEqual(self.capture(INVALID), 500)
         self.assertEqual(self.saved()["zoom"], 77)
 
+    def test_without_viewer_none_is_asked_for(self):
+        self.current.widget.name = "uk.co.thefoundry.viewer.contactsheet.1"
+        self.current.widget.visible = False
+        for options in ({}, {"has_viewer": False}):
+            self.write(500)
+            self.assertTrue(self.memory.capture_active(**options))
+            self.assertEqual((self.world.current_calls, self.saved()["playhead"]), (0, 500))
+
     def test_an_invalid_frame_is_never_written(self):
         self.assertIsNone(self.capture(INVALID))
 

@@ -81,6 +81,7 @@ class World:
             "LGA_NKS_Shared.LGA_QtAdapter_HieroTools": module(
                 "qt", QtCore=qt, QtWidgets=mock.MagicMock(), is_widget_alive=lambda _w: True
             ),
+            "LGA_NKS_Shared.LGA_NKS_HostWindows": module("windows", open_viewers=lambda: []),
             "LGA_NKS_Shared.LGA_NKS_ViewerColor": module("color", valid_frame=lambda value: value),
             "LGA_NKS_Shared.LGA_NKS_MessageBox": module("box", show_warning=self.warnings),
             "LGA_NKS_Projects_Panel_py": module("LGA_NKS_Projects_Panel_py", __path__=[]),
