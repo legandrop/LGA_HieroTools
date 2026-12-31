@@ -546,6 +546,26 @@ def import_script(script_name):
 
 def main():
     """
+    Refresca con el repintado de la ventana principal congelado, igual que el
+    cambio de timeline: se ve solo el estado final.
+    """
+    window = None
+    try:
+        main_window = hiero.ui.mainWindow()
+        main_window.setUpdatesEnabled(False)
+        window = main_window
+    except Exception as e:
+        debug_print(f"No se pudo congelar el repintado: {e}")
+    try:
+        _refresh()
+    finally:
+        if window is not None:
+            window.setUpdatesEnabled(True)
+            window.update()
+
+
+def _refresh():
+    """
     Función principal que coordina la ejecución de todos los scripts
     """
     try:
