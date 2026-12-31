@@ -1,9 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Reduce_SeqWin v1.10 | Lega
+  LGA_NKS_Reduce_SeqWin v1.11 | Lega
 
   Ajusta el tamaño del panel izquierdo del timeline editor de Hiero
+
+  v1.11: Las busquedas de widgets de Hiero pausan el recolector de Python
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
 
   Usado por runtime activo:
   - LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Timeline_Refresh_Wrap.py
@@ -13,7 +16,7 @@ ____________________________________________________________________
 """
 
 import hiero.ui
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, without_gc
 
 # Variable global para activar o desactivar los prints de depuración
 DEBUG = False
@@ -41,7 +44,7 @@ def main(timeline_editor=None):
             return
 
     window = timeline_editor.window()
-    main_splitter = window.findChild(QtWidgets.QSplitter)
+    main_splitter = without_gc(window.findChild, QtWidgets.QSplitter)
 
     if main_splitter:
         # Imprimir tamaños antes del cambio

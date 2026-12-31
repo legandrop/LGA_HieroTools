@@ -1,13 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_MediaSpreadsheetColumns v1.07 | Lega
+  LGA_NKS_MediaSpreadsheetColumns v1.08 | Lega
 
   Ajusta las columnas del Media Spreadsheet abierto de Hiero/Nuke Studio.
   La API de SpreadsheetView no expone este control, pero su tabla interna
   usa un QHeaderView; se identifica por clase y cabeceras para no tocar
   otras tablas del host. Solo modifica la vista, nunca los clips.
 
+  v1.08: Las busquedas de widgets de Hiero pausan el recolector de Python
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.07: refresh() busca el Spreadsheet una sola vez.
   v1.06: close_for_refresh() frena antes la reproducción: cerrar el tab con un
          visor reproduciendo congelaba NKS unos 20 segundos.
@@ -30,7 +32,7 @@ import traceback
 
 import hiero.ui
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
-    QtCore, QtWidgets, is_widget_alive, iter_live_widgets,
+    QtCore, QtWidgets, is_widget_alive, iter_live_widgets, without_gc,
 )
 from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_all_viewers
 
@@ -64,7 +66,7 @@ def _panels():
     roots = [hiero.ui.mainWindow()]
     roots.extend(root for root in iter_live_widgets(only_top_level=True) if root not in roots)
     for root in roots:
-        for tree in root.findChildren(QtWidgets.QTreeView):
+        for tree in without_gc(root.findChildren, QtWidgets.QTreeView):
             if not is_widget_alive(tree):
                 continue
             panel = tree.parentWidget()
@@ -118,7 +120,7 @@ def refresh(sequence=None):
 def _spreadsheets(panels=None):
     matches = []
     for panel in _panels() if panels is None else panels:
-        for view in panel.findChildren(QtWidgets.QTreeView):
+        for view in without_gc(panel.findChildren, QtWidgets.QTreeView):
             if not is_widget_alive(view) or not view.metaObject().className().endswith("SpreadsheetTreeView"):
                 continue
             model = view.model()

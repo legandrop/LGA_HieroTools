@@ -617,6 +617,7 @@ class ScanWindowTest(unittest.TestCase):
                 "show_info": note("info"), "show_error": note("error"),
                 "show_warning": note("warning"),
                 "iter_live_widgets": lambda only_top_level: list(self.windows),
+                "without_gc": lambda call, *args: call(*args),
                 "safe_widget_call": lambda w, name, default=None: getattr(w, name)(),
                 "hiero": types.SimpleNamespace(
                     core=types.SimpleNamespace(projects=lambda: self.projects)),

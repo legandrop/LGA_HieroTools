@@ -1,13 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots v1.59 | Lega
+  LGA_import_shots v1.60 | Lega
 
   Importa shots al proyecto de Nuke Studio.
   Analiza la carpeta _input del shot, detecta plates/editrefs/seqrefs
   y versiones en publish, y los coloca en el timeline en la posicion
   alfabeticamente correcta.
 
+  v1.60: El pool del escaneo se busca con el recolector de Python en pausa
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.59: Preview de Bulk Import: una celda sin clips ya no lleva widget (con
          SeqRef y 60 shots eran unos 4000, vacios) y la tabla no se rearma si nada
          cambio desde la ultima vez (_preview_key).
@@ -332,6 +334,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     is_widget_alive,
     iter_live_widgets,
     safe_widget_call,
+    without_gc,
     widget_property,
 )
 from LGA_NKS_Shared.LGA_NKS_MessageBox import (
@@ -7981,7 +7984,7 @@ def _scan_pool():
     nuevo, y destruir un QThreadPool espera a que terminen sus hilos.
     """
     app = QtCore.QCoreApplication.instance()
-    pool = app.findChild(QtCore.QThreadPool, _SCAN_POOL_NAME)
+    pool = without_gc(app.findChild, QtCore.QThreadPool, _SCAN_POOL_NAME)
     if pool is None:
         pool = QtCore.QThreadPool(app)
         pool.setObjectName(_SCAN_POOL_NAME)

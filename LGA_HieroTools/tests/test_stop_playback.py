@@ -195,6 +195,7 @@ class Case(unittest.TestCase):
         module("LGA_NKS_Shared.LGA_QtAdapter_HieroTools", QtCore=qtcore, QtGui=None, Qt=None,
                QtWidgets=types.SimpleNamespace(QWidget=Widget, QTreeView=Tree),
                is_widget_alive=lambda w: w is not None and w.alive,
+               without_gc=lambda call, *args: call(*args),
                iter_live_widgets=lambda only_top_level=False: iter([world.main]))
         self.windows = self.load("LGA_NKS_Shared.LGA_NKS_HostWindows",
                                  SHARED / "LGA_NKS_HostWindows.py")

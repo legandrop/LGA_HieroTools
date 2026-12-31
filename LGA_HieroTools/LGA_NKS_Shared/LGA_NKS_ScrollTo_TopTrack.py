@@ -1,10 +1,12 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ScrollTo_TopTrack v1.03 | Lega
+  LGA_NKS_ScrollTo_TopTrack v1.04 | Lega
 
   Utilidad para llevar el timeline al track superior.
 
+  v1.04: Las busquedas de widgets de Hiero pausan el recolector de Python
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.03: El metodo robusto pasa a ser el primero. El camino por indices de
          Nuke 15 devolvia otro QScrollBar (rango 0..7507) sin tirar error: el
          boton Top Track movia ese y el timeline no subia. Los indices quedan
@@ -22,7 +24,7 @@ ____________________________________________________________________
 
 import hiero
 import time
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore, without_gc
 
 DEBUG = False
 _debug_handler = None
@@ -53,7 +55,7 @@ def obtener_scrollbar_robusto(timeline_editor=None):
         # QSplitter -> QWidget -> QAbstractScrollArea (timelineView) -> qt_scrollarea_vcontainer -> scrollbar
 
         splitter = None
-        for child in t.window().children():
+        for child in without_gc(t.window().children):
             if isinstance(child, QtWidgets.QSplitter):
                 splitter = child
                 break
@@ -61,16 +63,16 @@ def obtener_scrollbar_robusto(timeline_editor=None):
         if not splitter:
             return None
 
-        for splitter_child in splitter.children():
+        for splitter_child in without_gc(splitter.children):
             if isinstance(splitter_child, QtWidgets.QWidget):
-                for subchild in splitter_child.children():
+                for subchild in without_gc(splitter_child.children):
                     if isinstance(subchild, QtWidgets.QAbstractScrollArea):
                         # En Nuke 16, el scrollbar del timeline está en qt_scrollarea_vcontainer (no h_container)
-                        for area_child in subchild.children():
+                        for area_child in without_gc(subchild.children):
                             if hasattr(area_child, 'objectName') and area_child.objectName() == "qt_scrollarea_vcontainer":
                                 # El primer hijo del v_container es el scrollbar
-                                if area_child.children():
-                                    scrollbar = area_child.children()[0]
+                                if without_gc(area_child.children):
+                                    scrollbar = without_gc(area_child.children)[0]
                                     if isinstance(scrollbar, QtWidgets.QScrollBar):
                                         # Verificar que tenga valores negativos (como en Nuke 15)
                                         if scrollbar.minimum() < 0 and scrollbar.maximum() < 0:
@@ -98,7 +100,9 @@ def obtener_limites_scrollbar(timeline_editor=None):
             debug_print("Usando método robusto")
         else:
             try:
-                scrollbar = t.window().children()[3].children()[0].children()[0].children()[7].children()[0]
+                scrollbar = t.window()
+                for index in (3, 0, 0, 7, 0):
+                    scrollbar = without_gc(scrollbar.children)[index]
                 debug_print("Método robusto falló, usando método original (Nuke 15)")
             except (IndexError, AttributeError):
                 debug_print("Tampoco funcionó el método original (Nuke 15)")

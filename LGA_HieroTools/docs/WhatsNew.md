@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] Cambiar de timeline, `TL | Refresh` y otras tools que buscan ventanas de Nuke Studio podían cerrarlo de golpe, muy de vez en cuando.
 - [improved] `TL | Refresh` sin ningún viewer abierto avisa y deja el timeline como está.
 - [fixed] Al volver a un timeline desde el Projects Panel, el playhead ya no queda en un cuadro inválido.
 - [improved] Nuke Studio abre casi un segundo más rápido: los paneles ya no esperan la respuesta de ShotSync.

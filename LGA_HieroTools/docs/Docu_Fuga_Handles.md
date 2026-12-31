@@ -959,8 +959,10 @@ Lo anterior:
   Import: `from LGA_NKS_Shared.LGA_NKS_ProcessStats import process_stats`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_QtAdapter_HieroTools.py`:
   `QtWidgets`, `QtGui`, `QtCore`, `Qt`, `is_widget_alive()`, `iter_live_widgets()`,
-  `live_top_level_widgets()` (en vez de `QApplication.topLevelWidgets()`: pausa el recolector de Python mientras PySide arma
-  la lista; si corre ahí y destruye una ventana, Nuke se cierra con 0xC0000005).
+  `live_top_level_widgets()` (en vez de `QApplication.topLevelWidgets()`),
+  `without_gc()` (obligatorio para `children()`, `findChildren()` y `findChild()` sobre ventanas de Hiero o de otra tool:
+  `without_gc(widget.children)`). Los dos pausan el recolector de Python mientras PySide arma la lista; si corre ahí y
+  destruye un widget que falta, Nuke se cierra con 0xC0000005. Reproducido en `tests/test_gc_children.py`.
   Import: `from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, is_widget_alive`.
 - `LGA_HieroTools/LGA_NKS_Shared/LGA_UI_CustomTooltip_HieroTools.py`:
   `CustomTooltip` (`_resolve_widget()`, `_on_widget_gc()`, `set_tooltip()`, `refresh_if_visible()`, `_forget()`),

@@ -79,7 +79,8 @@ class World:
                 "ctx", get_context_mode=lambda: self.mode
             ),
             "LGA_NKS_Shared.LGA_QtAdapter_HieroTools": module(
-                "qt", QtCore=qt, QtWidgets=mock.MagicMock(), is_widget_alive=lambda _w: True
+                "qt", QtCore=qt, QtWidgets=mock.MagicMock(), is_widget_alive=lambda _w: True,
+                without_gc=lambda call, *args: call(*args),
             ),
             "LGA_NKS_Shared.LGA_NKS_HostWindows": module("windows", open_viewers=lambda: []),
             "LGA_NKS_Shared.LGA_NKS_ViewerColor": module("color", valid_frame=lambda value: value),

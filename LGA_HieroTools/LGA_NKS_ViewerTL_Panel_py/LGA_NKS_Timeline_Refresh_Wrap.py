@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.49 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.50 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,8 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.50: Las busquedas de widgets de Hiero pausan el recolector de Python
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.49: Sin ningun viewer abierto avisa y no toca nada: currentViewer() creaba uno
          vacio, el timeline no se reabria y se cerraba el que estaba. El congelado
          pasa a LGA_NKS_TimelineChange.
@@ -54,6 +56,7 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
     QtWidgets,
     QtCore,
     is_widget_alive,
+    without_gc,
 )
 from LGA_NKS_Shared.LGA_NKS_HostWindows import find_host_windows, open_viewers
 import time
@@ -174,7 +177,7 @@ def get_timeline_state(timeline_editor=None):
             
         # Buscar el QSplitter primero
         splitter = None
-        for child in t.window().children():
+        for child in without_gc(t.window().children):
             if isinstance(child, QtWidgets.QSplitter):
                 splitter = child
                 break
@@ -185,9 +188,9 @@ def get_timeline_state(timeline_editor=None):
             
         # Buscar el TimelineView dentro del primer widget del QSplitter
         timeline_view = None
-        for child in splitter.children():
+        for child in without_gc(splitter.children):
             if isinstance(child, QtWidgets.QWidget):
-                for subchild in child.children():
+                for subchild in without_gc(child.children):
                     if isinstance(subchild, QtWidgets.QAbstractScrollArea):
                         timeline_view = subchild
                         break
@@ -201,7 +204,7 @@ def get_timeline_state(timeline_editor=None):
         # Buscar viewport y h_container por nombre
         viewport = None
         h_container = None
-        for child in timeline_view.children():
+        for child in without_gc(timeline_view.children):
             if hasattr(child, 'objectName'):
                 if child.objectName() == "qt_scrollarea_viewport":
                     viewport = child
@@ -213,8 +216,8 @@ def get_timeline_state(timeline_editor=None):
             return None
             
         # Obtener scrollbar y slider
-        h_scrollbar = h_container.children()[0]  # QScrollBar
-        h_slider = h_container.children()[2]     # QSlider
+        h_scrollbar = without_gc(h_container.children)[0]  # QScrollBar
+        h_slider = without_gc(h_container.children)[2]     # QSlider
         
         viewport_width = viewport.width()
         scrollbar_range = h_scrollbar.maximum() - h_scrollbar.minimum() + h_scrollbar.pageStep()
@@ -255,7 +258,7 @@ def restore_timeline_state(state, timeline_editor=None):
             
         # Buscar el QSplitter primero
         splitter = None
-        for child in t.window().children():
+        for child in without_gc(t.window().children):
             if isinstance(child, QtWidgets.QSplitter):
                 splitter = child
                 break
@@ -266,9 +269,9 @@ def restore_timeline_state(state, timeline_editor=None):
             
         # Buscar el TimelineView dentro del primer widget del QSplitter
         timeline_view = None
-        for child in splitter.children():
+        for child in without_gc(splitter.children):
             if isinstance(child, QtWidgets.QWidget):
-                for subchild in child.children():
+                for subchild in without_gc(child.children):
                     if isinstance(subchild, QtWidgets.QAbstractScrollArea):
                         timeline_view = subchild
                         break
@@ -282,7 +285,7 @@ def restore_timeline_state(state, timeline_editor=None):
         # Buscar viewport y h_container por nombre
         viewport = None
         h_container = None
-        for child in timeline_view.children():
+        for child in without_gc(timeline_view.children):
             if hasattr(child, 'objectName'):
                 if child.objectName() == "qt_scrollarea_viewport":
                     viewport = child
@@ -294,8 +297,8 @@ def restore_timeline_state(state, timeline_editor=None):
             return False
             
         # Obtener scrollbar y slider
-        h_scrollbar = h_container.children()[0]  # QScrollBar
-        h_slider = h_container.children()[2]     # QSlider
+        h_scrollbar = without_gc(h_container.children)[0]  # QScrollBar
+        h_slider = without_gc(h_container.children)[2]     # QSlider
         
         debug_print("\nRestaurando estado del timeline...")
         debug_print(f"Usando scrollbar y slider para restaurar zoom_factor: {state['zoom_factor']}")

@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateNewTrack v1.21 | Lega
+  LGA_NKS_CreateNewTrack v1.22 | Lega
 
   Crea un nuevo track de video encima del track actualmente seleccionado
   y mantiene la posicion del scroll vertical
 
+  v1.22: Las busquedas de widgets de Hiero pausan el recolector de Python
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.21: Usa insert_video_tracks(): los efectos ya no se despegan de sus clips.
 ____________________________________________________________________
 
@@ -14,7 +16,7 @@ ____________________________________________________________________
 import hiero.core
 import hiero.ui
 from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, warn_lost_links
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore, without_gc
 
 DEBUG = False
 
@@ -87,7 +89,7 @@ def get_vertical_scroll_state():
             
         # Buscar el QSplitter primero
         splitter = None
-        for child in t.window().children():
+        for child in without_gc(t.window().children):
             if isinstance(child, QtWidgets.QSplitter):
                 splitter = child
                 break
@@ -98,9 +100,9 @@ def get_vertical_scroll_state():
             
         # Buscar el TimelineView dentro del primer widget del QSplitter
         timeline_view = None
-        for child in splitter.children():
+        for child in without_gc(splitter.children):
             if isinstance(child, QtWidgets.QWidget):
-                for subchild in child.children():
+                for subchild in without_gc(child.children):
                     if isinstance(subchild, QtWidgets.QAbstractScrollArea):
                         timeline_view = subchild
                         break
@@ -113,7 +115,7 @@ def get_vertical_scroll_state():
             
         # Buscar v_container por nombre
         v_container = None
-        for child in timeline_view.children():
+        for child in without_gc(timeline_view.children):
             if hasattr(child, 'objectName'):
                 if child.objectName() == "qt_scrollarea_vcontainer":
                     v_container = child
@@ -124,7 +126,7 @@ def get_vertical_scroll_state():
             return None
             
         # Obtener scrollbar vertical
-        v_scrollbar = v_container.children()[0]  # QScrollBar vertical
+        v_scrollbar = without_gc(v_container.children)[0]  # QScrollBar vertical
         
         state = {
             'v_scroll_value': v_scrollbar.value(),
@@ -158,7 +160,7 @@ def restore_vertical_scroll_state(state):
             
         # Buscar el QSplitter primero
         splitter = None
-        for child in t.window().children():
+        for child in without_gc(t.window().children):
             if isinstance(child, QtWidgets.QSplitter):
                 splitter = child
                 break
@@ -169,9 +171,9 @@ def restore_vertical_scroll_state(state):
             
         # Buscar el TimelineView dentro del primer widget del QSplitter
         timeline_view = None
-        for child in splitter.children():
+        for child in without_gc(splitter.children):
             if isinstance(child, QtWidgets.QWidget):
-                for subchild in child.children():
+                for subchild in without_gc(child.children):
                     if isinstance(subchild, QtWidgets.QAbstractScrollArea):
                         timeline_view = subchild
                         break
@@ -184,7 +186,7 @@ def restore_vertical_scroll_state(state):
             
         # Buscar v_container por nombre
         v_container = None
-        for child in timeline_view.children():
+        for child in without_gc(timeline_view.children):
             if hasattr(child, 'objectName'):
                 if child.objectName() == "qt_scrollarea_vcontainer":
                     v_container = child
@@ -195,7 +197,7 @@ def restore_vertical_scroll_state(state):
             return False
             
         # Obtener scrollbar vertical
-        v_scrollbar = v_container.children()[0]  # QScrollBar vertical
+        v_scrollbar = without_gc(v_container.children)[0]  # QScrollBar vertical
         
         debug_print(f"Restaurando valor del scroll vertical a: {state['v_scroll_value']}")
         v_scrollbar.setPageStep(state['v_page_step'])

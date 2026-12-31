@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_TimelineMemory v1.09 | Lega
+  LGA_NKS_TimelineMemory v1.10 | Lega
 
   Memoria de vista por timeline para el Projects Panel.
 
@@ -33,6 +33,8 @@ ____________________________________________________________________
   sesion: que se guardo al salir de cada timeline y que se restauro al
   volver, con el valor pedido y el que quedo.
 
+  v1.10: Las busquedas de widgets de Hiero pausan el recolector de Python
+         (without_gc): si corria en el medio podia cerrar Nuke Studio.
   v1.09: capture_active() no pide el viewer si no hay ninguno abierto:
          currentViewer() crea uno vacio.
   v1.08: Un playhead invalido no se guarda ni se restaura: el de un viewer vacio
@@ -77,7 +79,9 @@ import time
 
 import hiero.core
 import hiero.ui
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtCore, is_widget_alive
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
+    QtWidgets, QtCore, is_widget_alive, without_gc,
+)
 from LGA_NKS_Shared.LGA_NKS_HostWindows import open_viewers
 from LGA_NKS_Shared.LGA_NKS_ViewerColor import valid_frame
 from LGA_NKS_Projects_Panel_py.LGA_NKS_ProjectsPanel_Logging import debug_print
@@ -234,7 +238,7 @@ def _live_children(parent, qt_class):
     """
     alive, dead = [], 0
     try:
-        candidates = list(parent.children())
+        candidates = without_gc(parent.children)
     except Exception:
         candidates = []
     for child in candidates:
@@ -247,7 +251,7 @@ def _live_children(parent, qt_class):
     if not alive:
         # Respaldo: busqueda recursiva, tambien filtrando muertos
         try:
-            for child in parent.findChildren(qt_class):
+            for child in without_gc(parent.findChildren, qt_class):
                 if is_widget_alive(child):
                     alive.append(child)
                 else:
@@ -279,7 +283,7 @@ def _find_view_controls(timeline_editor):
             return controls
 
         view = None
-        for child in splitters[0].children():
+        for child in without_gc(splitters[0].children):
             if not isinstance(child, QtWidgets.QWidget) or not is_widget_alive(child):
                 continue
             areas, _ = _live_children(child, QtWidgets.QAbstractScrollArea)
@@ -291,7 +295,7 @@ def _find_view_controls(timeline_editor):
             return controls
 
         containers = {}
-        for child in view.children():
+        for child in without_gc(view.children):
             if is_widget_alive(child):
                 containers[child.objectName()] = child
         h_container = containers.get("qt_scrollarea_hcontainer")

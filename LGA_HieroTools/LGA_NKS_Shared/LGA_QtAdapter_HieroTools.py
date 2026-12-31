@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_QtAdapter_HieroTools v1.02 | Lega
+  LGA_QtAdapter_HieroTools v1.03 | Lega
 
   Compatibilidad Qt para Hiero Panels - Nuke 15/16.
 
@@ -42,6 +42,8 @@ ____________________________________________________________________
   - primary_screen_geometry() para geometría de pantalla
   - set_layout_margin() para márgenes de layout
 
+  v1.03: without_gc(): la misma pausa para children(), findChildren() y
+         findChild(), que tenian el mismo problema.
   v1.02: live_top_level_widgets(): topLevelWidgets() con el recolector de
          Python en pausa. Si corre mientras PySide arma la lista, puede
          destruir un widget que la lista esta por nombrar (0xC0000005).
@@ -200,26 +202,39 @@ def widget_property(widget, name, default=""):
         return default
     return default if value is None else str(value)
 
-def live_top_level_widgets() -> list:
+def without_gc(call, *args):
     """
-    Las ventanas vivas. Usar esto y no topLevelWidgets() directo.
+    call(*args) con el recolector de Python en pausa, para las llamadas de Qt que
+    devuelven widgets ajenos: without_gc(widget.children),
+    without_gc(root.findChildren, QtWidgets.QWidget, patron).
 
-    PySide arma esa lista creando un objeto Python por ventana, y crear objetos
-    puede disparar el recolector: si justo destruye una ventana que falta poner,
-    PySide lee memoria liberada. Fue la causa de un 0xC0000005 en NukeX. Se lo
-    pausa solo para armar la lista, y se lo deja como estaba.
+    PySide recorre la lista de Qt creando un objeto Python por widget, y crear
+    objetos puede disparar el recolector: si justo destruye un widget que falta
+    recorrer, PySide lee memoria liberada (0xC0000005). Reproducido con
+    children(), findChildren() y findChild(): tests/test_gc_children.py. La pausa
+    dura solo esa llamada, y el recolector queda como estaba.
     """
-    if QtWidgets.QApplication.instance() is None:
-        return []
     was_enabled = gc.isenabled()
     gc.disable()
     try:
-        return [w for w in QtWidgets.QApplication.topLevelWidgets() if is_widget_alive(w)]
-    except Exception:
-        return []
+        return call(*args)
     finally:
         if was_enabled:
             gc.enable()
+
+
+def live_top_level_widgets() -> list:
+    """
+    Las ventanas vivas. Usar esto y no topLevelWidgets() directo: es otra de las
+    llamadas que necesitan without_gc(). Fue la causa de un 0xC0000005 en NukeX.
+    """
+    if QtWidgets.QApplication.instance() is None:
+        return []
+    try:
+        widgets = without_gc(QtWidgets.QApplication.topLevelWidgets)
+        return [w for w in widgets if is_widget_alive(w)]
+    except Exception:
+        return []
 
 
 def iter_live_widgets(only_top_level: bool = False):
@@ -262,7 +277,7 @@ def iter_live_children(root, include_root: bool = True):
         if include_root or widget is not root:
             yield widget
         try:
-            children = list(widget.children())
+            children = without_gc(widget.children)
         except Exception:
             continue
         for child in children:
@@ -287,6 +302,7 @@ __all__ = [
     "is_widget_alive",
     "safe_widget_call",
     "widget_property",
+    "without_gc",
     "live_top_level_widgets",
     "iter_live_widgets",
     "iter_live_children",
