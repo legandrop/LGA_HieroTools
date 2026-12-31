@@ -27,7 +27,9 @@ Esta guía documenta cómo implementar un sistema de logging robusto que escribe
 - **Limpieza**: borra el `.log` en cada ejecución
 - **Variante Projects Panel**: durante `switch_to_sequence_hybrid()` el log se reinicia una sola vez al inicio de cada cambio de timeline
 - **Scripts que lo usan**:
-  - `LGA_NKS_Flow/LGA_NKS_Flow_Pull.py` (log: `debugPy_FlowPull.log`)
+  - `LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Pull.py` (log: `debugPy_FlowPull.log`). Sin cola ni hilo:
+    `_write_log_line()` escribe cada línea directo al archivo abierto. Con miles de líneas por Pull, armar
+    el registro de `logging`, copiarlo a la cola y escribirlo desde otro hilo costaba más que escribirlo.
   - `LGA_NKS_Flow_Panel.py`
   - `LGA_NKS_Flow_S3_Panel.py`
   - `LGA_NKS_ViewerTL_Panel.py`

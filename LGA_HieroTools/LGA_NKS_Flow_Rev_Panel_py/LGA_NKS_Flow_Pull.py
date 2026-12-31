@@ -1,12 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.04 | Lega
+  LGA_NKS_Flow_Pull v4.05 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.05: Cada linea del log se escribe directo al archivo, sin cola ni hilo: cuesta
+         menos y no se pierde ninguna si Nuke se cierra de golpe.
   v4.04: El contexto se mira una vez por etapa (fixed_context), no en cada nombre
          que se parsea.
   v4.03: Si al terminar el cambio de timeline ya se paso a otro, no toca la
@@ -366,8 +368,6 @@ except ImportError:
         _CG_POR_FECHA = False
         _cg_orden_por_subida = None
 
-import queue
-from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
 
 shared_dir = Path(__file__).parent.parent / "LGA_NKS_Shared"
@@ -842,83 +842,54 @@ script_start_time = None
 # Variable global para trackear threads activos de XYplorer
 active_xyplorer_threads = []
 
-# Listener global para logging asincrono
-debug_log_listener = None
-
 # Evitar spamear el log con el mismo mensaje en macOS
 logged_xyplorer_mac_notice = False
 
 
-# Formatter personalizado para incluir tiempo relativo
-class RelativeTimeFormatter(logging.Formatter):
-    def format(self, record):
-        global script_start_time
-        if script_start_time is None:
-            script_start_time = record.created
-
-        # Calcular tiempo relativo en segundos con 3 decimales (milisegundos)
-        relative_time = record.created - script_start_time
-        record.relative_time = f"{relative_time:.3f}s"
-        return super().format(record)
-
 # Configurar logging para escribir en tiempo real a un archivo
 def setup_debug_logging():
-    """Configura el logging para debug que escribe en tiempo real a un archivo."""
-    global debug_log_listener
+    """Empieza de cero el log del Pull y lo deja abierto para _write_log_line().
+
+    El Flow Panel vuelve a ejecutar este archivo en cada click como un modulo
+    NUEVO: el archivo abierto se guarda en el logger, que es global del proceso.
+    Asi se cierra el anterior, y una ventana de un Pull previo que todavia vive
+    sigue escribiendo en el log actual.
+    """
     log_file_path = os.path.join(
         os.path.dirname(__file__), '..', 'logs', 'debugPy_FlowPull.log'
     )
-
-    # Asegurar que el directorio de logs existe
-    os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
-
-    # Detener el listener anterior ANTES de truncar el archivo: si ya habia
-    # un FileHandler abierto de una corrida previa, cerrarlo primero evita
-    # truncar un archivo con handle abierto en Windows. El Flow Panel vuelve
-    # a ejecutar este archivo en cada click como un modulo NUEVO, asi que el
-    # global debug_log_listener arranca en None y el logger guarda la ref.
     logger = logging.getLogger('debug_logger')
-    logger.setLevel(logging.DEBUG)
-    # 🔑 CLAVE: Desactivar propagación al logger root (consola CMD)
-    logger.propagate = False
-    if logger.handlers:
-        logger.handlers.clear()
-    _stop_previous_listener(logger, debug_log_listener)
-
-    # Limpiar el archivo de log al iniciar el script y escribir encabezado
+    # Lo que haya dejado abierto una version anterior de este archivo.
+    logger.handlers.clear()
+    _stop_previous_listener(logger)
+    previous = getattr(logger, "_lga_pull_file", None)
+    if previous is not None:
+        previous.close()
+    logger._lga_pull_file = None
     try:
+        os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
         with open(log_file_path, 'w', encoding='utf-8', newline='\n') as f:
             f.write(f"Fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
-    except Exception as e:
-        print(f"Warning: No se pudo limpiar el archivo de log: {e}")
-
-    # Crear handler para archivo con encoding UTF-8
-    file_handler = logging.FileHandler(log_file_path, encoding='utf-8')
-    file_handler.setLevel(logging.DEBUG)
-
-    # Usar formatter personalizado con tiempo relativo
-    formatter = RelativeTimeFormatter('[%(relative_time)s] %(message)s')
-    file_handler.setFormatter(formatter)
-
-    # Usar logging asincrono para reducir bloqueos
-    log_queue = queue.Queue()
-    queue_handler = QueueHandler(log_queue)
-    queue_handler.setLevel(logging.DEBUG)
-    logger.addHandler(queue_handler)
-
-    debug_log_listener = QueueListener(log_queue, file_handler, respect_handler_level=True)
-    debug_log_listener.daemon = True
-    debug_log_listener.start()
-    logger._lga_queue_listener = debug_log_listener
-
+        # Sin buffer: cada linea queda en Windows aunque el proceso muera.
+        logger._lga_pull_file = open(log_file_path, 'ab', buffering=0)
+    except OSError as e:
+        print(f"Warning: No se pudo abrir el archivo de log: {e}")
     return logger
 
 
-def _stop_previous_listener(logger, local_listener=None):
+def _write_log_line(line):
+    """Una sola escritura por linea, para que dos hilos no las mezclen. Nunca falla."""
+    try:
+        text = line.replace("\n", os.linesep) + os.linesep
+        debug_logger._lga_pull_file.write(text.encode("utf-8", "backslashreplace"))
+    except (AttributeError, OSError, ValueError):
+        pass  # sin log (no se pudo abrir, o ya se cerro) el Pull sigue
+
+
+def _stop_previous_listener(logger):
     """Detiene el QueueListener anterior de este logger y cierra sus handlers."""
-    for listener in (getattr(logger, "_lga_queue_listener", None), local_listener):
-        if listener is None:
-            continue
+    listener = getattr(logger, "_lga_queue_listener", None)
+    if listener is not None:
         try:
             listener.stop()
         except Exception:
@@ -972,7 +943,7 @@ def debug_print(*message):
 
         if DEBUG_PRINT_CONSOLE:
             print(timestamped_msg)  # Print con timestamp
-        debug_logger.info(msg)  # El logger ya incluye el timestamp en el archivo
+        _write_log_line(timestamped_msg)
 
 
 _FLOW_PULL_WINDOW_REGISTRY_ATTR = "_LGA_HIEROTOOLS_FLOW_PULL_WINDOWS"
