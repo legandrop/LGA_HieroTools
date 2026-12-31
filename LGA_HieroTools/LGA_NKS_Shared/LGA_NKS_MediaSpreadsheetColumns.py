@@ -105,16 +105,18 @@ def refresh(sequence=None):
     """Al final del refresh, repone la vista si Hiero no la creó y aplica reglas."""
     sequence = sequence if sequence is not None else hiero.ui.activeSequence()
     window = None
-    if not _panels() and sequence is not None:
+    panels = _panels()
+    if not panels and sequence is not None:
         spreadsheet = hiero.ui.openInSpreadsheet(sequence)
         # Retener el padre mientras se ajustan sus hijos Qt.
         window = spreadsheet.window()
-    return apply()
+        panels = None
+    return apply(panels=panels)
 
 
-def _spreadsheets():
+def _spreadsheets(panels=None):
     matches = []
-    for panel in _panels():
+    for panel in _panels() if panels is None else panels:
         for view in panel.findChildren(QtWidgets.QTreeView):
             if not is_widget_alive(view) or not view.metaObject().className().endswith("SpreadsheetTreeView"):
                 continue
@@ -130,13 +132,15 @@ def _spreadsheets():
     return matches
 
 
-def apply(order=_DEFAULT_ORDER, widths=None, hide=None, show=_DEFAULT_ORDER):
+def apply(order=_DEFAULT_ORDER, widths=None, hide=None, show=_DEFAULT_ORDER,
+          panels=None):
     """Aplica preferencias a los Media Spreadsheets abiertos; no toca el proyecto.
 
     order coloca esos nombres primero; el resto conserva su orden relativo.
     widths es un dict de nombre a pixeles o "auto"; None usa los sugeridos.
     hide/show cambian solo las columnas nombradas; hide=None usa las ocultas
     por defecto si existen. hide=() no oculta ninguna columna.
+    panels: resultado reciente de _panels(), para no buscar de nuevo.
     Las filas se ordenan siempre por Clip ascendente, con el criterio del host.
     """
     started = time.perf_counter()
@@ -152,7 +156,7 @@ def apply(order=_DEFAULT_ORDER, widths=None, hide=None, show=_DEFAULT_ORDER):
         if any(size != "auto" and (not isinstance(size, int) or size <= 0)
                for size in widths.values()):
             raise ValueError('Los anchos deben ser enteros positivos o "auto"')
-        matches = _spreadsheets()
+        matches = _spreadsheets(panels)
         if not matches:
             _log("Sin Media Spreadsheet abierto: no hay columnas que ajustar")
             return 0

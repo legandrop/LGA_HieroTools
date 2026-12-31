@@ -1163,8 +1163,9 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
     # Con force_cleanup y el destino ya activo, se reusa ese timeline en vez de
     # cerrarlo y reabrirlo: la post-apertura casi siempre cae en este caso.
     reuse_active = False
-    rebuild_spreadsheet = spreadsheet_columns.tab_count() > 1
     if active_seq and active_seq.name() == target_sequence_name:
+        # Contar los tabs recorre las ventanas: solo hace falta en este caso.
+        rebuild_spreadsheet = spreadsheet_columns.tab_count() > 1
         # Si hay un proyecto objetivo, verificar que la secuencia activa pertenece al mismo proyecto.
         # Dos proyectos distintos pueden tener secuencias con el mismo nombre (ej: "101" en PROJALT y en PROJA).
         if target_project is not None:
