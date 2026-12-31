@@ -1,13 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_MediaSpreadsheetColumns v1.09 | Lega
+  LGA_NKS_MediaSpreadsheetColumns v1.10 | Lega
 
   Ajusta las columnas del Media Spreadsheet abierto de Hiero/Nuke Studio.
   La API de SpreadsheetView no expone este control, pero su tabla interna
   usa un QHeaderView; se identifica por clase y cabeceras para no tocar
   otras tablas del host. Solo modifica la vista, nunca los clips.
 
+  v1.10: Con dos timelines del mismo nombre, TL Refresh sumaba un tab cada vez. Anota
+         que tab nacio con cada timeline y la proxima vez cierra ese.
   v1.09: close_for_refresh() y refresh() pueden limitarse a una secuencia, por el
          titulo de cada tab. Cerrar un tab se lleva el visor y el timeline de SU
          secuencia: TL Refresh cerraba los otros timelines abiertos.
@@ -48,6 +50,11 @@ _DEFAULT_ORDER = ("Status", "Clip Media", "Clip", "Color", "Shot Name")
 _DEFAULT_WIDTHS = {"Status": 51, "Clip": "auto", "Clip Media": 99,
                    "Color": 33, "Shot Name": "auto"}
 _DEFAULT_HIDDEN = ("Event", "Action", "Num Versions", "Link Status", "Reel", "Version")
+
+
+# Por objectName, que Hiero numera y no repite. Nunca se guardan widgets ni items.
+_sheet_of = {}  # timeline que abrio TL Refresh -> el tab que nacio con el
+_kept = None  # (tabs que habia, cuantos cerro) el ultimo close_for_refresh(only=...)
 
 
 def _log(message):
@@ -93,31 +100,42 @@ def _title(widget):
         return ""
 
 
+def _name(widget):
+    try:
+        return str(widget.objectName() or "")
+    except RuntimeError:
+        return ""
+
+
 def _titled(widgets, sequence):
     """Los que llevan de titulo el nombre de la secuencia (medido en 17.0v4)."""
     name = sequence.name()
     return [widget for widget in widgets if _title(widget) == name]
 
 
-def _closable(panels, sequence):
+def _closable(panels, sequence, timeline):
     """
     Tabs que se pueden cerrar sin llevarse el timeline de otra secuencia.
 
     Con un solo timeline abierto, todos. Con varios, los que tienen el titulo de
-    esta, si no hay otro timeline con el mismo nombre (dos proyectos pueden tener
-    cada uno su "101"). Si no se puede saber, ninguno: un tab de mas se cierra a mano.
+    esta. Si otro timeline se llama igual (dos versiones del proyecto tienen cada una
+    su "101"), solo el que nacio con este en un refresh anterior. Si no se puede
+    saber, ninguno: un tab de mas se cierra a mano.
     """
     timelines = find_host_windows(TIMELINE)
     if len(timelines) <= 1:
         return panels
-    if len(_titled(timelines, sequence)) != 1:
-        _log("Hay %d timelines y el de '%s' no se distingue: no se cierra ningun tab"
-             % (len(timelines), sequence.name()))
-        return []
-    return _titled(panels, sequence)
+    own, same = _titled(panels, sequence), _titled(timelines, sequence)
+    if len(same) == 1:
+        return own
+    sheet = _sheet_of.get(timeline)
+    own = [panel for panel in own if sheet and _name(panel) == sheet]
+    _log("Hay %d timelines y %d se llaman '%s': tab propio %s"
+         % (len(timelines), len(same), sequence.name(), sheet if own else "desconocido, no se cierra"))
+    return own
 
 
-def close_for_refresh(playback_stopped=False, only=None):
+def close_for_refresh(playback_stopped=False, only=None, timeline=""):
     """Cierra solo las vistas de media antes de openInTimeline; no toca clips.
 
     playback_stopped: True si quien llama ya corrió stop_all_viewers(), para no
@@ -125,13 +143,20 @@ def close_for_refresh(playback_stopped=False, only=None):
     only: secuencia. Cierra solo su tab, porque cada uno se lleva al cerrarse el
     visor y el timeline de la suya. Sin ella los cierra todos, como quiere el
     cambio de timeline, que deja abierto solo el nuevo.
+    timeline: objectName del timeline de only, para distinguirlo de otro homonimo.
     """
+    global _kept
     _start_log("Media Spreadsheet: cierre previo al refresh")
     if not playback_stopped:
         stop_all_viewers(_log)
     panels = _panels()
-    if only is not None:
-        panels = _closable(panels, only)
+    if only is None:
+        _sheet_of.clear()
+    else:
+        found = panels
+        panels = _closable(found, only, timeline)
+        _sheet_of.pop(timeline, None)
+        _kept = set(map(_name, found)), len(panels)
     for panel in panels:
         if is_widget_alive(panel) and not panel.close():
             _log("ERROR: no se pudo cerrar un tab de Media Spreadsheet")
@@ -144,22 +169,31 @@ def close_for_refresh(playback_stopped=False, only=None):
     return len(panels)
 
 
-def refresh(sequence=None, only_own=False):
+def _born(panels):
+    """Los tabs que aparecieron despues del ultimo close_for_refresh(only=...)."""
+    return [panel for panel in panels if _name(panel) not in _kept[0]] if _kept else []
+
+
+def refresh(sequence=None, only_own=False, timeline=""):
     """
     Al final del refresh, repone la vista si Hiero no la creó y aplica reglas.
 
     only_own: hay tabs de otras secuencias que quedan abiertos. No cuentan como el
     de esta, y no se les tocan las columnas.
+    timeline: objectName del timeline recien abierto, para anotar cual es su tab.
     """
+    global _kept
     sequence = sequence if sequence is not None else hiero.ui.activeSequence()
     window = None
     panels = _panels()
     if only_own and panels and sequence is not None:
-        own = _titled(panels, sequence)
+        own = _born(panels) or _titled(panels, sequence)
         # Si ningun titulo es el de un timeline, no sirven para distinguir: se sigue
         # como siempre, en vez de sumar un tab en cada refresh.
         titles = {_title(timeline) for timeline in find_host_windows(TIMELINE)} if not own else ()
-        if own or any(_title(panel) in titles for panel in panels):
+        if _kept and _kept[1] and not _born(panels):
+            panels = []  # se cerro el suyo y no nacio otro: los que hay son ajenos
+        elif own or any(_title(panel) in titles for panel in panels):
             panels = own
     if not panels and sequence is not None:
         spreadsheet = hiero.ui.openInSpreadsheet(sequence)
@@ -167,7 +201,12 @@ def refresh(sequence=None, only_own=False):
         window = spreadsheet.window()
         panels = _panels()
         if only_own:
-            panels = _titled(panels, sequence) or panels
+            panels = _born(panels) or _titled(panels, sequence) or panels
+    if only_own:
+        born = _born(panels)
+        if timeline and len(born) == 1 and _name(born[0]):
+            _sheet_of[timeline] = _name(born[0])
+        _kept = None
     return apply(panels=panels)
 
 

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Timeline_Refresh_Wrap v1.53 | Lega
+  LGA_NKS_Timeline_Refresh_Wrap v1.54 | Lega
 
   Wrapper que ejecuta una secuencia de scripts para refrescar el timeline manteniendo el nivel de zoom original:
 
@@ -14,6 +14,8 @@ ____________________________________________________________________
   7. Scrollea al track superior
   8. Restaura el estado original (dos intentos) usando los valores exactos del slider y scrollbar
 
+  v1.54: Le pasa al Media Spreadsheet que timeline cierra y cual abre: con dos del
+         mismo nombre sumaba un tab en cada refresh.
   v1.53: Cierra solo el Media Spreadsheet del timeline que se refresca: cerrar el de
          otro se llevaba ese otro timeline y su viewer.
   v1.52: El viewer y el timeline viejos se cierran los dos o ninguno. Con uno reusado
@@ -672,7 +674,8 @@ def _refresh(viewers=None):
             def close_sheets():
                 sheets_touched.append(True)
                 closed_sheets = spreadsheet_columns.close_for_refresh(
-                    playback_stopped=True, only=active_seq_before)
+                    playback_stopped=True, only=active_seq_before,
+                    timeline=old_timeline_object_name)
                 debug_print(f"Media Spreadsheet: tabs anteriores cerrados={closed_sheets}")
 
             try:
@@ -742,7 +745,7 @@ def _refresh(viewers=None):
             find_and_close_old_viewers_and_timelines_safe(old_viewer_object_name, old_timeline_object_name)
 
         # El refresh y sus cierres ya terminaron: el header nuevo queda definitivo.
-        adjusted_sheets = spreadsheet_columns.refresh(only_own=True)
+        adjusted_sheets = spreadsheet_columns.refresh(only_own=True, timeline=new_timeline_name)
         debug_print(f"Media Spreadsheet: vistas ajustadas={adjusted_sheets}")
         debug_print(f"\nTiempo total de operación: {time.time() - start_total:.3f} segundos")
 

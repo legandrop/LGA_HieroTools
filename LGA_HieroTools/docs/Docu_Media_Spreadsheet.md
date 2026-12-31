@@ -129,8 +129,14 @@ Cerrar un tab se lleva el visor y el timeline de **su** secuencia, no los activo
 La API pública tiene `SpreadsheetView.sequence()`, pero no da el objeto de un tab ya
 abierto. Se lo reconoce por el título, que es el nombre de la secuencia, igual que en
 su timeline y su visor. Con un solo timeline abierto no hace falta y se cierran todos.
-Con varios, si hay dos con el mismo nombre (uno por proyecto) o el título no coincide,
-no se cierra ninguno. En NKS 16 el título no está medido.
+Con varios, si el título no coincide no se cierra ninguno. Medido en NKS 17 y 16.
+
+**Dos timelines con el mismo nombre** (dos versiones del proyecto, cada una con su
+`101`): el título no alcanza. Cada apertura crea un tab con un `objectName` nuevo, que
+Hiero no repite; TL Refresh anota cuál nació con el timeline que abrió (`_sheet_of`,
+sólo nombres) y la próxima vez cierra ése. En el primer refresh de un timeline que no
+abrió TL Refresh no se puede saber: no cierra ninguno y queda **un tab de más**, uno
+solo aunque se siga refrescando. Se va con el próximo cambio de timeline.
 
 ## Leer el visor antes de cerrar
 
