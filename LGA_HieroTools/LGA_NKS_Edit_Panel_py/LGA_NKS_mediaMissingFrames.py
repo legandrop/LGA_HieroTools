@@ -1,13 +1,16 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_mediaMissingFrames v1.55 | Lega
+  LGA_NKS_mediaMissingFrames v1.56 | Lega
 
   Escanea los clips seleccionados en Hiero para secuencias EXR con frames faltantes o corruptos
 
+  v1.56: Un EXR que Hiero no puede leer no tiene rango (OUT -9223372036854775809),
+         no se recorria ningun cuadro y salia sano. Ahora se revisan los archivos
+         que haya en el disco. Una revision que falla ya no sale como sana.
   v1.55: El numero de cuadro lleva los ceros del nombre: se los sacaba, y una
          secuencia que arranca en el cuadro 1 salia entera como faltante. Un
-         EXR suelto se revisa: siempre salia sano, aunque estuviera roto.
+         EXR suelto se revisa, si Hiero le conoce el rango (ver v1.56).
   v1.54: Los datos de los clips se leen en el hilo principal: el worker usaba
          hiero. Los EXR se revisan de a BATCH_FILES por proceso, hasta
          MAX_PROCESSES a la vez; lo que no sale limpio se vuelve a leer
@@ -49,14 +52,44 @@ BATCH_FILES = 40
 READ_TIMEOUT = 5
 EXTRA_FILE_TIMEOUT = 0.5  # por cada EXR de mas en el lote
 QUIT_WAIT_MS = 3000
+MAX_FRAME = 2 ** 31
+NOT_CHECKED = "No se pudo revisar"
 
 
 def output_is_valid(result):
     return result.returncode == 0 and "ERROR" not in result.stdout and "invalid" not in result.stdout.lower()
 
 
+def media_range(media):
+    """(primer cuadro, ultimo cuadro); (None, None) si el host no pudo leer la media."""
+    try:
+        first_frame = int(media.startTime())
+        last_frame = int(media.startTime() + media.duration() - 1)
+    except Exception:
+        return None, None
+    # Medido en un EXR ilegible: OUT = -9223372036854775809
+    if first_frame > last_frame or first_frame < -MAX_FRAME or last_frame > MAX_FRAME:
+        return None, None
+    return first_frame, last_frame
+
+
+def files_without_range(directory, filename_pattern):
+    """[(etiqueta, ruta)] de los archivos del clip, por lo que hay en el disco."""
+    parts = re.split(r'%0?\d*d', filename_pattern)
+    if len(parts) == 2:
+        number = re.compile(re.escape(parts[0]) + r'(\d+)' + re.escape(parts[1]), re.IGNORECASE)
+        names = os.listdir(directory) if os.path.isdir(directory) else []
+        found = [(int(match.group(1)), match.group()) for match in map(number.fullmatch, names) if match]
+        if found:
+            return [(frame, os.path.join(directory, name)) for frame, name in sorted(found)]
+    return [(filename_pattern, os.path.join(directory, filename_pattern))]
+
+
 def read_clip(item):
-    """(ruta, nombre, primer cuadro, ultimo cuadro) de un clip EXR; None si no lo es. Hilo principal."""
+    """
+    (ruta, nombre, primer cuadro, ultimo cuadro) de un clip EXR; None si no lo es.
+    Los cuadros son None si el host no pudo leer la media. Hilo principal.
+    """
     if not isinstance(item, hiero.core.TrackItem):
         return None
     try:
@@ -65,9 +98,7 @@ def read_clip(item):
         file_path = media.fileinfos()[0].filename()
         if not file_path.endswith('.exr'):
             return None
-        first_frame = int(media.startTime())
-        last_frame = int(media.startTime() + media.duration() - 1)
-        return file_path, clip.name(), first_frame, last_frame
+        return (file_path, clip.name()) + media_range(media)
     except Exception as e:
         print(f"Error procesando clip: {str(e)}")
         print(traceback.format_exc())
@@ -143,15 +174,18 @@ class WorkerThread(QtCore.QThread):
             self.update_progress.emit(index + 1)
 
     def process_clip(self, file_path, clip_name, first_frame, last_frame):
-        total_frames = last_frame - first_frame + 1
-        
+        if first_frame is None:
+            frames = ["?", "?", "?"]
+        else:
+            frames = [str(first_frame), str(last_frame), str(last_frame - first_frame + 1)]
+
         directory = os.path.dirname(file_path)
         filename_pattern = os.path.basename(file_path)
         filename_pattern = re.sub(r'#+', lambda match: '%%0%dd' % len(match.group()), filename_pattern)
         
         missing_frames, corrupt_frames = self.check_frames(directory, filename_pattern, first_frame, last_frame)
         
-        return [file_path, clip_name, str(first_frame), str(last_frame), str(total_frames),
+        return [file_path, clip_name] + frames + [
                 ", ".join(map(str, missing_frames)) if missing_frames else "Ninguno",
                 ", ".join(map(str, corrupt_frames)) if corrupt_frames else "Ninguno"]
 
@@ -160,10 +194,14 @@ class WorkerThread(QtCore.QThread):
         corrupt_frames = []
         try:
             present = []
-            for frame in range(first_frame, last_frame + 1):
+            if first_frame is None:
+                expected = files_without_range(directory, filename_pattern)
+            else:
+                expected = ((frame, os.path.join(directory, filename_pattern % frame if '%' in filename_pattern else filename_pattern))
+                            for frame in range(first_frame, last_frame + 1))
+            for frame, expected_filename in expected:
                 if self.cancelled:
                     break
-                expected_filename = os.path.join(directory, filename_pattern % frame if '%' in filename_pattern else filename_pattern)
                 if not os.path.exists(expected_filename):
                     missing_frames.append(frame)
                     logger.warning(f"Frame faltante: {expected_filename}")
@@ -179,6 +217,7 @@ class WorkerThread(QtCore.QThread):
         except Exception as e:
             logger.error(f"Error verificando frames: {str(e)}")
             logger.error(traceback.format_exc())
+            corrupt_frames.append(NOT_CHECKED)
         return missing_frames, corrupt_frames
 
     def check_batches(self, paths):

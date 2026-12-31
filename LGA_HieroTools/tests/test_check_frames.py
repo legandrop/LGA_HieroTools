@@ -213,6 +213,40 @@ class CheckFramesTest(unittest.TestCase):
         single = [TrackItem(str(self.folder / name), 1, 1) for name in ("still.exr", "broken.exr", "gone.exr")]
         self.assertEqual([row[5:] for row in self.rows(single)], [[NONE, NONE], [NONE, "1"], ["1", NONE]])
 
+    def unreadable(self, name, first=-2 ** 63, last=-2 ** 63 - 1):
+        """Lo que da Hiero con un EXR que no puede leer: duracion 0 y el minimo de int64."""
+        return TrackItem(str(self.folder / name), first, last)
+
+    def test_unreadable_media_is_checked_on_disk(self):
+        self.shot(["broken.exr", "still.exr"])
+        rows = self.rows([self.unreadable(name) for name in ("broken.exr", "still.exr", "gone.exr")])
+        self.assertEqual([row[2:] for row in rows], [
+            ["?", "?", "?", NONE, "broken.exr"],
+            ["?", "?", "?", NONE, NONE],
+            ["?", "?", "?", "gone.exr", NONE]])
+        opened = {os.path.basename(path) for call in self.calls for path in call[1:]}
+        self.assertEqual(opened, {"broken.exr", "still.exr"})
+
+    def test_every_kind_of_bad_range_is_checked(self):
+        self.shot(["broken.exr"])
+        nan = self.unreadable("broken.exr")
+        nan.startTime = lambda: float("nan")
+        items = [nan, self.unreadable("broken.exr", 1, 0), self.unreadable("broken.exr", -2 ** 63, -2 ** 63),
+                 self.unreadable("broken.exr", 0, 2 ** 63 - 1)]
+        self.assertEqual([row[6] for row in self.rows(items)], ["broken.exr"] * 4)
+
+    def test_unreadable_sequence_is_checked_on_disk(self):
+        self.shot(["broken.0009.exr", "broken.0010.exr", "broken.v2.0011.exr", "other.0012.exr", "broken.0013.exr.tmp"])
+        rows = self.rows([self.unreadable("broken.####.exr"), self.unreadable("broken.%04d.exr"),
+                          self.unreadable("gone.%04d.exr")])
+        self.assertEqual([row[5:] for row in rows], [
+            [NONE, "9, 10"], [NONE, "9, 10"], ["gone.%04d.exr", NONE]])
+
+    def test_a_check_that_fails_is_not_healthy(self):
+        self.shot(["50%_a.exr"])
+        self.assertEqual(self.rows([TrackItem(str(self.folder / "50%_a.exr"), 1, 1)])[0][6],
+                         self.module.NOT_CHECKED)
+
     def test_healthy_sequence_uses_batches(self):
         for frame in range(1001, 1101):
             (self.folder / ("a.%d.exr" % frame)).write_bytes(b"x")
@@ -375,6 +409,10 @@ class CheckFramesTest(unittest.TestCase):
         row = worker.update_table.sent[0][0]
         self.assertEqual(row[5], "5")
         self.assertEqual(row[6], ", ".join(map(str, expected)))
+        (self.folder / "still.exr").write_bytes(b"hola")
+        worker = self.worker([self.unreadable("still.exr")])
+        worker.run()
+        self.assertEqual(worker.update_table.sent[0][0][5:], [NONE, "still.exr"])
         self.assertTrue({3, 7, 9} <= set(expected))
         self.assertNotIn(1, expected)
 
