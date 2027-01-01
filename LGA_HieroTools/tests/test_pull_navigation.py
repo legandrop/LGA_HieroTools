@@ -1,0 +1,92 @@
+"""Lo que un click en una fila del Pull le pide a Nuke: una sola seleccion, y el mismo clip de siempre."""
+
+import ast
+import contextlib
+import types
+import unittest
+from pathlib import Path
+from unittest import mock
+
+PULL = Path(__file__).resolve().parents[1] / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
+TREE = ast.parse(PULL.read_text(encoding="utf-8"))
+
+
+def function(name, scope):
+    node = next(n for n in TREE.body if isinstance(n, ast.FunctionDef) and n.name == name)
+    exec(compile(ast.Module([node], []), str(PULL), "exec"), scope)
+    return scope[name]
+
+
+class NavigationTest(unittest.TestCase):
+    def navigate(self, edit_ref):
+        """Lo que se le pide a Nuke en un click, en orden."""
+        calls = []
+
+        def clip(name, start, end):
+            return types.SimpleNamespace(
+                name=lambda: name, timelineIn=lambda: start, timelineOut=lambda: end,
+                parentTrack=lambda: None)
+
+        target, reference = clip("comp", 10, 20), clip("ref", 8, 25)
+        seq = types.SimpleNamespace(
+            videoTracks=lambda: [types.SimpleNamespace(name=lambda: "EditRef")] if edit_ref else [],
+            setInTime=lambda v: calls.append(("in", v)),
+            setOutTime=lambda v: calls.append(("out", v)))
+        window = types.SimpleNamespace(
+            activateWindow=lambda: calls.append("activa"), setFocus=lambda: calls.append("foco"))
+        editor = types.SimpleNamespace(
+            window=lambda: window, setSelection=lambda s: calls.append(("elige", s[0].name())))
+        ui = types.SimpleNamespace(
+            activeSequence=lambda: seq, getTimelineEditor=lambda _s: editor,
+            currentViewer=lambda: types.SimpleNamespace(setTime=lambda v: calls.append(("va", v))),
+            findMenuAction=lambda name: types.SimpleNamespace(trigger=lambda: calls.append(name)))
+        change = types.ModuleType("LGA_NKS_Shared.LGA_NKS_TimelineChange")
+        change.in_progress, change.same_sequence = (lambda: False), (lambda a, b: a is b)
+        go = function("navigate_to_pull_result", {
+            "hiero": types.SimpleNamespace(ui=ui), "debug_print": lambda *_a: None,
+            "_ensure_pull_result_sequence_active": lambda _n: True,
+            "_find_clip_for_navigation": lambda _n: (target, seq),
+            "find_editref_clip_at_position": lambda _p: reference,
+            "show_warning": lambda *a: calls.append(a),
+            "QtCore": types.SimpleNamespace(
+                QTimer=types.SimpleNamespace(singleShot=lambda _ms, call: call())),
+        })
+        with mock.patch.dict("sys.modules", {change.__name__: change}):
+            self.assertTrue(go({"sequence": seq}))
+        return calls
+
+    def test_selects_once_and_ends_on_the_same_clip(self):
+        for edit_ref, name, start, end in ((True, "ref", 8, 25), (False, "comp", 10, 20)):
+            self.assertEqual(self.navigate(edit_ref), [
+                "activa", "foco", ("elige", name), ("in", start), ("out", end), ("va", start),
+                "Zoom to Fit"])
+
+    def test_the_context_is_read_once_and_the_first_match_wins(self):
+        entered = []
+
+        @contextlib.contextmanager
+        def fixed():
+            entered.append("entra")
+            yield
+            entered.append("sale")
+
+        effect = type("Effect", (), {})
+        items = [effect(), "otro", "bueno", "bueno tambien"]
+        seq = types.SimpleNamespace(videoTracks=lambda: [
+            types.SimpleNamespace(name=lambda: "_roto_", items=lambda: ["bueno de roto"]),
+            types.SimpleNamespace(name=lambda: "_comp_", items=lambda: items)])
+        find = function("_find_clip_for_navigation", {
+            "hiero": types.SimpleNamespace(core=types.SimpleNamespace(EffectTrackItem=effect)),
+            "fixed_context": fixed, "debug_print": lambda *_a: None, "TASK_EXR_TRACKS": [],
+            "track_for_task_from_registered_tracks": lambda _t: None,
+            "_clip_matches_navigation_data": lambda item, _n: item.startswith("bueno"),
+        })
+        nav = {"sequence": seq, "track_name": "_comp_", "clip": "el de la fila"}
+        self.assertEqual(find(nav), ("bueno", seq))
+        self.assertEqual(entered, ["entra", "sale"])
+        del items[2:]
+        self.assertEqual(find(nav), ("el de la fila", seq))
+
+
+if __name__ == "__main__":
+    unittest.main()

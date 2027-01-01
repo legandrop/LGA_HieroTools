@@ -605,12 +605,14 @@ def _find_clip_for_navigation(nav_data):
         elif track.name() in TASK_EXR_TRACKS:
             tracks.append(track)
 
-    for track in tracks:
-        for item in track.items():
-            if isinstance(item, hiero.core.EffectTrackItem):
-                continue
-            if _clip_matches_navigation_data(item, nav_data):
-                return item, seq
+    # El contexto se mira una vez, no en cada nombre que se parsea.
+    with fixed_context():
+        for track in tracks:
+            for item in track.items():
+                if isinstance(item, hiero.core.EffectTrackItem):
+                    continue
+                if _clip_matches_navigation_data(item, nav_data):
+                    return item, seq
 
     clip = nav_data.get("clip")
     if clip:
@@ -711,7 +713,6 @@ def navigate_to_pull_result(nav_data):
             timeline_editor = hiero.ui.getTimelineEditor(seq)
 
         if timeline_editor:
-            timeline_editor.setSelection([target_clip])
             window = timeline_editor.window()
             if window:
                 window.activateWindow()
