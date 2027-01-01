@@ -161,17 +161,22 @@ Input -> Dot -> BI_Back -> BI_Text -> BI_Red -> (lo mismo _L y _R, solo con cost
   lugar. Un costado girado necesita sus propios Text2 porque el angulo es de
   todo el nodo; sin costados girados esos seis estan apagados.
 - **Motor TCL** (`LGA_NKS_BurnIn_Fast.tcl`, para el TCL 8.4 de Nuke): el
-  mensaje es `[lga_bi <capa> <config> <rev>]`. La primera capa que Nuke evalua
-  en un cuadro arma las nueve; las demas leen el resultado. La clave es
-  config, `bi_rev`, tabla, `[frame]`, `input/filename` e `input/frame`: en un
-  corte no puede salir el dato del cuadro anterior.
+  mensaje es `[lga_bi <capa> <config.tabla> <rev>]`. La primera capa que Nuke
+  evalua en un cuadro arma las nueve; las demas leen el resultado. La clave es
+  config, tabla, `bi_rev`, `[frame]`, `input/filename` e `input/frame`: en un
+  corte no puede salir el dato del cuadro anterior. Si falta el motor el
+  mensaje es un espacio, no un error de TCL sobre la imagen.
+- **Un dato ilegible no borra nada mas**: cada campo va aparte. Uno que no se
+  puede armar queda vacio; una comparacion que no se puede hacer, sin rojo.
+  Los saltos de linea de un valor salen como espacios.
 - **Puente** (`LGA_NKS_BurnIn_Fast.py`): `aplica()` corre cuando cambia un
-  knob, el formato, la mascara o la config. Registra en TCL la configuracion,
-  con un nombre que sale de su contenido y se guarda en `bi_pm`, y deja
-  valores literales en los Text2. Escribe solo lo que cambia.
+  knob, el formato, la mascara, la config o la tabla. Registra en TCL la
+  configuracion, con un nombre que sale de su contenido, y deja valores
+  literales en los Text2. Escribe solo lo que cambia, y para avisar a Nuke
+  hace una sola escritura: `bi_pm` («config.tabla») si cambio, y si no `bi_rev`.
 - **Fuentes**: `LGA BurnIn Text` (LGA Inter Tab mas los movimientos de pluma,
-  tres pesos) y `LGA BurnIn Back` (tapas, rellenos y barras de Band). Derivan
-  de Inter, con licencia OFL. El startup antepone `LGA_NKS_Shared/fonts` a
+  tres pesos; deriva de Inter, con licencia OFL) y `LGA BurnIn Back` (tapas,
+  rellenos y barras de Band, dibujo propio). El startup antepone `LGA_NKS_Shared/fonts` a
   `NUKE_FONT_PATH` y borra el cache de fuentes si le falta alguna. Sin las
   fuentes, o sin el `.tcl` o el `.json`, queda un `ERROR` en el log.
 - **Nuke redondea cada avance a pixeles enteros** del tamano de letra (medido
@@ -188,20 +193,36 @@ Input -> Dot -> BI_Back -> BI_Text -> BI_Red -> (lo mismo _L y _R, solo con cost
 ## Tablas del timeline
 
 Colorspace, track y TC de aPlate no viajan en la metadata del cuadro. Se leen
-de la secuencia a una tabla TCL (`Fast.tablas`, 7 ms con 340 clips), una por
-secuencia, y el dibujo solo consulta.
+de la secuencia a una tabla TCL (`Fast.tablas`, 7 ms con 340 clips) y el
+dibujo solo consulta.
 
-- **Cuando**: al activar una secuencia y despues de una edicion, un cambio de
-  version, una carga o un guardado. Los eventos seguidos se juntan en una
-  lectura 300 ms despues del ultimo; reproduciendo se espera a que pare.
+- **El nombre de la tabla sale de su contenido** y cada efecto lleva el de la
+  suya en `bi_pm`. Cambiar de timeline, guardar con otro nombre o deshacer un
+  cambio no escribe nada si el contenido es el mismo. Dos timelines, o dos
+  versiones de un proyecto (comparten los guid), no se mezclan.
+- **Cuando se lee**: al activar una secuencia por primera vez y despues de una
+  edicion, un cambio de version, una carga o un guardado. Los eventos seguidos
+  se juntan en una lectura 300 ms despues del ultimo; reproduciendo se espera
+  a que pare. Actualizar los efectos no deja pasos en Deshacer.
 - **Colorspace**: Nuke no avisa. Cada 3 s, sin reproducir, se miran solo los
   clips bajo el playhead.
 - **Respaldo**: el vigia de 500 ms de la mascara toma lo que haya quedado
   pendiente.
-- Si la tabla nueva es igual a la anterior no se vuelve a dibujar nada.
-- **Fuera de Hiero** (script exportado) no hay secuencia: colorspace y track
-  quedan vacios y el TC no se compara. El formato sale de la imagen de
-  entrada, en un `addBeforeRender`.
+- **Proyecto recien abierto**: lo que se dibujo antes de tener su
+  configuracion o su tabla queda anotado en TCL (`lga_bx`) y se dibuja de nuevo.
+
+## Fuera de Hiero (export, NukeX)
+
+Nuke Studio exporta un script con el efecto y lo renderiza en otro proceso.
+
+- **Formato**: el de la imagen de entrada. Se aplica al cargar el script, al
+  conectar la entrada y antes de cada render. Si despues cambia el formato de
+  lo que ya estaba conectado, se corrige recien al renderizar.
+- **Objetivos por proyecto** (`projects` del BurnIn.json): por `hiero/project`,
+  que el export escribe en la metadata. El tag del .hrox no viaja.
+- **Track**: por `hiero/track`, tambien del export.
+- **Colorspace** vacio y TC sin comparar: no estan en el script. El efecto
+  anterior tampoco los tenia (los pedia a `hiero.core` y `hiero.ui`).
 
 ## Archivos
 
@@ -415,10 +436,10 @@ duena (el pivote se fuerza con el formato del Read).
 |---|---|---|
 | `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_has_open_viewer`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick`, `_sync_tables`, `_tables_tick`, `_on_edit_event`, `_on_view_event`, `_on_project_closed` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Layout.py` | `import LGA_NKS_BurnIn_Layout` | `line_height` (`CAP_HEIGHT_FS`, `TEXT_DY_FS`), `parse`, `dump`, `active`, `default_state`, `fresh_arrangement`, `move_to`, `move_next_to`, `slot_of`, `visible_fields`, `stack_state`, `set_stack`, `is_default`, `compute`, `mask_inset`, `side_pivot`, `line_height` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.py` | `import LGA_NKS_BurnIn_Fast` | `aplica`, `config`, `grilla`, `registra`, `look_de`, `tablas`, `lee_tablas`, `cambio_colorspace`, `suelta_clips`, `novedades`, `asegura_tcl` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.tcl` | lo registra `asegura_tcl` | `lga_bi`, `lga_bi_calc`, `lga_bi_campo`, `lga_bi_ok`, `lga_bi_med`, `lga_bi_mv`, `lga_bi_fill`, `lga_bi_banda` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.py` | `import LGA_NKS_BurnIn_Fast` | `aplica`, `config`, `grilla`, `registra`, `look_de`, `tablas`, `tabla_de`, `clave`, `lee_tablas`, `cambio_colorspace`, `suelta_clips`, `novedades`, `asegura_tcl` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.tcl` | lo registra `asegura_tcl` | `lga_bi`, `lga_bi_calc`, `lga_bi_texto`, `lga_bi_campo`, `lga_bi_ok`, `lga_bi_med`, `lga_bi_mv`, `lga_bi_fill`, `lga_bi_banda` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_ok` (puntos rojos del panel), `get_config`, `invalidate_cache`, `_res_targets` / `_res_matches`, `_plate_tc_frames`, `layout_text`, `viewer_frame`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `setup`, `schedule_update`, `update_now`, `is_busy`, `apply`, `nudge`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_input_format`, `_before_render` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `setup`, `schedule_update`, `update_now`, `is_busy`, `apply`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_input_format`, `_apply_script`, `_on_input_change` |
 | `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Viewer_Mask.py` | `from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_Viewer_Mask` | `set_mask`, `apply_mask` (el boton 3:2; solo pone la mascara para LGA_BurnIn) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Panel.py` | `import LGA_NKS_BurnIn_Panel` | `show_panel`, `_perf_open`, `BurnInPanel`, `BurnInMap`, `TickSlider`, `Segmented`, `HieroController` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Config.py` | `import LGA_NKS_BurnIn_Config` | `resolve`, `parse_res`, `parse_res_targets`, `format_res_targets`, `parse_fps`, `load_user_file`, `save_user_file`, `list_presets`, `load_preset`, `save_preset` |

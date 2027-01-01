@@ -1,15 +1,21 @@
 # LGA_NKS_BurnIn_Fast.tcl v1.00 | Lega
 # Motor de LGA BurnIn en TCL 8.4, el de Nuke (sin lassign ni apply). Lo registra LGA_NKS_BurnIn_Fast.py, una vez por sesion.
-# Los mensajes de los Text2 son [lga_bi <capa> <id>]: la primera capa que Nuke evalua en un cuadro
+# Los mensajes de los Text2 son [lga_bi <capa> <config.tabla> <rev>]: la primera capa que Nuke evalua en un cuadro
 # arma las nueve y las demas leen el resultado. Medidas en unidades de la fuente (2048 = 1 em).
 
 proc lga_bi {lay id {rev 0}} {
     global lga_bm lga_bk
-    # Configuracion sin registrar (un proyecto recien abierto, antes del onCreate): no se guarda nada y se avisa al vigia.
-    if {![info exists ::lga_bc_${id}(fs)]} { set lga_bm(sin) 1; return " " }
-    set k "$id|$rev|$lga_bk|[frame]|[metadata input/filename]|[metadata input/frame]"
+    set k "$id|$rev|[frame]|[metadata input/filename]|[metadata input/frame]"
     if {![info exists lga_bm(k)] || $lga_bm(k) ne $k} {
-        if {[catch {lga_bi_calc $id} r]} { set lga_bm(err) $r; set r {} }
+        foreach {cfg lga_bk} [concat [split $id .] {{} {}}] break
+        # Lo que se dibuja sin su configuracion o su tabla (un proyecto recien abierto) queda anotado para dibujarlo otra vez.
+        set hay [info exists ::lga_bc_${cfg}(fs)]
+        if {!$hay || ($lga_bk ne "" && ![info exists ::lga_bt($lga_bk)])} {
+            set lga_bm(sin) 1
+            catch { set ::lga_bx($id|[expr {int($rev)}]) 1 }
+            if {!$hay} { return " " }
+        }
+        if {[catch {lga_bi_calc $cfg} r]} { set lga_bm(err) $r; set r {} }
         set lga_bm(v) $r
         set lga_bm(k) $k
         incr lga_bm(n)
@@ -103,11 +109,17 @@ proc lga_bi_codec {fn} {
 
 # Texto libre: se resuelven los [metadata ...] que haya escrito el usuario; si no es TCL valido va tal cual.
 proc lga_bi_libre {s} {
-    if {[string first "\[" $s] >= 0 && ![catch { uplevel #0 [list subst -novariables $s] } r]} { return $r }
+    if {[string first "\[" $s] >= 0 && ![catch { uplevel #0 [list subst -nobackslashes -novariables $s] } r]} { return $r }
     return $s
 }
 
-# lga_bk: tabla de la secuencia activa (lga_bcs_<k> colorspace, lga_btk_<k> tracks, lga_bp_<k> aPlate por tramos de 64).
+# Valor de un campo en un solo renglon. Un dato ausente o ilegible deja vacio ese campo y nada mas.
+proc lga_bi_texto {cv f fn} {
+    if {[catch { lga_bi_campo $cv $f $fn } v]} { set ::lga_bm(err) "$f: $v"; return "" }
+    return [string map {\r\n " " \n " " \r " "} $v]
+}
+
+# lga_bk: tabla del efecto que se esta armando (lga_bcs_<k> colorspace, lga_btk_<k> tracks, lga_bp_<k> aPlate por tramos de 64).
 proc lga_bi_campo {cv f fn} {
     upvar #0 $cv c
     global lga_bk
@@ -121,7 +133,11 @@ proc lga_bi_campo {cv f fn} {
         fps     { set v [metadata input/frame_rate]; if {$v eq ""} { return "" }; return "[format %g $v] fps" }
         track   {
             set k [metadata hiero/clip]
-            if {![info exists lga_btk($k)]} { return "" }
+            if {![info exists lga_btk($k)]} {
+                # Un script exportado no tiene tabla, pero Hiero le escribe el track en la metadata.
+                set v [metadata hiero/track]
+                return [expr {$v eq "" ? "" : "$c(lk)$v"}]
+            }
             set fr [frame]
             foreach e $lga_btk($k) { if {[lindex $e 1] <= $fr && $fr <= [lindex $e 2]} { return "$c(lk)[lindex $e 0]" } }
             return "$c(lk)[lindex $lga_btk($k) 0 0]"
@@ -184,7 +200,7 @@ proc lga_bi_calc {id} {
             foreach ln $lineas {
                 set l {}
                 foreach f $ln {
-                    if {![info exists t($f)]} { set t($f) [lga_bi_campo $cv $f $fn] }
+                    if {![info exists t($f)]} { set t($f) [lga_bi_texto $cv $f $fn] }
                     if {$t($f) ne ""} { lappend l $f }
                 }
                 if {[llength $l]} { lappend live $l }
@@ -212,7 +228,8 @@ proc lga_bi_calc {id} {
                 foreach f $l {
                     set px [expr {int(floor($x + $pad - [lindex $md($f) 0] + 0.5))}]
                     set fin [expr {$px + [lindex $md($f) 2]}]
-                    if {[lga_bi_ok $cv $f $fn]} {
+                    if {[catch { lga_bi_ok $cv $f $fn } ok]} { set ok 1 }
+                    if {$ok} {
                         append T($li) [lga_bi_mv $fs [expr {$px - ([info exists pt($li)] ? $pt($li) : 0)}]] $t($f); set pt($li) $fin
                     } else {
                         append R($li) [lga_bi_mv $fs [expr {$px - ([info exists pr($li)] ? $pr($li) : 0)}]] $t($f); set pr($li) $fin
@@ -298,4 +315,4 @@ proc lga_bi_banda {cv vivn ladoL ladoR} {
 set lga_bm(n) 0
 set lga_bm(err) ""
 set lga_bm(sin) 0
-if {![info exists lga_bk]} { set lga_bk "" }
+set lga_bk ""

@@ -213,7 +213,7 @@ Gizmo {
  addUserKnob {1 bi_custom2_text l "text" +INVISIBLE}
  bi_custom2_text ""
  addUserKnob {22 bi_open_panel l "Open Burn-in Panel" t "Abre el panel de Burn-ins" T "__import__('LGA_NKS_BurnIn_Panel').show_panel()" +STARTLINE}
- help "LGA BurnIn: un solo soft effect con la metadata del clip visible sobre paneles redondeados que abrazan al texto (Text2 con la fuente LGA Shapes, sin GPU). resolution y fps se pintan de rojo si no coinciden con el objetivo del proyecto. Open Burn-in Panel abre el editor."
+ help "LGA BurnIn: un solo soft effect con la metadata del clip visible sobre paneles redondeados que abrazan al texto (tres Text2 con fuentes propias, sin BlinkScript ni python al dibujar). resolution y fps se pintan de rojo si no coinciden con el objetivo del proyecto. Open Burn-in Panel abre el editor."
 }
  Input {
   inputs 0
@@ -239,7 +239,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 0.79
-  message "\[lga_bi 1 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 1 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -272,7 +272,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 1
-  message "\[lga_bi 0 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 0 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -306,7 +306,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 1
-  message "\[lga_bi 2 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 2 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -340,7 +340,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 0.79
-  message "\[lga_bi 4 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 4 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -374,7 +374,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 1
-  message "\[lga_bi 3 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 3 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -409,7 +409,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 1
-  message "\[lga_bi 5 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 5 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -444,7 +444,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 0.79
-  message "\[lga_bi 7 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 7 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -478,7 +478,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 1
-  message "\[lga_bi 6 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 6 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}
@@ -513,7 +513,7 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 1
-  message "\[lga_bi 8 \[value parent.bi_pm] \[value parent.bi_rev]]"
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 8 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
   old_expression_markers {{0 0}

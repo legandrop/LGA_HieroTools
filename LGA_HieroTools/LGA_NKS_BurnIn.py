@@ -85,6 +85,7 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
+import contextlib
 import os
 import sys
 import traceback
@@ -128,7 +129,7 @@ def _log(message):
 # y el viewer re-renderiza el frame actual solo (medido: frameDisplayed se
 # dispara y la imagen refleja la opacidad y la rotacion nuevas). Lo unico que
 # no ensucia el nodo es el write del blob animation_layers, y para eso esta
-# nudge() en LGA_NKS_BurnIn_Effect.
+# LGA_NKS_BurnIn_Fast.aplica().
 
 # Knobs bi_* que no cambian lo que se ve o que escribe la propia actualizacion.
 _KNOBS_DIRECTOS = ("bi_open_panel", "bi_rev", "bi_pm", "bi_font", "bi_shape_font", "bi_scale")
@@ -391,7 +392,8 @@ def _mask_tick():
 # guarda una tabla por secuencia y aca se decide cuando leerla. Una edicion
 # solo prende un timer que se reinicia con cada evento: una rafaga termina en
 # UNA lectura (7 ms en una secuencia real de 340 clips). Reproduciendo se
-# espera a que pare. Si la tabla nueva es igual a la anterior no se toca nada.
+# espera a que pare. El nombre de la tabla sale de su contenido y cada efecto
+# lleva el suyo: si nada cambio, o si solo se cambio de timeline, no se toca nada.
 # El vigia de 500 ms es el respaldo: agarra un cambio de secuencia que no haya
 # avisado, lo que quedo pendiente y el colorspace, que no tiene evento fiable.
 
@@ -402,6 +404,21 @@ _EDIT_EVENTS = (
     "kClipKnobChanged", "kAfterProjectLoad", "kAfterProjectSave",
 )
 _VIEW_EVENTS = ("kCurrentViewerChanged", "kContextChanged")
+
+
+@contextlib.contextmanager
+def _without_nuke_undo():
+    """Poner al dia los efectos no es algo que el usuario hizo: no deja pasos en Deshacer. Si otro ya lo apago, no lo toca."""
+    import nuke
+
+    if nuke.Undo.disabled():
+        yield
+        return
+    nuke.Undo.disable()
+    try:
+        yield
+    finally:
+        nuke.Undo.enable()
 
 
 def _sync_tables():
@@ -418,7 +435,7 @@ def _sync_tables():
         if seq is None or not _seq_project_open(seq):
             return False
         fmt = bi_effect._seq_format(seq)
-        key = (_seq_stable_key(seq), fmt)
+        key = (bi_fast.clave(seq), fmt)
         switched = key != _state.get("tables_key")
         reread = bool(_state.get("tables_dirty")) and not _state.get("playing")
         if not switched and not reread:
@@ -431,11 +448,12 @@ def _sync_tables():
             return False
         if reread:
             _state["tables_dirty"] = False
-        redraw = bi_fast.tablas(seq, reread)
+        table = bi_fast.tablas(seq, reread)
         _state["tables_key"] = key
         done = False
-        for node in effects:
-            done = bi_effect.update_now(node, fmt, force=redraw, what="tablas") or done
+        with _without_nuke_undo():
+            for node in effects:
+                done = bi_effect.update_now(node, fmt, force=False, what="tablas", table=table) or done
         return done
     except Exception as exc:
         _state["tables_dirty"] = False

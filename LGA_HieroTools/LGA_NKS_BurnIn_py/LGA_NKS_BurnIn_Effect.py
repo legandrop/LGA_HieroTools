@@ -12,7 +12,7 @@ ____________________________________________________________________
          escribe con Fast.aplica(). Salen apply_font, apply_layout,
          apply_rotation y apply_panel_map. El formato se busca primero en
          la secuencia activa, sin recorrer las demas, y fuera de Hiero sale
-         de la imagen de entrada, antes de cada render.
+         de la imagen de entrada, al conectarla y antes de cada render.
   v1.12: apply_panel_map() escribe el mapa de fondos (bi_pm) que leen en
          TCL los mensajes de frame, tc, res, fps, date y custom; lo llama
          apply_layout() y solo escribe si cambio.
@@ -183,62 +183,69 @@ def _timeline_format(gizmo):
 
 
 def _input_format(gizmo):
-    """Formato de la imagen que entra: el unico que hay en un render fuera de Hiero."""
+    """Formato de la imagen que entra: el unico que hay fuera de Hiero."""
     try:
         source = gizmo.input(0) or gizmo.node("Input1")
         fmt = source.format()
-        return (float(fmt.width()), float(fmt.height()))
+        w, h = float(fmt.width()), float(fmt.height())
+        return (w, h) if w > 0 and h > 0 else None
     except Exception:
         return None
 
 
-def apply(gizmo, fmt=None):
-    """Lleva los knobs del gizmo a lo que dibuja. True si cambio algo. Sin
-    formato conocido va en UHD hasta que se active su secuencia o se renderice."""
-    fmt = fmt or _timeline_format(gizmo) or (3840.0, 2160.0)
-    return bi_fast.aplica(gizmo, fmt)
+def _in_hiero():
+    try:
+        import nuke
+
+        return bool(nuke.env["studio"] or nuke.env["hiero"])
+    except Exception:
+        return False
 
 
-_render_hook = [False]
+def apply(gizmo, fmt=None, table=None, force=False):
+    """Lleva los knobs del gizmo a lo que dibuja. True si hubo que volver a dibujar. Sin formato conocido va en UHD
+    hasta que se active su secuencia o, fuera de Hiero, hasta que se conecte la entrada."""
+    fmt = fmt or _timeline_format(gizmo) or (None if _in_hiero() else _input_format(gizmo)) or (3840.0, 2160.0)
+    return bi_fast.aplica(gizmo, fmt, table, force)
 
 
-def _before_render():
-    """Antes de cada Write: los efectos de un script exportado toman el formato de su entrada. Dentro de Nuke Studio
-    no encuentra ninguno (los del timeline no estan en el node graph)."""
+_script_hooks = [False]
+
+
+def _apply_script(*_args):
+    """Los efectos de un script (un export, NukeX) toman el formato y el proyecto de su entrada: al cargarlo, antes de cada
+    render y al conectarlos. Dentro de Nuke Studio no encuentra los del timeline (no estan en el node graph)."""
     try:
         import nuke
 
         for node in nuke.allNodes("LGA_BurnIn", recurseGroups=True):
-            fmt = _input_format(node)
-            if fmt and apply(node, fmt):
-                nudge(node)
+            update_now(node, _input_format(node), force=False, what="script")
     except Exception as exc:
-        _log("ERROR antes del render: {}".format(exc))
+        _log("ERROR aplicando los efectos del script: {}".format(exc))
 
 
-def _ensure_render_hook():
-    if _render_hook[0]:
+def _on_input_change():
+    """knobChanged de Nuke: en el onCreate todavia no hay entrada."""
+    try:
+        import nuke
+
+        if nuke.thisKnob().name() == "inputChange":
+            node = nuke.thisNode()
+            update_now(node, _input_format(node), force=False, what="entrada")
+    except Exception as exc:
+        _log("ERROR al conectar la entrada: {}".format(exc))
+
+
+def _ensure_script_hooks():
+    if _script_hooks[0]:
         return
     import nuke
 
-    nuke.addBeforeRender(_before_render)
-    _render_hook[0] = True
-
-
-def nudge(gizmo):
-    """Ensucia el gizmo para que el timeline re-renderice.
-
-    Incrementa bi_rev, que esta en el mensaje de los tres Text2: la tabla de
-    la secuencia y la configuracion viven en TCL y Nuke no ve que cambiaron.
-
-    UN solo write: cada write invalida el cache del viewer y NKS vuelve a
-    renderizar los frames cacheados alrededor del playhead (medido: con los
-    tres writes de antes, mover un slider costaba ~450 ms de CPU)."""
-    try:
-        rev = float(gizmo["bi_rev"].value())
-        gizmo["bi_rev"].setValue((rev + 1.0) % 100000.0)
-    except Exception:
-        pass
+    nuke.addBeforeRender(_apply_script)
+    if not _in_hiero():
+        nuke.addOnScriptLoad(_apply_script)
+        nuke.addKnobChanged(_on_input_change, nodeClass="LGA_BurnIn")
+    _script_hooks[0] = True
 
 
 # ── Actualizacion agrupada ────────────────────────────────────────────────────
@@ -290,10 +297,11 @@ def _flush_pending():
         update_now(gizmo)
 
 
-def update_now(gizmo, fmt=None, force=True, what="actualizacion"):
-    """Aplica los knobs y ensucia el efecto con un solo write. Con force=False
-    no lo ensucia si no cambio nada. Los writes de aca no re-entran al
-    knobChanged. True si hubo que volver a dibujar."""
+def update_now(gizmo, fmt=None, force=True, what="actualizacion", table=None):
+    """Aplica los knobs y ensucia el efecto con un solo write (bi_pm o bi_rev,
+    que estan en los mensajes). Con force=False no lo ensucia si no cambio
+    nada. Los writes de aca no re-entran al knobChanged. True si hubo que
+    volver a dibujar."""
     if gizmo is None:
         return False
     import time
@@ -302,9 +310,7 @@ def update_now(gizmo, fmt=None, force=True, what="actualizacion"):
     t0 = time.perf_counter()
     redraw = False
     try:
-        redraw = apply(gizmo, fmt) or force
-        if redraw:
-            nudge(gizmo)
+        redraw = apply(gizmo, fmt, table, force)
     except Exception as exc:
         _log("ERROR en {}: {}".format(what, exc))
     finally:
@@ -377,14 +383,14 @@ def apply_mask(gizmo, aspect):
     return True
 
 
-def _ensure_tables():
-    """La secuencia activa ya tiene su tabla cuando se dibuja un efecto recien agregado."""
+def _active_table():
+    """Tabla de la secuencia activa: la de un efecto recien agregado."""
     try:
         import hiero.ui
 
-        bi_fast.tablas(hiero.ui.activeSequence(), releer=False)
+        return bi_fast.tablas(hiero.ui.activeSequence(), releer=False)
     except Exception:
-        pass  # fuera de Hiero no hay secuencia
+        return ""  # fuera de Hiero no hay secuencia
 
 
 def setup(node):
@@ -395,7 +401,7 @@ def setup(node):
         gizmo = node if _is_gizmo(node) else _gizmo_of(node)
         if gizmo is None:
             return
-        _ensure_render_hook()
+        _ensure_script_hooks()
         # Un efecto recien agregado arranca con la mascara que ya tiene el
         # viewer (el vigia del registro solo avisa cambios).
         aspect = round(viewer_mask_aspect(), 4)
@@ -405,7 +411,8 @@ def setup(node):
                 gizmo["bi_mask_aspect"].setValue(aspect)
             finally:
                 _busy[0] = was_busy
-        _ensure_tables()
-        update_now(gizmo, what="setup")
+        # Uno cargado de un proyecto conserva la suya: la activa puede ser otra.
+        new = not gizmo["bi_pm"].getText()
+        update_now(gizmo, force=False, what="setup", table=_active_table() if new else None)
     except Exception as exc:
         _log("ERROR en setup: {}".format(exc))

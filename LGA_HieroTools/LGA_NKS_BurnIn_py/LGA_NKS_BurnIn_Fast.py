@@ -23,6 +23,7 @@ import hashlib
 import json
 import math
 import os
+import re
 
 import LGA_NKS_BurnIn_Layout as bi_layout
 
@@ -37,7 +38,9 @@ LIENZOS = ("", "_L", "_R")
 # La caja del texto baja esto (en tamanos de letra) para que la linea de base caiga donde va (calibrado en el visor).
 BASE_FS = 0.2
 
-_state = {"tcl": False, "ids": set(), "tablas": {}, "clave": "", "clips": ("", []), "n": 0}
+# tablas: {secuencia: nombre de su tabla}; activa: la ultima secuencia pedida; clips: (secuencia, sus clips, colorspaces).
+_state = {"tcl": False, "tablas": {}, "activa": "", "clips": ("", [], {}), "n": 0}
+_PM = re.compile(r"[0-9a-f]{10}\.([0-9a-f]{10})")
 
 
 def _error(key, message):
@@ -191,29 +194,42 @@ def config(arr, W, H, look):
 
 
 def registra(c):
-    """Guarda la configuracion en TCL con un nombre que sale de su contenido. Devuelve (nombre, si es nueva)."""
+    """Guarda la configuracion en TCL con un nombre que sale de su contenido y lo devuelve."""
     import nuke
 
     texto = " ".join("%s %s" % kv for kv in sorted(c.items()))
-    ident = hashlib.md5(texto.encode("utf-8")).hexdigest()[:10]
-    nueva = ident not in _state["ids"]
-    if nueva:
+    ident = _nombre(texto)
+    if not _existe("::lga_bc_%s(fs)" % ident):
         # ponytail: no se borran las que ya nadie usa (~1 KB cada una, una por cambio de look).
         nuke.tcl("array set ::lga_bc_%s {%s}" % (ident, texto))
-        _state["ids"].add(ident)
-    return ident, nueva
+    return ident
+
+
+def _nombre(texto):
+    return hashlib.md5(texto.encode("utf-8")).hexdigest()[:10]
+
+
+def _existe(variable):
+    import nuke
+
+    return str(nuke.tcl("info exists " + variable)) == "1"
 
 
 # ── Tablas del timeline: colorspace y track por clip, TC de aPlate por tramo ──
 
 
 def clave(seq):
-    """Nombre de la tabla de una secuencia (guid: el objeto Python cambia en cada llamada)."""
+    """Identidad de una secuencia: su guid (el objeto Python cambia en cada llamada) y la ruta del proyecto, porque dos
+    versiones de un mismo proyecto comparten los guid."""
     try:
         base = str(seq.guid())
     except Exception:
-        base = str(id(seq))
-    return hashlib.md5(base.encode("utf-8")).hexdigest()[:10]
+        return str(id(seq))
+    try:
+        proj = seq.project()
+        return "%s|%s" % (proj.path() or proj.guid(), base)
+    except Exception:
+        return base
 
 
 def _cspace(clip):
@@ -252,52 +268,53 @@ def lee_tablas(seq):
 
 
 def tablas(seq, releer=True):
-    """Deja activa la tabla de la secuencia; con releer (o si no la habia) la rehace. True si hay que volver a dibujar."""
+    """Nombre de la tabla de la secuencia, que los efectos llevan en bi_pm; con releer (o si no la habia) la lee.
+    El nombre sale del contenido: si nada cambio es el mismo, aunque se cambie de timeline, se guarde con otro nombre o
+    se reabra el proyecto, y no hay que volver a dibujar."""
     if seq is None or not asegura_tcl():
-        return False
+        return ""
     import nuke
 
-    k = clave(seq)
-    cambio = False
-    if releer or k not in _state["tablas"]:
-        nueva, clips = lee_tablas(seq)
-        _state["clips"] = (k, clips)
-        if nueva != _state["tablas"].get(k):
-            cs, tk, pl = nueva
+    k = _state["activa"] = clave(seq)
+    vieja = _state["tablas"].get(k, "")
+    if vieja and not releer:
+        return vieja
+    datos, clips = lee_tablas(seq)
+    _state["clips"] = (k, clips, datos[0])
+    nueva = _nombre(repr(datos))
+    if nueva == vieja:
+        return nueva
+    if not _existe("::lga_bt(%s)" % nueva):
+        cs, tk, pl = datos
 
-            def arma(n, pares):
-                nuke.tcl("array unset ::%s_%s; array set ::%s_%s {%s}" % (n, k, n, k, " ".join("%s %s" % p for p in pares)))
+        def arma(n, pares):
+            nuke.tcl("array set ::%s_%s {%s}" % (n, nueva, " ".join("%s %s" % p for p in pares)))
 
-            arma("lga_bcs", ((tq(a), tq(b)) for a, b in cs.items()))
-            arma("lga_btk", ((tq(a), tl(tl([tq(n), str(i), str(o)]) for n, i, o in v)) for a, v in tk.items()))
-            arma("lga_bp", ((str(b), tl(tl(str(x) for x in e) for e in v)) for b, v in pl.items()))
-            _state["tablas"][k] = nueva
-            cambio = True
-    if k != _state["clave"]:
-        # Si algo se dibujo desde la ultima mirada pudo salir con la tabla de la otra secuencia.
-        cambio = cambio or _cuenta() != _state["n"]
-        nuke.tcl("set ::lga_bk " + k)
-        _state["clave"] = k
-    if cambio:
-        nuke.tcl("array unset ::lga_bm k")
-    return cambio
+        arma("lga_bcs", ((tq(a), tq(b)) for a, b in cs.items()))
+        arma("lga_btk", ((tq(a), tl(tl([tq(n), str(i), str(o)]) for n, i, o in v)) for a, v in tk.items()))
+        arma("lga_bp", ((str(b), tl(tl(str(x) for x in e) for e in v)) for b, v in pl.items()))
+        nuke.tcl("set ::lga_bt(%s) 1; array unset ::lga_bm k" % nueva)
+    _state["tablas"][k] = nueva
+    if vieja and vieja not in _state["tablas"].values():
+        nuke.tcl("; ".join("array unset ::%s_%s" % (n, vieja) for n in ("lga_bcs", "lga_btk", "lga_bp")) +
+                 "; array unset ::lga_bt " + vieja)
+    return nueva
 
 
 def suelta_clips():
     """Al cerrar un proyecto: no quedan clips suyos en memoria. La tabla son textos y se vuelve a leer."""
-    _state["clips"] = ("", [])
+    _state["clips"] = ("", [], {})
 
 
 def cambio_colorspace(frame):
-    """True si algun clip bajo ese frame cambio de colorspace (Nuke no avisa) o si la tabla activa no tiene sus clips
-    a mano. Mira solo los clips de ese frame."""
-    tabla = _state["tablas"].get(_state["clave"])
-    if not tabla or frame is None:
+    """True si algun clip bajo ese frame cambio de colorspace (Nuke no avisa) o si no estan a mano los clips de la
+    secuencia activa. Mira solo los clips de ese frame."""
+    if not _state["activa"] or frame is None:
         return False
-    duena, clips = _state["clips"]
-    if duena != _state["clave"]:
+    duena, clips, cs = _state["clips"]
+    if duena != _state["activa"]:
         return True
-    return any(a <= frame <= z and _cspace(src) != tabla[0].get(clip) for a, z, clip, src in clips)
+    return any(a <= frame <= z and _cspace(src) != cs.get(clip) for a, z, clip, src in clips)
 
 
 def _cuenta():
@@ -341,7 +358,7 @@ def look_de(g, W, H):
     import LGA_NKS_BurnIn_Config as bi_config
     import LGA_NKS_BurnIn_Logic as bi_logic
 
-    cfg = bi_logic.get_config(bi_logic._project_name(g, {}))
+    cfg = bi_logic.get_config(bi_logic._project_name(g))
     use_tl, sizes = bi_logic._res_targets(cfg)
     res = set(sizes) | ({(int(W), int(H))} if use_tl else set())
     return {
@@ -407,8 +424,21 @@ def _pon_giro(n, blob):
     return True
 
 
-def aplica(g, fmt):
-    """Lleva los knobs del gizmo a la configuracion TCL y a los Text2 internos. fmt: (ancho, alto). True si cambio algo."""
+def tabla_de(g):
+    """Tabla que ya nombra el efecto, o "" (recien creado o guardado con el gizmo anterior)."""
+    m = _PM.fullmatch(g["bi_pm"].getText() or "")
+    return m.group(1) if m else ""
+
+
+def _dibujo_sin(pm, rev):
+    """True si ese mensaje se dibujo cuando faltaba algo que ahora esta."""
+    tabla = pm.partition(".")[2]
+    return _existe("{::lga_bx(%s|%d)}" % (pm, rev)) and (not tabla or _existe("::lga_bt(%s)" % tabla))
+
+
+def aplica(g, fmt, tabla=None, forzar=False):
+    """Lleva los knobs del gizmo a la configuracion TCL y a los Text2 internos. fmt: (ancho, alto). tabla: la de su
+    secuencia; None deja la que tiene. True si hubo que volver a dibujar."""
     if not asegura_tcl():
         return False
     import LGA_NKS_BurnIn_Logic as bi_logic
@@ -416,14 +446,12 @@ def aplica(g, fmt):
     arr = bi_layout.active(bi_layout.parse(bi_logic.layout_text(g)))
     look = look_de(g, *fmt)
     c, geo, d = config(arr, fmt[0], fmt[1], look)
-    ident, nueva = registra(c)
-    # bi_pm era el mapa de fondos del gizmo anterior: se reusa para que un proyecto guardado con este gizmo no lleve un
-    # knob que una version vieja no conoce.
-    # Una configuracion nueva obliga a dibujar aunque el knob ya la nombre: es un proyecto recien abierto.
-    cambio = nueva
-    if g["bi_pm"].getText() != ident:
-        g["bi_pm"].setValue(ident)
-        cambio = True
+    # bi_pm ("config.tabla") era el mapa de fondos del gizmo anterior: se reusa para que un proyecto guardado con este
+    # gizmo no lleve un knob que una version vieja no conoce.
+    if tabla is None:
+        tabla = tabla_de(g)
+    pm = registra(c) + ("." + tabla if tabla else "")
+    cambio = False
     col = [float(g["bi_color"].value(i)) for i in range(4)]
     bg = [float(g["bi_bg_color"].value(i)) for i in range(3)]
     for j, suf in enumerate(LIENZOS):
@@ -454,4 +482,12 @@ def aplica(g, fmt):
                 if q["blob"]:
                     pasos.append(_pon_giro(n, q["blob"]))
             cambio = any(pasos) or cambio
-    return cambio
+    # bi_pm y bi_rev estan en los mensajes: con escribir uno alcanza para que Nuke vuelva a dibujar.
+    if g["bi_pm"].getText() != pm:
+        g["bi_pm"].setValue(pm)
+        return True
+    rev = int(g["bi_rev"].value())
+    if cambio or forzar or _dibujo_sin(pm, rev):
+        g["bi_rev"].setValue((rev + 1.0) % 100000.0)
+        return True
+    return False

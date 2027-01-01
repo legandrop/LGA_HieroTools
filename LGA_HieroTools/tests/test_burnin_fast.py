@@ -2,6 +2,7 @@
 
 La posicion de cada campo se recalcula leyendo el mensaje caracter por caracter, con el redondeo de Text2, y se compara
 con LGA_NKS_BurnIn_Layout.compute(), que es la geometria del efecto anterior."""
+import atexit
 import ctypes
 import glob
 import importlib
@@ -97,6 +98,8 @@ def gizmo(**knobs):
         color=[1.0] * 4, enable_shadows=False, shadow_distance=0.0, shadow_softness=0.0, group_animations="",
         animation_layers="{1 11 1024 778 0 0 1 1 0 0 0 0}").items()})
         for capa in ("Back", "Text", "Red") for lado in ("", "_L", "_R")}
+    g.inner["Input1"] = Node()
+    g.inner["Input1"].metadata = lambda k=None: {} if k is None else None
     for n in g.inner.values():
         n.inner = {}
     for k, v in knobs.items():
@@ -143,6 +146,11 @@ class Seq:
         return self.t
 
 
+GIZMO = (PACK / "LGA_BurnIn.gizmo").read_text(encoding="utf-8")
+# {capa: expresion del mensaje}, sin el escapado del archivo de Nuke
+MESSAGES = {int(re.search(r"lga_bi (\d)", m).group(1)): re.sub(r"\\(.)", r"\1", m)
+            for m in re.findall(r'^  message "(.*)"$', GIZMO, re.M)}
+
 META = {"hiero/clip": "PROJA_010_0010_comp_v001", "input/filename": "C:/x/PROJA_010_0010_comp_v001_1051.exr",
         "input/width": 3840, "input/height": 2160, "input/frame": 1051, "input/timecode": "01:00:00:10",
         "input/frame_rate": 24, "input/mtime": "2027-01-01 10:20:30", "exr/compressionName": "DWAA",
@@ -154,7 +162,11 @@ class Base(unittest.TestCase):
     def setUp(self):
         self.tcl = Tcl()
         fonts = [("LGA BurnIn Back", "Regular", "")] + [("LGA BurnIn Text", s, "") for s in ("Regular", "SemiBold", "Bold")]
-        self.nuke = types.SimpleNamespace(tcl=self.tcl, getFonts=lambda: self.fonts, addBeforeRender=lambda f: None)
+        self.hooks, self.nodes, self.env = {}, [], {"studio": True, "hiero": False}
+        self.nuke = types.SimpleNamespace(
+            tcl=self.tcl, getFonts=lambda: self.fonts, env=self.env, allNodes=lambda _c, recurseGroups: self.nodes,
+            addBeforeRender=lambda f: self.hooks.update(render=f), addOnScriptLoad=lambda f: self.hooks.update(load=f),
+            addKnobChanged=lambda f, nodeClass: self.hooks.update(knob=f))
         self.fonts = fonts
         names = ["LGA_NKS_BurnIn_" + m for m in MODULES]
         patch = mock.patch.dict(sys.modules, {"nuke": self.nuke})
@@ -178,7 +190,10 @@ class Base(unittest.TestCase):
         return m
 
     def message(self, g, layer):
-        return self.tcl("lga_bi %d {%s} %s" % (layer, g["bi_pm"].v, g["bi_rev"].v)) or ""
+        """Lo que escribe el Text2 de esa capa: la expresion del gizmo, evaluada por TCL."""
+        self.tcl("proc value {k} { return $::_v($k) }; array set ::_v {parent.bi_pm %s parent.bi_rev %s}" % (
+            self.fast.tq(g["bi_pm"].v), g["bi_rev"].v))
+        return self.tcl("subst {%s}" % MESSAGES[layer]) or ""
 
     def pen(self, message, style, size):
         """[(renglon, texto, x de la tinta, ancho de la tinta)] de un mensaje, como lo ubica Text2."""
@@ -226,7 +241,7 @@ class Draw(Base):
         texts = {"clip": META["hiero/clip"], "cspace": "ACES", "res": "3840x2160", "frame": "1051", "tc": "01:00:00:10",
                  "fps": "24 fps", "track": "_comp_", "date": "2027-01-01", "codec": "DWAA 60", "custom1": "Uno", "custom2": "Dos"}
         clip = Clip(META["hiero/clip"])
-        self.fast.tablas(Seq("a", Track("_comp_", Item(clip, 0, 99))))
+        table = self.fast.tablas(Seq("a", Track("_comp_", Item(clip, 0, 99))))
         cases = itertools.product([p for p, _n in L.PRESETS], (0, 1, 2), (0, 1, 2), ("Regular", "SemiBold", "Bold"),
                                   ((3840, 2160), (1920, 1080), (2048, 858)), (0.0, 1.5, 2.39))
         for preset, mode, size, weight, fmt, mask in list(cases)[::7]:
@@ -237,7 +252,7 @@ class Draw(Base):
                 L.move_to(arr, field, slot)
             g = gizmo(bi_layout=L.dump(state), bi_bg_mode=mode, bi_size=size, bi_weight=weight, bi_mask_aspect=mask,
                       bi_custom1_text="Uno", bi_custom2_text="Dos")
-            self.assertTrue(self.fast.aplica(g, fmt))
+            self.assertTrue(self.fast.aplica(g, fmt, table))
             self.meta()
             rects, fs = self.rects(g, fmt, texts)
             found = {}
@@ -265,9 +280,9 @@ class Draw(Base):
 
     def test_mismatches_go_to_the_red_layer(self):
         plate, comp = Clip("plate", tc=86400), Clip(META["hiero/clip"])
-        self.fast.tablas(Seq("a", Track("aPlate", Item(plate, 40, 99)), Track("_comp_", Item(comp, 0, 99))))
+        table = self.fast.tablas(Seq("a", Track("aPlate", Item(plate, 40, 99)), Track("_comp_", Item(comp, 0, 99))))
         g = gizmo()
-        self.fast.aplica(g, (3840, 2160))
+        self.fast.aplica(g, (3840, 2160), table)
 
         def red(frame=50, **over):
             self.meta(frame, **over)
@@ -280,6 +295,45 @@ class Draw(Base):
         self.assertEqual(red(input__timecode="01:00:00:11"), ["01:00:00:11"])
         self.assertEqual(red(30, input__timecode="01:00:00:11"), [], "sin aPlate en ese frame no compara")
         self.assertEqual(red(input__timecode=None), [])
+        self.assertEqual(red(hiero__sequence__frame_rate=30), ["24 fps"])
+        self.assertEqual(red(hiero__sequence__frame_rate=24.01), ["24 fps"])
+        # La capa roja pinta de rojo, con el nivel y la opacidad del color elegido.
+        g["bi_color"].v = [0.8, 0.7, 0.6, 1.0]
+        self.fast.aplica(g, (3840, 2160))
+        self.assertEqual(tuple(g.inner["BI_Red"]["color"].v), (0.8, 0.0, 0.0, 1.0))
+        self.assertEqual(list(g.inner["BI_Text"]["color"].v), [0.8, 0.7, 0.6, 1.0])
+
+    def test_one_bad_value_only_empties_its_field(self):
+        plate, comp = Clip("plate"), Clip(META["hiero/clip"])
+        seq = Seq("a", Track("aPlate", Item(plate, 0, 99)), Track("_comp_", Item(comp, 0, 99)))
+        g = gizmo()
+        self.fast.aplica(g, (3840, 2160), self.fast.tablas(seq))
+
+        def texts(layer, **over):
+            self.meta(**over)
+            return {t[1] for t in self.pen(self.message(g, layer), "SemiBold", 50)}
+
+        self.assertEqual(texts(2), {"01:00:00:10"}, "la tabla esta: el TC no coincide")
+        full = texts(0) | texts(2)
+        for key, field in (("input__frame_rate", "24 fps"), ("input__width", "3840x2160"), ("input__height", "3840x2160"),
+                           ("input__timecode", "01:00:00:10"), ("hiero__sequence__frame_rate", None)):
+            for bad in (None, "abc", "24/1", "1 2"):
+                with self.subTest(key, bad=bad):
+                    shown, red = texts(0, **{key: bad}), texts(2, **{key: bad})
+                    self.assertLessEqual(full - {field}, shown | red)
+                    self.assertLessEqual(red, {"01:00:00:10"})
+                    if key in ("input__frame_rate", "input__timecode"):
+                        self.assertEqual(red, set(), "ante la duda, sin rojo")
+                    self.assertTrue(self.message(g, 1).strip())
+
+    def test_exported_script_takes_the_track_from_the_metadata(self):
+        state = self.layout.default_state()
+        self.layout.move_to(self.layout.active(state), "track", "tl")
+        g = gizmo(bi_layout=self.layout.dump(state), bi_labels=True, bi_pm="0123456789.0123456789")
+        self.fast.aplica(g, (3840, 2160))
+        self.meta(hiero__track="_comp_")
+        self.assertIn("Track: _comp_", [t[1] for t in self.pen(self.message(g, 0), "SemiBold", 50)])
+        self.assertIsNone(self.tcl("set ::lga_bm(err)"))
 
     def test_python_is_not_called_while_drawing(self):
         g = gizmo()
@@ -289,7 +343,7 @@ class Draw(Base):
         self.assertNotIn("[python", code)
         self.assertNotIn("python", giz.split(" Text2 {", 1)[1])
         self.assertEqual(giz.count(" Text2 {"), 9)
-        self.assertNotIn("BlinkScript", giz)
+        self.assertNotIn("BlinkScript {", giz)
         self.assertLess(max(map(ord, code)), 0x10000)
         built = int(self.tcl("set ::lga_bm(n)"))
         self.meta()
@@ -299,7 +353,9 @@ class Draw(Base):
 
     def test_custom_text(self):
         for typed, shown in (("Lega [x] $5 {a}", "Lega [x] $5 {a}"), ("TC [metadata input/timecode]", "TC 01:00:00:10"),
-                             ("$HOME \\ \"ñ\"", "$HOME \\ \"ñ\"")):
+                             ("$HOME \\ \"ñ\"", "$HOME \\ \"ñ\""),
+                             ("C:\\new [metadata input/timecode]", "C:\\new 01:00:00:10"),
+                             ("a\nb", "a b"), ("[string repeat \"a\n\" 2]z", "a a z")):
             state = self.layout.default_state()
             self.layout.move_to(self.layout.active(state), "custom1", "tl")
             g = gizmo(bi_layout=self.layout.dump(state), bi_custom1_text=typed)
@@ -312,7 +368,13 @@ class Draw(Base):
         self.fast.aplica(g, (3840, 2160))
         self.meta()
         used = {ord(c) for c in self.message(g, 1)} - {10, 32}
-        self.assertTrue(any(0xE400 <= u < 0xE800 for u in used) and any(0xE800 <= u < 0xEC00 for u in used))
+        rows = self.message(g, 1).split("\n")
+        down, up = ([any(a <= ord(c) < a + 0x400 for c in row) for row in rows] for a in (0xE400, 0xE800))
+        self.assertTrue(up[0] and down[-1], "la barra de arriba y la de abajo llegan al borde")
+        self.assertTrue(any(down[:len(rows) // 2]) and any(up[len(rows) // 2:]))
+        wide = math.floor(8192 * 92 / 2048.0 + 0.5)
+        for row in (rows[0], rows[-1]):
+            self.assertGreaterEqual(sum(ord(c) >= 0xE400 for c in row) * wide, 3840 + 12)
         self.assertLessEqual(used, cmap(FONTS / "LGA_BurnIn_Back.ttf"))
 
 
@@ -323,56 +385,236 @@ class Changes(Base):
         before = g.writes()
         self.assertFalse(self.fast.aplica(g, (3840, 2160)))
         self.assertEqual(g.writes(), before)
+        rev = g["bi_rev"].v
         g["bi_bg_opacity"].v = 0.5
         self.assertTrue(self.fast.aplica(g, (3840, 2160)))
-        self.assertEqual(g.writes(), before + 1)
+        self.assertEqual((g.writes(), g["bi_rev"].v), (before + 2, rev + 1), "la opacidad y un solo aviso")
+        g["bi_labels"].v = True
+        self.assertTrue(self.fast.aplica(g, (3840, 2160)))
+        self.assertEqual((g.writes(), g["bi_rev"].v), (before + 3, rev + 1), "bi_pm ya avisa")
+        self.assertTrue(self.fast.aplica(g, (3840, 2160), forzar=True))
+        self.assertEqual(g["bi_rev"].v, rev + 2)
         self.assertTrue(self.fast.aplica(g, (1920, 1080)))
 
-    def test_saved_project_draws_again_when_its_config_is_registered(self):
+    def reopen(self, g):
+        """Nuke cerrado y vuelto a abrir con el efecto guardado."""
+        saved, shot = g["bi_pm"].v, g["bi_layout"].v
+        self.setUp()
+        return gizmo(bi_pm=saved, bi_layout=shot, bi_rev=g["bi_rev"].v)
+
+    def test_saved_project_is_written_again_only_if_it_was_drawn_without_its_data(self):
+        seq = Seq("a", Track("_comp_", Item(Clip(META["hiero/clip"]), 0, 99)))
+        g = gizmo()
+        self.fast.aplica(g, (3840, 2160), self.fast.tablas(seq))
+        for drawn in (False, True):
+            with self.subTest(drawn=drawn):
+                g = self.reopen(g)
+                self.fast.asegura_tcl()
+                if drawn:
+                    self.meta()
+                    self.assertEqual(self.message(g, 0).strip(), "")
+                    self.assertEqual(self.fast.novedades(), (0, True))
+                self.effect.setup(g)
+                pm, rev = g["bi_pm"].writes, g["bi_rev"].v
+                self.assertEqual(pm, 0)
+                if drawn:
+                    self.meta()
+                    self.message(g, 0)  # con configuracion y sin tabla
+                table = self.fast.tablas(seq)
+                self.fast.aplica(g, (3840, 2160), table)
+                self.assertEqual((g["bi_pm"].writes, g["bi_rev"].v - rev), (0, int(drawn)))
+                self.meta()
+                self.assertIn("ACES", self.message(g, 0))
+                self.assertFalse(self.fast.aplica(g, (3840, 2160), table))
+
+    def test_two_equal_effects_drawn_too_early_are_both_drawn_again(self):
+        seq = Seq("a", Track("_comp_", Item(Clip(META["hiero/clip"]), 0, 99)))
+        first = gizmo()
+        self.fast.aplica(first, (3840, 2160), self.fast.tablas(seq))
+        a = self.reopen(first)
+        b = gizmo(bi_pm=a["bi_pm"].v, bi_rev=a["bi_rev"].v)
+        self.fast.aplica(a, (3840, 2160)), self.fast.aplica(b, (3840, 2160))
+        self.meta()
+        self.message(a, 0)
+        table, before = self.fast.tablas(seq), (a["bi_rev"].v, b["bi_rev"].v)
+        self.fast.aplica(a, (3840, 2160), table), self.fast.aplica(b, (3840, 2160), table)
+        self.assertEqual((a["bi_rev"].v, b["bi_rev"].v), (before[0] + 1, before[1] + 1))
+
+    def test_a_project_of_the_previous_gizmo(self):
+        for old in ("2160 {} {a b} {\ue000\ue100}", "a(b) [exit] x{", "1234567890", "x.y"):
+            g = gizmo(bi_pm=old)
+            self.fast.asegura_tcl()
+            self.meta()
+            self.assertEqual(self.message(g, 0).strip(), "")
+            self.effect.setup(g)
+            self.assertRegex(g["bi_pm"].v, r"^[0-9a-f]{10}$")
+            self.meta()
+            self.assertIn("DWAA 60", self.message(g, 0))
+
+    def test_a_frame_never_shows_the_data_of_another(self):
         g = gizmo()
         self.fast.aplica(g, (3840, 2160))
-        saved = g["bi_pm"].v
-        self.fast._state["ids"].clear()
-        self.tcl("array unset ::lga_bc_" + saved)
-        self.meta()
-        self.assertEqual(self.message(g, 0).strip(), "")
-        self.assertEqual(self.fast.novedades(), (0, True))
-        self.assertTrue(self.fast.aplica(g, (3840, 2160)))
-        self.assertIn("DWAA 60", self.message(g, 0))
-        self.assertFalse(self.fast.novedades()[1])
+        m = self.meta(50)
 
-    def test_tables_follow_the_sequence(self):
+        def shown(frame, **over):  # cambia el cuadro sin vaciar lo guardado, como Nuke
+            new = dict(m, **{k.replace("__", "/"): v for k, v in over.items()})
+            self.tcl("array set ::_m {%s}; set ::_frame %d" % (
+                " ".join("%s %s" % (self.fast.tq(k), self.fast.tq(v)) for k, v in new.items()), frame))
+            return " ".join(t[1] for layer in (0, 2) for t in self.pen(self.message(g, layer), "SemiBold", 50))
+
+        for frame, one in ((50, {"input__filename": "C:/x/otro.exr"}), (50, {"input__frame": 7}), (51, {})):
+            with self.subTest(frame=frame, **one):
+                self.assertIn("01:00:00:10", shown(50))
+                self.assertIn("02:02:02:02", shown(frame, input__timecode="02:02:02:02", **one))
+
+    def test_rotated_sides_and_back_font(self):
+        state = self.layout.default_state()
+        state["preset"] = "edge"
+        g = gizmo(bi_layout=self.layout.dump(state))
+        self.fast.aplica(g, (3840, 2160))
+        for side, angle in (("_L", 90.0), ("_R", 270.0)):
+            if not g.inner["BI_Text" + side]["disable"].v:
+                for layer in ("Back", "Text", "Red"):
+                    n = g.inner["BI_" + layer + side]
+                    self.assertEqual(self.fast.blob_nums(n["animation_layers"].v)[10], angle)
+                    self.assertIn("selected: 0", n["group_animations"].v)
+        self.assertFalse(all(g.inner["BI_Text" + s]["disable"].v for s in ("_L", "_R")))
+        for name, n in g.inner.items():
+            if name != "Input1" and not n["disable"].v:
+                self.assertEqual(n["font"].v, ("LGA BurnIn Back", "Regular") if "Back" in name else ("LGA BurnIn Text", "SemiBold"))
+
+    def test_each_effect_draws_with_its_own_table(self):
         name = META["hiero/clip"]
         clip_a, clip_b = Clip(name, "ACES"), Clip(name, "Rec709")
         a, b = Seq("a", Track("_comp_", Item(clip_a, 0, 99))), Seq("b", Track("edit", Item(clip_b, 0, 99)))
         state = self.layout.default_state()
         self.layout.move_to(self.layout.active(state), "track", "tl")
-        g = gizmo(bi_layout=self.layout.dump(state))
+        ga, gb = (gizmo(bi_layout=self.layout.dump(state)) for _ in "ab")
 
-        def shown():
+        def shown(g):
             self.meta()
             texts = [t[1] for t in self.pen(self.message(g, 0), "SemiBold", 50)]
-            return [t for t in texts if t in ("ACES", "Rec709", "_comp_", "edit")]
+            return sorted(t for t in texts if t in ("ACES", "Rec709", "Linear", "_comp_", "edit"))
 
-        self.assertTrue(self.fast.tablas(a))
-        self.fast.aplica(g, (3840, 2160))
-        self.assertEqual(sorted(shown()), ["ACES", "_comp_"])
-        self.assertFalse(self.fast.tablas(a), "nada cambio")
-        self.assertTrue(self.fast.tablas(b, releer=False))
-        self.assertEqual(sorted(shown()), ["Rec709", "edit"])
-        reads = a.reads
-        self.fast.novedades()
-        self.assertFalse(self.fast.tablas(a, releer=False), "ya estaba leida y nada se dibujo en el medio")
-        self.assertEqual(a.reads, reads)
-        self.assertEqual(sorted(shown()), ["ACES", "_comp_"])
+        fmt = (3840, 2160)
+        self.fast.aplica(ga, fmt, self.fast.tablas(a))
+        self.fast.aplica(gb, fmt, self.fast.tablas(b))
+        self.assertEqual((shown(ga), shown(gb)), (["ACES", "_comp_"], ["Rec709", "edit"]))
+        # Ir y volver, habiendo dibujado, no lee ni escribe nada.
+        reads, writes = (a.reads, b.reads), (ga.writes(), gb.writes())
+        for seq, g in ((a, ga), (b, gb), (a, ga)):
+            self.assertFalse(self.fast.aplica(g, fmt, self.fast.tablas(seq, releer=False)))
+        self.assertEqual(((a.reads, b.reads), (ga.writes(), gb.writes())), (reads, writes))
+        # Un cambio en A no toca a B, y deshacerlo vuelve al mismo nombre.
+        before = ga["bi_pm"].v
         self.fast.tablas(a)
         self.assertFalse(self.fast.cambio_colorspace(50))
         clip_a.cs = "Linear"
         self.assertFalse(self.fast.cambio_colorspace(150), "ese clip no esta bajo el playhead")
         self.assertTrue(self.fast.cambio_colorspace(50))
-        self.assertTrue(self.fast.tablas(a))
+        self.assertTrue(self.fast.aplica(ga, fmt, self.fast.tablas(a)))
+        self.assertEqual((shown(ga), shown(gb)), (["Linear", "_comp_"], ["Rec709", "edit"]))
+        self.assertEqual(self.tcl("array size ::lga_bt"), "2", "la tabla vieja no queda en memoria")
+        clip_a.cs = "ACES"
+        self.fast.aplica(ga, fmt, self.fast.tablas(a))
+        self.assertEqual((ga["bi_pm"].v, shown(ga)), (before, ["ACES", "_comp_"]))
         self.fast.suelta_clips()
         self.assertEqual(self.fast._state["clips"][1], [])
+        self.assertTrue(self.fast.cambio_colorspace(50), "vuelve a leer")
+
+    def test_a_new_effect_is_born_with_the_active_table_and_a_loaded_one_keeps_its_own(self):
+        ui = types.SimpleNamespace(activeSequence=lambda: seq)
+        seq = Seq("a", Track("_comp_", Item(Clip(META["hiero/clip"]), 0, 99)))
+        seq.format = lambda: types.SimpleNamespace(width=lambda: 3840, height=lambda: 2160)
+        with mock.patch.dict(sys.modules, {"hiero": types.SimpleNamespace(ui=ui), "hiero.ui": ui}):
+            new, loaded = gizmo(), gizmo(bi_pm="0123456789.abcdef0123")
+            self.effect.setup(new)
+            self.effect.setup(loaded)
+        self.assertEqual(self.fast.tabla_de(new), self.fast.tablas(seq))
+        self.assertEqual(self.fast.tabla_de(loaded), "abcdef0123")
+        self.meta()
+        self.assertIn("ACES", self.message(new, 0))
+
+    def test_two_versions_of_a_project_and_save_as(self):
+        def seq(path, cs):
+            s = Seq("mismo guid", Track("t", Item(Clip(META["hiero/clip"], cs), 0, 99)))
+            s.project = lambda: types.SimpleNamespace(path=lambda: s.path, guid=lambda: "g")
+            s.path = path
+            return s
+
+        a, b = seq("C:/a_v1.hrox", "ACES"), seq("C:/a_v2.hrox", "Rec709")
+        self.assertNotEqual(self.fast.tablas(a), self.fast.tablas(b, releer=False))
+        for path in ("C:/a_v3.hrox", ""):
+            with self.subTest(path or "sin guardar"):
+                g = gizmo()
+                self.fast.aplica(g, (3840, 2160), self.fast.tablas(a))
+                writes, a.path = g.writes(), path
+                self.assertFalse(self.fast.aplica(g, (3840, 2160), self.fast.tablas(a)))
+                self.assertEqual(g.writes(), writes, "guardar con otro nombre no ensucia el proyecto")
+
+
+class Outside(Base):
+    """NukeX o el proceso que renderiza un export: sin hiero, el formato y el proyecto salen de la entrada."""
+
+    def setUp(self):
+        super().setUp()
+        self.env["studio"] = False
+        self.g = gizmo()
+        self.source = None
+        self.g.input = lambda _i: self.source
+        self.g.inner["Input1"].metadata = lambda k=None: META if k is None else dict(
+            META, **{"hiero/project": "SHOW_v001" if self.source else ""}).get(k)
+        self.nodes.append(self.g)
+        self.nuke.thisNode = lambda: self.g
+
+    def connect(self, w, h):
+        self.source = types.SimpleNamespace(format=lambda: types.SimpleNamespace(width=lambda: w, height=lambda: h))
+
+    def width(self):
+        return self.g.inner["BI_Text"]["box"].v[2] / 3
+
+    def test_the_input_format_arrives_by_every_way(self):
+        self.effect.setup(self.g)
+        self.assertEqual(self.width(), 3840)
+        self.connect(1920, 1080)
+        self.nuke.thisKnob = lambda: types.SimpleNamespace(name=lambda: "selected")
+        self.hooks["knob"]()
+        self.assertEqual(self.width(), 3840)
+        self.nuke.thisKnob = lambda: types.SimpleNamespace(name=lambda: "inputChange")
+        self.hooks["knob"]()
+        self.assertEqual(self.width(), 1920)
+        self.connect(2048, 858)
+        self.hooks["load"]()
+        self.assertEqual(self.width(), 2048)
+        self.connect(1280, 720)
+        self.hooks["render"]()
+        self.assertEqual(self.width(), 1280)
+        writes = self.g.writes()
+        self.hooks["render"]()
+        self.assertEqual(self.g.writes(), writes)
+        self.assertEqual([m for m in self.log if "ERROR" in m], [])
+        pasted = gizmo()
+        pasted.input = lambda _i: self.source
+        self.effect.setup(pasted)
+        self.assertEqual(pasted.inner["BI_Text"]["box"].v[2] / 3, 1280, "ya conectado al crearse")
+        writes = pasted.writes()
+        self.effect.setup(pasted)
+        self.assertEqual(pasted.writes(), writes)
+
+    def test_inside_hiero_the_input_is_not_used(self):
+        self.env["studio"] = True
+        self.connect(640, 480)
+        self.effect.setup(self.g)
+        self.assertEqual((self.width(), sorted(self.hooks)), (3840, ["render"]))
+
+    def test_project_targets(self):
+        data = {"projects": {"SHOW": {"res_target": "1920x1080", "fps_target": 25}}}
+        self.logic.get_config = lambda name: self.config.resolve(data, name, None)[0]
+        self.effect.setup(self.g)
+        self.connect(3840, 2160)
+        self.hooks["render"]()
+        self.meta()
+        self.assertEqual(sorted(t[1] for t in self.pen(self.message(self.g, 2), "SemiBold", 50)), ["24 fps", "3840x2160"])
 
 
 class Missing(Base):
@@ -394,11 +636,12 @@ class Missing(Base):
                 self.assertFalse(self.fast.tablas(Seq("a")))
                 self.assertEqual(len(self.errors()), 1, self.errors())
                 self.assertIn("no se va a dibujar", self.errors()[0])
+                self.assertEqual(self.message(gizmo(bi_pm="0123456789"), 0).strip(), "", "nada de errores sobre la imagen")
 
     def test_engine_error_is_logged(self):
         g = gizmo()
         self.fast.aplica(g, (3840, 2160))
-        self.tcl("unset ::lga_bc_%s(pad)" % g["bi_pm"].v)
+        self.tcl("unset ::lga_bc_%s(pad)" % g["bi_pm"].v.split(".")[0])
         self.meta()
         self.message(g, 0)
         self.fast.novedades()
@@ -459,4 +702,7 @@ class Fonts(unittest.TestCase):
 
 
 if __name__ == "__main__":
+    if not DLLS:
+        atexit.register(print, "SALTEADAS: las pruebas del motor necesitan el tcl84.dll de un Nuke instalado. El OK de "
+                        "arriba NO las incluye.", file=sys.stderr)
     unittest.main()

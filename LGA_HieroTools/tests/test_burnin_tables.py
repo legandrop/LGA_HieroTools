@@ -47,7 +47,7 @@ class Timer:
 class Seq:
     def __init__(self, guid, effects=1, size=(3840, 2160)):
         self.g, self.size = guid, size
-        self.effects = [types.SimpleNamespace(Class=lambda: "LGA_BurnIn") for _ in range(effects)]
+        self.effects = [types.SimpleNamespace(Class=lambda: "LGA_BurnIn", seen=None) for _ in range(effects)]
 
     guid = lambda self: self.g
 
@@ -72,18 +72,22 @@ class Tables(unittest.TestCase):
         self.viewer = Viewer()
 
         def tablas(seq, releer=True):
-            new = self.content.get(seq.g, 0)
-            if not releer and seq.g in self.known:
-                return False
-            self.reads.append(seq.g)
-            changed = self.known.get(seq.g) != new
-            self.known[seq.g] = new
+            if releer or seq.g not in self.known:
+                self.reads.append(seq.g)
+                self.known[seq.g] = "%s%s" % (seq.g, self.content.get(seq.g, 0))
+            return self.known[seq.g]
+
+        def update_now(node, fmt=None, force=True, what="", table=None):
+            self.undo_was_off.append(self.undo["off"])
+            changed = force or node.seen != (fmt, table)
+            node.seen = (fmt, table)
+            if changed:
+                self.updates.append((node, fmt))
             return changed
 
-        def update_now(node, fmt=None, force=True, what=""):
-            if force:
-                self.updates.append((node, fmt))
-            return force
+        self.undo, self.undo_was_off = {"off": False}, []
+        undo = types.SimpleNamespace(disabled=lambda: self.undo["off"], disable=lambda: self.undo.update(off=True),
+                                     enable=lambda: self.undo.update(off=False))
 
         ui = types.SimpleNamespace(activeSequence=lambda: self.seq,
                                    mainWindow=lambda: types.SimpleNamespace(updatesEnabled=lambda: not self.frozen))
@@ -92,7 +96,7 @@ class Tables(unittest.TestCase):
             "LGA_NKS_Shared": types.ModuleType("LGA_NKS_Shared"),
             "LGA_NKS_Shared.LGA_QtAdapter_HieroTools": types.SimpleNamespace(QtCore=types.SimpleNamespace(QTimer=Timer)),
             "LGA_NKS_BurnIn_Effect": types.SimpleNamespace(update_now=update_now, _seq_format=lambda s: s.size),
-            "LGA_NKS_BurnIn_Fast": types.SimpleNamespace(tablas=tablas, cambio_colorspace=lambda f: self.color,
+            "LGA_NKS_BurnIn_Fast": types.SimpleNamespace(tablas=tablas, clave=lambda s: s.g, cambio_colorspace=lambda f: self.color,
                                                          suelta_clips=lambda: self.reads.append("suelta")),
             "LGA_NKS_BurnIn_Logic": types.SimpleNamespace(_log=self.fail),
         }
@@ -103,6 +107,10 @@ class Tables(unittest.TestCase):
         self.m = importlib.util.module_from_spec(spec)
         with mock.patch("builtins.print"), mock.patch("traceback.print_exc"):
             spec.loader.exec_module(self.m)  # sin nuke el registro no llega a correr
+        # El nuke falso entra recien ahora, para que el registro no corra al importar.
+        late = mock.patch.dict(sys.modules, {"nuke": types.SimpleNamespace(Undo=undo)})
+        late.start()
+        self.addCleanup(late.stop)
         self.m._seq_project_open = lambda seq: True
         self.m._state.clear()
 
@@ -204,6 +212,41 @@ class Tables(unittest.TestCase):
         Timer.advance(1000)
         self.assertEqual((self.reads, self.updates), (["suelta", "a"], []))
 
+
+    def test_going_back_and_forth_reads_and_writes_nothing(self):
+        a, b = self.seq, Seq("b")
+        for seq in (a, b):
+            self.seq = seq
+            self.settle()
+        for seq in (a, b, a, b):
+            self.seq = seq
+            self.m._on_view_event()
+            Timer.advance(1000)
+        self.assertEqual((self.reads, self.updates), ([], []))
+
+    def test_updates_leave_no_undo_steps(self):
+        self.settle()
+        self.assertEqual((set(self.undo_was_off), self.undo["off"]), ({True}, False))
+        self.undo["off"] = True  # otro lo tenia apagado: queda apagado
+        self.content["a"] = 1
+        self.edit()
+        Timer.advance(1000)
+        self.assertTrue(self.undo["off"])
+        self.undo["off"] = False
+        sys.modules["LGA_NKS_BurnIn_Logic"]._log = lambda _m: None
+        sys.modules["LGA_NKS_BurnIn_Effect"].update_now = mock.Mock(side_effect=ValueError)
+        self.edit()
+        Timer.advance(1000)
+        self.assertFalse(self.undo["off"])
+
+    def test_every_event_reaches_its_handler(self):
+        seen = {}
+        self.m._register_table_events(types.SimpleNamespace(registerInterest=lambda n, f: seen.setdefault(n, f.__name__)))
+        edits = ("kSequenceEdited", "kSequenceFormatChanged", "kVersionChanged", "kClipKnobChanged", "kAfterProjectLoad",
+                 "kAfterProjectSave")
+        want = dict({e: "_on_edit_event" for e in edits}, kCurrentViewerChanged="_on_view_event",
+                    kContextChanged="_on_view_event", kAfterProjectClose="_on_project_closed")
+        self.assertEqual(seen, want)
 
 if __name__ == "__main__":
     unittest.main()
