@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Push v4.35 | Lega
+  LGA_NKS_Flow_Push v4.36 | Lega
 
   Envia a flow nuevos estados de las tasks comps.
   En algunos estados permite enviar un mensaje a la version
@@ -12,6 +12,7 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v4.36: La pausa del recolector es la de LGA_NKS_GcPause, compartida con Create v000.
   v4.35: Si el chequeo previo no contesta en 30 s, suelta el boton, avisa y descarta
          la respuesta tardia. Despues del click no guarda clips de Hiero, solo su
          guid(). Si se frena a mitad de varios clips, dice cuales salieron y cuales no.
@@ -265,6 +266,7 @@ from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
     write_blocker,
 )
 from LGA_NKS_Shared.LGA_NKS_ShotSync_DualWrite import enqueue_dual_write
+from LGA_NKS_Shared.LGA_NKS_GcPause import pause_gc
 from LGA_NKS_Shared.LGA_NKS_TimelineChange import MAX_WAIT_S, in_progress, window_frozen
 from LGA_NKS_Shared.LGA_NKS_Flow_Status_Config import (
     get_status_translation,
@@ -3758,6 +3760,7 @@ class PushPreflight(QObject):
         self.targets, self.on_wait, self.resume, self.on_end = targets, on_wait, resume, on_end
         self.watch = CloseWatch()
         self.thread = None
+        self._resume_gc = lambda: None
         self.checked.connect(self._on_checked, Qt.QueuedConnection)
 
     def start(self):
@@ -3768,10 +3771,7 @@ class PushPreflight(QObject):
             name=_CHECK_THREAD,
             daemon=True,
         )
-        # Python junta basura en el hilo que justo pide memoria: si es este, destruye
-        # ahi objetos de la interfaz, y eso puede cerrar Nuke Studio.
-        self.thread.paused_gc = gc.isenabled()
-        gc.disable()
+        self._resume_gc = pause_gc()
         try:
             self.on_wait(True)
             self.watch.start()
@@ -3850,20 +3850,6 @@ class PushPreflight(QObject):
             QtCore.QTimer.singleShot(_GC_MS, lambda: self._collect_while_checking())
         else:
             self._resume_gc()
-
-    def _resume_gc(self):
-        """El recolector vuelve, salvo que quede otro hilo de Push vivo: ahi lo devuelve ese."""
-        if not self.thread.paused_gc:
-            return
-        self.thread.paused_gc = False
-        others = [
-            thread for thread in threading.enumerate()
-            if thread.name == _CHECK_THREAD and thread is not self.thread
-        ]
-        for thread in others:
-            thread.paused_gc = True
-        if not others:
-            gc.enable()
 
 
 def _show_preflight_error(backend, error_text):

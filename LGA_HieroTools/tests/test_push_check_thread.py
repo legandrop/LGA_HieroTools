@@ -84,6 +84,8 @@ class PushCheckTest(unittest.TestCase):
         self.main = threading.get_ident()
         self.events, QueuedSignal.later = [], self.later
         self.addCleanup(gc.enable)
+        # Una prueba que termina con el hilo en espera no le deja su pausa a la que sigue.
+        self.addCleanup(push.pause_gc.__globals__["_holds"].clear)
         self.answer = threading.Event()  # el CLI contesta cuando la prueba lo dice
         self.checks, self.asked_in, self.writes, self.waits = [], [], [], []
         self.warnings, self.errors, self.notes, self.pushed = [], [], [], []
@@ -861,6 +863,8 @@ events = types.SimpleNamespace(registerInterest=lambda *a: None, unregisterInter
 window = types.SimpleNamespace(isVisible=lambda: True)
 hiero = types.SimpleNamespace(core=types.SimpleNamespace(events=events),
                               ui=types.SimpleNamespace(mainWindow=lambda: window))
+sys.path.insert(0, sys.argv[3])
+from LGA_NKS_Shared.LGA_NKS_GcPause import pause_gc
 def load(path, names, **space):
     tree = ast.parse(open(path, encoding="utf-8-sig").read())
     body = [n for n in tree.body if getattr(n, "name", "") in names]
@@ -874,7 +878,7 @@ def resume(*_result):
     where.append((threading.get_ident() == main, gc.isenabled()))
 push = load(script, {"PushPreflight", "_check_in_thread", "_run_when_free", "_when_free", "CloseWatch",
                      "_nuke_is_busy", "_host_gone", "_warn_when_free"},
-            hiero=hiero, QtCore=QtCore, QtWidgets=QtWidgets, MAX_WAIT_S=30, _RETRY_MS=50, gc=gc, time=time,
+            pause_gc=pause_gc, hiero=hiero, QtCore=QtCore, QtWidgets=QtWidgets, MAX_WAIT_S=30, _RETRY_MS=50, gc=gc, time=time,
             threading=threading, in_progress=lambda: False, window_frozen=lambda: False,
             CHECK_LIMIT_SEC=30, _CHECK_THREAD="LGA_PushPreflight", FREE="free", TOO_LONG="too_long", CLOSING="closing",
             QObject=QtCore.QObject, Signal=QtCore.Signal, Slot=QtCore.Slot, Qt=QtCore.Qt,
@@ -891,7 +895,8 @@ print(where, push["_preflight"])
 @unittest.skipUnless(NUKE.is_dir(), "sin Nuke 15.1v6")
 class RealQtTest(unittest.TestCase):
     def test_el_push_sigue_en_el_hilo_principal(self):
-        done = subprocess.run([sys.executable, "-B", "-c", CHILD, str(NUKE), str(SCRIPT)],
+        done = subprocess.run([sys.executable, "-B", "-c", CHILD, str(NUKE), str(SCRIPT),
+                               str(flows.REV_DIR.parent)],
                               capture_output=True, text=True, timeout=60)
         self.assertEqual(done.stdout.strip(), "[(False, False), (True, True)] None", done.stderr)
 
