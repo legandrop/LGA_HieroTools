@@ -110,6 +110,7 @@ ____________________________________________________________________
 
 import hiero.core
 import hiero.ui
+import itertools
 import os
 import re
 import json
@@ -1996,6 +1997,11 @@ WINDOW_MIN_HEIGHT = 120
 # Margen que se le deja a la pantalla (barra de titulo y bordes) cuando el
 # monitor es mas bajo que el tope.
 WINDOW_SCREEN_MARGIN = 60
+# Lo menos que ocupa una version (header, descripcion y margenes). Con esto se
+# sabe cuantas hacen falta para llenar la ventana; el resto entra despues.
+VERSION_MIN_HEIGHT = 140
+# Cuanto se arma por vuelta de lo que queda debajo del borde, en segundos.
+PENDING_WIDGETS_SLICE = 0.012
 
 
 def _host_screen_geometry():
@@ -2041,6 +2047,8 @@ class GUIWindow(QWidget):
         # no por turno: una imagen que llega tarde nunca cae en otro shot.
         self._waiting_thumbnails = {}
         self._thumbnail_turn = 0
+        # Lo que falta armar del shot a la vista (ver _add_pending_widgets).
+        self._pending_widgets = None
         self.initUI()
 
     def initUI(self):
@@ -2162,6 +2170,8 @@ class GUIWindow(QWidget):
     def _schedule_fit(self):
         if not self._auto_fit or self._fit_pending or not self.isVisible():
             return
+        if self._pending_widgets is not None:
+            return  # ya esta en el tope; se ajusta al entrar lo ultimo
         self._fit_pending = True
         QtCore.QTimer.singleShot(0, self._fit_height)
 
@@ -2362,6 +2372,7 @@ class GUIWindow(QWidget):
         self._assignment_spans = []
         self._thumbnail_widgets_by_note = {}
         self._waiting_thumbnails = {}
+        self._pending_widgets = None
         self.hiero_ops = None
         if globals().get("window") is self:
             globals()["window"] = None
@@ -3001,12 +3012,46 @@ class GUIWindow(QWidget):
             "Could not refresh attachments.",
         )
 
+    def _result_widgets(self, results):
+        """Las secciones de los resultados, en orden. Cada una se arma al pedirla."""
+        for result in results:
+            yield self.create_task_description_widget(
+                result.get("description", ""),
+                result.get("responsible_assignees", []), result.get("viewers", []),
+                result.get('access_groups', []), result.get('unknown_assignees', []),
+            )
+            for version in result.get("versions", []):
+                yield self.create_version_widget(version)
+
+    def _add_pending_widgets(self, pending):
+        """Agrega de a poco lo que quedo debajo del borde de la ventana."""
+        if (
+            not _is_widget_alive(self)
+            or getattr(self, "_closing", False)
+            or pending is not self._pending_widgets
+        ):
+            return  # se cerro, o ya se pidio otro shot
+        limit = time.perf_counter() + PENDING_WIDGETS_SLICE
+        for widget in pending:
+            self.scroll_layout.addWidget(widget)
+            if time.perf_counter() > limit:
+                break
+        else:
+            self._pending_widgets = None
+        self._update_wrapping_widths()
+        self._load_waiting_thumbnails()
+        if self._pending_widgets is not None:
+            QtCore.QTimer.singleShot(0, lambda: self._add_pending_widgets(pending))
+        else:
+            self._schedule_fit()
+
     def display_results(self, results):
         """Muestra los resultados recopilados en el scroll area."""
         debug_print("Displaying results...")
 
         # Limpiar contenido anterior
         self._cancel_thumbnails()
+        self._pending_widgets = None
         for i in reversed(range(self.scroll_layout.count())):
             child = self.scroll_layout.itemAt(i).widget()
             if child:
@@ -3041,15 +3086,15 @@ class GUIWindow(QWidget):
         if history_band:
             self.scroll_layout.addWidget(history_band)
 
-        for result in results:
-            debug_print(f"Processing result: {result}")
-            self.scroll_layout.addWidget(
-                self.create_task_description_widget(result.get("description", ""),
-                    result.get("responsible_assignees", []), result.get("viewers", []),
-                    result.get('access_groups',[]),result.get('unknown_assignees',[]))
-            )
-            for version in result.get("versions", []):
-                self.scroll_layout.addWidget(self.create_version_widget(version))
+        # Primero lo que llena la ventana, para que el texto salga enseguida. Lo que
+        # queda debajo del borde entra por partes, sin trabar.
+        visible = max(WINDOW_MAX_AUTO_HEIGHT, self.height()) // VERSION_MIN_HEIGHT + 2
+        total = sum(1 + len(result.get("versions", [])) for result in results)
+        pending = self._result_widgets(results)
+        for widget in itertools.islice(pending, visible):
+            self.scroll_layout.addWidget(widget)
+        if total > visible:
+            self._pending_widgets = pending
 
         # setWindowFlags puede recrear la ventana: el titulo va despues.
         self.setWindowFlags(self.windowFlags() | Qt.Window)
@@ -3059,6 +3104,8 @@ class GUIWindow(QWidget):
         )
         self._open_fitted()
         self._load_waiting_thumbnails()
+        if self._pending_widgets is not None:
+            QtCore.QTimer.singleShot(0, lambda: self._add_pending_widgets(pending))
         debug_print("Results displayed successfully.")
 
 
