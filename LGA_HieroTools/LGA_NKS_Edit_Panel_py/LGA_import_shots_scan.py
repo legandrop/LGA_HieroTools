@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_import_shots_scan v1.00 | Lega
+  LGA_import_shots_scan v1.01 | Lega
 
   Lee la metadata de los EXR y MOV de Import Shots con oiiotool y
   ffprobe. Solo disco y procesos: sin hiero, nuke ni Qt, porque corre en
@@ -12,6 +12,8 @@ ____________________________________________________________________
   lo leido antes, ese se lee aparte y el resto sigue junto. Si la salida
   no se puede repartir archivo por archivo sin dudas, se leen de a uno.
 
+  v1.01: La resolucion, los canales y la compresion ya no salen del nombre
+         de la carpeta ("2048x858", "Compression Tests").
   v1.00: Version inicial, con los lectores que estaban en LGA_import_shots.
 ____________________________________________________________________
 """
@@ -54,15 +56,18 @@ def parse_exr_info(out):
         channels = int(m.group(3))
         bitdepth = m.group(4)
     else:
-        m = re.search(r"(\d+)\s*x\s*(\d+)", out)
+        # Despues de ":": el error de un ilegible trae la ruta, y una carpeta
+        # "2048x858" no es la resolucion.
+        m = re.search(r":\s+(\d+)\s*x\s*(\d+)", out)
         if m:
             w, h = int(m.group(1)), int(m.group(2))
-        m = re.search(r"(\d+)\s*channel", out)
-        if m:
-            channels = int(m.group(1))
-        m = re.search(r"channel,\s*(\w+)", out)
-        if m:
-            bitdepth = m.group(1)
+            rest = out[m.end():]
+            m = re.search(r"(\d+)\s*channel", rest)
+            if m:
+                channels = int(m.group(1))
+            m = re.search(r"channel,\s*(\w+)", rest)
+            if m:
+                bitdepth = m.group(1)
     # 'framesPerSecond: 24/1'  o  'framesPerSecond: 24'
     m = re.search(r'[Ff]rames[Pp]er[Ss]econd[:\s]+"?(\d+)/(\d+)"?', out)
     if m:
@@ -77,7 +82,8 @@ def parse_exr_info(out):
             except Exception:
                 pass
     # '    compression: "zip"'  o  '    compression: dwaa'
-    m = re.search(r'compression[:\s]+"?([A-Za-z0-9_]+)"?', out, re.IGNORECASE)
+    # Al principio de su linea: "Compression Tests" puede ser una carpeta.
+    m = re.search(r'^\s+compression[:\s]+"?([A-Za-z0-9_]+)"?', out, re.IGNORECASE | re.MULTILINE)
     if m:
         comp = m.group(1)
     # '    PixelAspectRatio: 1'  o  '    PixelAspectRatio: 2'

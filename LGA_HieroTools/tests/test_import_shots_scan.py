@@ -277,6 +277,21 @@ class RealMediaTest(unittest.TestCase):
         reader.preload(exrs, [])
         self.assertEqual([reader.read_exr(p)[0] for p in exrs], [64, None, 96])
 
+    def test_ilegible_en_una_carpeta_con_nombre_de_resolucion(self):
+        folder = self.tmp / "Compression Tests 3 channel, raro 2048 x 858_78x52"
+        folder.mkdir()
+        (folder / "roto.exr").write_bytes(b"esto no es un exr")
+        (folder / "sano.exr").write_bytes(self.exrs[0])
+        paths = [str(folder / n) for n in ("roto.exr", "falta.exr", "sano.exr")]
+        reader = _reader()
+        reader.preload(paths, [])
+        self.assertEqual([reader._cache[p] for p in paths[:2]], [scan_mod.NO_EXR] * 2)
+        seed = str(self.tmp / "seed0.exr")
+        reader.preload([seed], [])
+        self.assertEqual(reader._cache[paths[2]], reader._cache[seed])
+        # Sin los canales en la misma linea, la resolucion se sigue leyendo.
+        self.assertEqual(scan_mod.parse_exr_info("C:/a/b.exr :  1920 x 1080\n")[:2], (1920, 1080))
+
     def test_ilegibles_primero_en_el_medio_y_ultimos(self):
         good = self.exrs[0]
         bad = {"falta": None, "cero": b"", "cabecera": good[:60],

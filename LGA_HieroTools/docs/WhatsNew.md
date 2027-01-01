@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] `Import Shot` ya no muestra una resolución inventada para un EXR ilegible cuando la carpeta tiene una en el nombre, como `2048x858`.
 - [improved] `Thumbnail`, `Slate Frame` y `Create Shot` capturan hasta medio segundo más rápido cuando el track `BurnIn` está prendido.
 - [fixed] `Thumbnail`, `Slate Frame` y `Create Shot` capturan el cuadro del playhead aunque estés reproduciendo. Antes la imagen podía ser de otro plano.
 - [improved] `Create EXR v000` ya no congela Nuke Studio mientras escribe los EXR: el botón muestra `Creating...` y los clips aparecen cuando están todos.
