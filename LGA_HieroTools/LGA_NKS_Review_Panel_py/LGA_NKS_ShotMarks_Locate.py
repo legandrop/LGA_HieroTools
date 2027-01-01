@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Locate v1.08 | Lega
+  LGA_NKS_ShotMarks_Locate v1.09 | Lega
 
   Shot Marks sin columna de timecode: ubica el thumbnail de cada fila
   de la planilla en el video del timeline y deja revisar los dudosos
@@ -31,6 +31,12 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Locate.log.
 
+  v1.09: Al cambiar de fila el cuadro del visor ya no espera a los de la
+         tira, que van de a pocos hasta que llega. Lo que no arranco de una fila
+         abandonada, o de la ventana cerrada, ya no se decodifica. Un
+         cuadro de la tira que falla se vuelve a pedir al volver a la fila,
+         y uno del visor pedido para la fila anterior se descarta. Lo que
+         termina con la ventana cerrada se ignora: daba un error de Qt.
   v1.08: live_top_level_widgets() en vez de topLevelWidgets() (LGA_QtAdapter
          v1.02).
   v1.07: Las decisiones se guardan por corte (store_decision): revisar
@@ -115,6 +121,12 @@ STRIP_TILE_MIN_W = 112
 STRIP_SPACING = 6
 STRIP_DECODE_W = 300
 STRIP_LIMIT = 24
+# Cuantos cuadros de la tira se decodifican a la vez mientras falta el del
+# visor, cuanto dura esa espera como mucho, y cuando se da por colgado un
+# ffmpeg de la tira.
+STRIP_WAIT_WORKERS = 4
+STRIP_WAIT_MS = 600
+STRIP_TIMEOUT = 60
 # Dato, no estilo: cada vecina y la fila elegida se reconocen por su color,
 # en el borde del cuadro y en su rotulo.
 STRIP_COLORS = {"prev": Color.INFO, "next": Color.PATH_FIELD, "current": Color.WARNING_TEXT}
@@ -441,6 +453,8 @@ class LocateWindow(QtWidgets.QWidget):
         self._mode = "side"
         self._viewer = None
         self._signals = None
+        # Lo que termina en otro hilo puede llegar con la ventana ya destruida.
+        self._closed = False
         self._frame_timer = QtCore.QTimer(self)
         self._frame_timer.setSingleShot(True)
         self._frame_timer.setInterval(90)
@@ -454,7 +468,16 @@ class LocateWindow(QtWidgets.QWidget):
         # cuadro (no se vuelven a pedir) y los cuadros de la tira mostrada.
         self._strip_cache = {}
         self._strip_tiles = []
+        # _strip_queue: lo que falta pedir de la fila elegida; cambiar de fila
+        # la reemplaza. _strip_pending: lo que ya se esta decodificando.
+        self._strip_queue = []
         self._strip_pending = set()
+        # Mientras corre falta el cuadro del visor, y la tira va de a menos
+        # para no frenarlo. Es un tope: reproduciendo, puede no llegar.
+        self._strip_hold = QtCore.QTimer(self)
+        self._strip_hold.setSingleShot(True)
+        self._strip_hold.setInterval(STRIP_WAIT_MS)
+        self._strip_hold.timeout.connect(self._decode_strip)
         self._strip_signals = _Signals()
         self._strip_signals.done.connect(self._strip_ready)
         self._build()
@@ -723,6 +746,8 @@ class LocateWindow(QtWidgets.QWidget):
 
     @QtCore.Slot(object, object)
     def _thumbs_ready(self, found, error):
+        if self._closed:
+            return
         if error is not None:
             _logger().exception("No se pudieron leer los thumbs")
             self._fail("Could not read the thumbnails: %s" % error)
@@ -912,6 +937,12 @@ class LocateWindow(QtWidgets.QWidget):
         self._show_thumb()
         if r.get("frame") is not None:
             self._go_media_frame(int(r["frame"]))
+        if self._frame_timer.isActive():
+            # Viene un cuadro del visor: la tira le deja lugar, y uno pedido
+            # para la fila anterior ya no sirve.
+            self._frame_request += 1
+            self._strip_hold.start()
+        self._decode_strip()
 
     # visor
     def _connect_viewer(self):
@@ -1001,15 +1032,23 @@ class LocateWindow(QtWidgets.QWidget):
                                   creationflags=CREATE_NO_WINDOW).stdout
             return request, frame, data, out_h
 
-        QtCore.QThreadPool.globalInstance().start(_Job(decode, self._frame_signals))
+        QtCore.QThreadPool.globalInstance().start(_Job(decode, self._frame_signals), 1)
 
     @QtCore.Slot(object, object)
     def _frame_ready(self, result, error):
+        if self._closed:
+            return
         if error is not None:
             _logger().warning("No se pudo leer el cuadro del video: %s", error)
+            # Si todavia falta pedir el de esta fila, el que fallo es de la anterior.
+            if not self._frame_timer.isActive():
+                self._release_strip()
             return
         request, frame, data, out_h = result
-        if request != self._frame_request or len(data) < FRAME_W * out_h * 3:
+        if request != self._frame_request:
+            return
+        self._release_strip()
+        if len(data) < FRAME_W * out_h * 3:
             return
         image = QtGui.QImage(data, FRAME_W, out_h, FRAME_W * 3, QtGui.QImage.Format_RGB888).copy()
         self._frame_image = image
@@ -1049,6 +1088,7 @@ class LocateWindow(QtWidgets.QWidget):
             tile.setParent(None)
             tile.deleteLater()
         self._strip_tiles = []
+        self._strip_queue = []
         r = self.current
         if not r or not self.result:
             self.strip_title.setText("")
@@ -1101,9 +1141,7 @@ class LocateWindow(QtWidgets.QWidget):
             self._strip_tiles.append(tile)
         apply_ui_font(self.strip_row)
         self._relayout_strip()
-        for tile in self._strip_tiles:
-            if tile.frame not in self._strip_cache:
-                self._decode_strip_frame(tile.frame)
+        self._strip_queue = [tile.frame for tile in self._strip_tiles]
 
     def _strip_caption(self, shot, r):
         fmt = _sheet_module().format_timecode
@@ -1124,6 +1162,27 @@ class LocateWindow(QtWidgets.QWidget):
         return "%s<br>%s" % (first, _colored("%s &middot; %.1f s" % (
             fmt(self.tc0 + shot["start"], self.fps)[:8], seconds), Color.TEXT_DIM))
 
+    def _release_strip(self):
+        """Llego (o fallo) el cuadro del visor: la tira va a pleno."""
+        self._strip_hold.stop()
+        self._decode_strip()
+
+    def _decode_strip(self):
+        """Pide los cuadros que siguen de la tira, los que entren a la vez.
+
+        La cola vive aca y no en el QThreadPool: lo que ya esta en el pool no
+        se puede descartar al cambiar de fila, y le saca lugar al visor.
+        """
+        # Todos los hilos del pool menos uno, que queda para el visor: con un
+        # video lento de disco, ir de a menos alarga la tira.
+        limit = max(1, QtCore.QThreadPool.globalInstance().maxThreadCount() - 1)
+        if self._strip_hold.isActive():
+            limit = min(limit, STRIP_WAIT_WORKERS)
+        while self._strip_queue and len(self._strip_pending) < limit:
+            frame = self._strip_queue.pop(0)
+            if frame not in self._strip_cache:
+                self._decode_strip_frame(frame)
+
     def _decode_strip_frame(self, frame):
         if frame in self._strip_pending:
             return
@@ -1135,24 +1194,34 @@ class LocateWindow(QtWidgets.QWidget):
                 "-f", "rawvideo", "-"]
 
         def decode():
-            data = subprocess.run(args, capture_output=True, check=True,
-                                  creationflags=CREATE_NO_WINDOW).stdout
+            try:
+                data = subprocess.run(args, capture_output=True, check=True, timeout=STRIP_TIMEOUT,
+                                      creationflags=CREATE_NO_WINDOW).stdout
+            except Exception as exc:
+                # Con el numero de cuadro: si no, queda como pendiente para siempre.
+                return frame, exc, out_h
             return frame, data, out_h
 
         QtCore.QThreadPool.globalInstance().start(_Job(decode, self._strip_signals))
 
     @QtCore.Slot(object, object)
-    def _strip_ready(self, result, error):
-        if error is not None:
-            _logger().warning("No se pudo leer un cuadro de la tira: %s", error)
+    def _strip_ready(self, result, _error):
+        if self._closed:
             return
         frame, data, out_h = result
         self._strip_pending.discard(frame)
+        if isinstance(data, Exception):
+            _logger().warning("No se pudo leer un cuadro de la tira: %s", data)
+            self._decode_strip()
+            return
         if len(data) < STRIP_DECODE_W * out_h * 3:
+            self._decode_strip()
             return
         image = QtGui.QImage(data, STRIP_DECODE_W, out_h, STRIP_DECODE_W * 3,
                              QtGui.QImage.Format_RGB888).copy()
         self._strip_cache[frame] = image
+        # Recien guardado: si la cola tambien lo tiene, no se pide de nuevo.
+        self._decode_strip()
         width, height = self._strip_size()
         for tile in self._strip_tiles:
             if tile.frame == frame:
@@ -1362,6 +1431,9 @@ class LocateWindow(QtWidgets.QWidget):
         return scores
 
     def closeEvent(self, event):
+        self._closed = True
+        self._strip_hold.stop()
+        self._frame_timer.stop()
         if self.process is not None and self.process.state() != QtCore.QProcess.NotRunning:
             self.process.kill()
             self.process.waitForFinished(2000)

@@ -638,6 +638,17 @@ de un cuadro, y el clip y el origen en la metadata de cada tag.
   ningun puntaje sube, pero el plano casi siempre esta entre las vecinas, y verlos todos juntos es
   mas rapido que ir cuadro a cuadro. Medido en una corrida real: entre las vecinas de una fila de
   0,47 hay 7 planos de la misma escena, y el correcto se reconoce a ojo.
+- **Orden de los cuadros al cambiar de fila** (`_Locate v1.09`): la tira no le saca lugar al cuadro
+  del visor. Va de a `STRIP_WAIT_WORKERS` mientras ese cuadro falta, `STRIP_WAIT_MS` como mucho, y
+  despues usa todos los hilos del `QThreadPool` menos uno. La cola
+  (`_strip_queue`) vive en la ventana: cambiar de fila la reemplaza, asi que de una fila abandonada
+  solo terminan los `ffmpeg` ya lanzados, y su cuadro queda en `_strip_cache`. Un cuadro que falla
+  sale de `_strip_pending` y se vuelve a pedir al volver a la fila. Lo que llega con la ventana
+  cerrada se ignora (`_closed`). Medido en NKS 17 con 25 planos, antes y ahora (mediana): el visor,
+  542 y 187 ms; la tira completa, 533 y 585. Esperar al visor sin pedir nada lo dejaba en 166, pero
+  la tira subia a 634. Un tope fijo de ocho daba igual con ese video, pero con cada `ffmpeg`
+  frenado 1 s, como un disco lento, la tira pasaba de 1,8 a 3,2 s.
+  Prueba: `tests/test_shot_marks_locate_queue.py`.
 - **Un histograma de color no ayuda a elegir entre esos planos.** Medido sobre cuatro filas: entre
   las vecinas todos dan 0,52-0,72, y en una fila el plano correcto (las mismas actrices) dio el
   valor mas bajo. Por eso la tira no ordena ni marca un favorito.
