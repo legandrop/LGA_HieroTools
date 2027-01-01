@@ -1,10 +1,9 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn v1.16 | Lega
+  LGA_NKS_BurnIn v1.17 | Lega
 
-  Registra el soft effect LGA_BurnIn (solo Text2; fondos redondeados
-  con la fuente LGA Shapes) en el menu Effects del timeline de NKS. Muestra
+  Registra el soft effect LGA_BurnIn (solo Text2) en el menu Effects del timeline de NKS. Muestra
   metadata del clip visible y pinta en rojo resolucion/fps cuando no
   coinciden con el objetivo del proyecto. La config vive en AppData y el override por proyecto en
   un tag que viaja en el .hrox.
@@ -13,6 +12,11 @@ ____________________________________________________________________
   "foundry.timeline.effect." + setData(clase del nodo), via
   hiero.ui.registerAction (patron oficial de custom_soft_effect.py).
 
+  v1.17: Tablas del timeline (_sync_tables): el colorspace, el track y el TC
+         de aPlate de cada clip se leen al activar una secuencia y cuando
+         cambia, no mientras se dibuja. Los eventos seguidos se juntan en una
+         lectura, reproduciendo espera a que pare, y solo se vuelve a dibujar
+         si algo cambio. Colores y opacidades tambien piden actualizacion.
   v1.16: El viewer que guarda el vigia nunca es el Contact Sheet. Si la referencia se
          invalida enseguida aunque haya un viewer, la busqueda tambien tiene pausa.
   v1.15: Con el viewer cerrado a mano y el timeline abierto, el vigia de mascara
@@ -126,17 +130,10 @@ def _log(message):
 # no ensucia el nodo es el write del blob animation_layers, y para eso esta
 # nudge() en LGA_NKS_BurnIn_Effect.
 
-# Knobs bi_* que llegan al render por expresiones TCL directas (o que escribe
-# el propio update): no necesitan re-aplicar nada ni ensuciar el efecto.
-# bi_bg_radius NO va aca: el radio entra en el mensaje de los fondos (glifos
-# de LGA Shapes), que se re-evalua solo con el nudge de bi_rev.
-_KNOBS_DIRECTOS = (
-    "bi_open_panel", "bi_rev", "bi_pm", "bi_font", "bi_shape_font", "bi_color",
-    "bi_opacity", "bi_bg_color", "bi_bg_opacity",
-)
-# Por campo (bi_<campo>_<sufijo>): on/bg/rot/ax/ay los deriva apply_layout
-# del mapa; x/y/size quedaron inertes desde el panel con mapa. _text (custom)
-# SI cambia el layout.
+# Knobs bi_* que no cambian lo que se ve o que escribe la propia actualizacion.
+_KNOBS_DIRECTOS = ("bi_open_panel", "bi_rev", "bi_pm", "bi_font", "bi_shape_font", "bi_scale")
+# Por campo (bi_<campo>_<sufijo>): quedaron de los gizmos anteriores, sin uso.
+# _text (custom) SI cambia lo que se ve.
 _SUFIJOS_DIRECTOS = ("ax", "ay", "on", "bg", "rot", "x", "y", "size")
 
 _state = {}
@@ -158,6 +155,7 @@ def _on_knob_changed():
 
     try:
         import LGA_NKS_BurnIn_Effect as bi_effect
+        import LGA_NKS_BurnIn_Layout as bi_layout
     except Exception:
         return
     if bi_effect.is_busy():
@@ -168,7 +166,7 @@ def _on_knob_changed():
     name = k.name()
     if not name.startswith("bi_") or name in _KNOBS_DIRECTOS:
         return
-    if _es_derivado(name, bi_effect.FIELDS):
+    if _es_derivado(name, bi_layout.FIELDS):
         return
     try:
         import LGA_NKS_BurnIn_Logic as bi_logic
@@ -177,7 +175,7 @@ def _on_knob_changed():
     except Exception:
         pass
     try:
-        bi_effect.schedule_update(nuke.thisNode(), font=(name == "bi_weight"))
+        bi_effect.schedule_update(nuke.thisNode())
     except Exception as exc:
         _log("ERROR en knobChanged {}: {}".format(name, exc))
 
@@ -282,7 +280,9 @@ def _perf_tick():
                 )
         _state["ticks"] = _state.get("ticks", 0) + 1
         if _state["ticks"] % _PERF_EVERY == 0:
-            bi_logic.perf_flush()
+            if bi_logic.perf_flush():
+                # Un efecto se dibujo antes de tener su configuracion.
+                _state["tables_dirty"] = True
     except Exception:
         pass
 
@@ -368,6 +368,8 @@ def _mask_tick():
             _state["mask_zero_streak"] = 0
         _state["mask_in_transition"] = False
 
+        _tables_tick(viewer, seq)
+
         key = (aspect, seq_key)
         if key == _state.get("mask_key"):
             return
@@ -380,6 +382,132 @@ def _mask_tick():
             _log("mascara del viewer {} -> {} efecto(s)".format(aspect, changed))
     except Exception as exc:
         _log("ERROR en el vigia de mascara: {}".format(exc))
+
+
+# ── Tablas del timeline ──────────────────────────────────────────────────────
+#
+# El colorspace, el track y el TC de aPlate no viajan en la metadata del
+# cuadro. Antes se preguntaban mientras se dibujaba; ahora LGA_NKS_BurnIn_Fast
+# guarda una tabla por secuencia y aca se decide cuando leerla. Una edicion
+# solo prende un timer que se reinicia con cada evento: una rafaga termina en
+# UNA lectura (7 ms en una secuencia real de 340 clips). Reproduciendo se
+# espera a que pare. Si la tabla nueva es igual a la anterior no se toca nada.
+# El vigia de 500 ms es el respaldo: agarra un cambio de secuencia que no haya
+# avisado, lo que quedo pendiente y el colorspace, que no tiene evento fiable.
+
+_EDIT_MS = 300
+_COLOR_EVERY = 6  # ticks del vigia entre miradas al colorspace (3 s)
+_EDIT_EVENTS = (
+    "kSequenceEdited", "kSequenceFormatChanged", "kVersionChanged",
+    "kClipKnobChanged", "kAfterProjectLoad", "kAfterProjectSave",
+)
+_VIEW_EVENTS = ("kCurrentViewerChanged", "kContextChanged")
+
+
+def _sync_tables():
+    """Deja al dia la tabla y los efectos de la secuencia activa. True si se
+    volvio a dibujar."""
+    try:
+        import hiero.ui
+        import LGA_NKS_BurnIn_Effect as bi_effect
+        import LGA_NKS_BurnIn_Fast as bi_fast
+
+        if not hiero.ui.mainWindow().updatesEnabled():
+            return False  # cambio de timeline a medias: lo retoma el vigia
+        seq = hiero.ui.activeSequence()
+        if seq is None or not _seq_project_open(seq):
+            return False
+        fmt = bi_effect._seq_format(seq)
+        key = (_seq_stable_key(seq), fmt)
+        switched = key != _state.get("tables_key")
+        reread = bool(_state.get("tables_dirty")) and not _state.get("playing")
+        if not switched and not reread:
+            return False
+        effects = _burnins_of(seq)
+        if not effects:
+            # Sin LGA_BurnIn no hay nada que leer: se vuelve a mirar con la proxima edicion.
+            _state["tables_key"] = key
+            _state["tables_dirty"] = False
+            return False
+        if reread:
+            _state["tables_dirty"] = False
+        redraw = bi_fast.tablas(seq, reread)
+        _state["tables_key"] = key
+        done = False
+        for node in effects:
+            done = bi_effect.update_now(node, fmt, force=redraw, what="tablas") or done
+        return done
+    except Exception as exc:
+        _state["tables_dirty"] = False
+        _log("ERROR leyendo las tablas del timeline: {}".format(exc))
+        return False
+
+
+def _tables_tick(viewer, seq):
+    """Parte del vigia de 500 ms: con el viewer ya validado."""
+    try:
+        playing = bool(viewer.playbackSpeed())
+    except Exception:
+        playing = False
+    _state["playing"] = playing
+    _state["color_ticks"] = _state.get("color_ticks", 0) + 1
+    if not playing and _state["color_ticks"] >= _COLOR_EVERY:
+        _state["color_ticks"] = 0
+        try:
+            import LGA_NKS_BurnIn_Fast as bi_fast
+
+            if bi_fast.cambio_colorspace(viewer.time()):
+                _state["tables_dirty"] = True
+        except Exception as exc:
+            _log("ERROR mirando el colorspace: {}".format(exc))
+    timer = _state.get("tables_timer")
+    if timer is None or not timer.isActive():
+        _sync_tables()
+
+
+def _on_edit_event(event=None):
+    _state["tables_dirty"] = True
+    _start_tables_timer(_EDIT_MS)
+
+
+def _on_view_event(event=None):
+    timer = _state.get("tables_timer")
+    if timer is None or not timer.isActive():
+        _start_tables_timer(0)
+
+
+def _start_tables_timer(ms):
+    """Reinicia el timer: mientras lleguen eventos seguidos, no se lee nada."""
+    from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+
+    timer = _state.get("tables_timer")
+    if timer is None:
+        timer = QtCore.QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(_sync_tables)
+        _state["tables_timer"] = timer
+    timer.start(ms)
+
+
+def _on_project_closed(event=None):
+    """Suelta los clips del proyecto cerrado y vuelve a leer la tabla."""
+    import LGA_NKS_BurnIn_Fast as bi_fast
+
+    bi_fast.suelta_clips()
+    _on_edit_event()
+
+
+def _register_table_events(events):
+    for names, handler in (
+        (_EDIT_EVENTS, _on_edit_event),
+        (_VIEW_EVENTS, _on_view_event),
+        (("kAfterProjectClose",), _on_project_closed),
+    ):
+        for name in names:
+            try:
+                events.registerInterest(name, handler)
+            except Exception as exc:
+                _log("ERROR: Nuke no conoce el evento {}: {}".format(name, exc))
 
 
 def _start_mask_watcher():
@@ -406,8 +534,8 @@ def _register():
 
     package_dir = os.path.join(os.path.dirname(__file__), "LGA_NKS_BurnIn_py")
 
-    # El paquete entra a sys.path para que las expresiones del gizmo puedan
-    # hacer __import__('LGA_NKS_BurnIn_Logic') por nombre pelado, y a los
+    # El paquete entra a sys.path para que el onCreate del gizmo pueda importar
+    # LGA_NKS_BurnIn_Effect por nombre pelado, y a los
     # plugin paths de Nuke para que la clase LGA_BurnIn (el .gizmo) exista.
     if package_dir not in sys.path:
         sys.path.insert(0, package_dir)
@@ -444,6 +572,8 @@ def _register():
         events.EventType.kAfterProjectClose,
     ):
         events.registerInterest(event_type, _on_project_event)
+    # Despues de invalidar la config: estos la vuelven a leer.
+    _register_table_events(events)
 
 
 try:

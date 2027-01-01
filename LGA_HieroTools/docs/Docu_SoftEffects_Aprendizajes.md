@@ -87,6 +87,21 @@ glifo:
   (medido): hasta el 23-11 el startup la armaba con `:` y ninguna fuente del
   pack se registraba.
 
+**Un Text2 puede ubicar muchos textos (1-1-2027).** Con una fuente propia que
+tenga glifos sin dibujo de avance positivo, y pares con kerning negativo para
+retroceder, un solo mensaje pone campos y fondos en cualquier lugar. Es lo que
+usa hoy LGA_BurnIn: tres Text2 en vez de 26, y prender el track baja de 1.204 a
+292 ms. Medido en el visor:
+
+- Nuke redondea cada avance y cada kerning a pixeles enteros del tamano de
+  letra: hay que hacer la cuenta con el mismo redondeo.
+- Con la linea de base en una fraccion de pixel cada letra se redondea por su
+  lado y el renglon ondula: la caja va en pixeles enteros.
+- Lo que pesa es la cantidad de Text2 y de expresiones `[python]`. Una rutina
+  TCL que arma todo el cuadro una vez y guarda el resultado casi no cuesta.
+- El mensaje tiene que nombrar algo que cambie (`bi_rev`): Nuke no ve lo que
+  cambia en variables TCL.
+
 Trampas medidas al migrar LGA_BurnIn (23-11-2026), con un rect opaco y la
 cobertura pixel a pixel:
 

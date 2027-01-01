@@ -137,6 +137,7 @@ class BlankViewerTest(base.Case):
         module.__file__ = str(BURNIN)
         exec(compile(source[:start], str(BURNIN), "exec"), module.__dict__)
         module._perf_tick = lambda: None
+        module._tables_tick = lambda _viewer, _seq: None  # test_burnin_tables.py
         module._seq_project_open = lambda _seq: True
         module._burnins_of = lambda _seq: []
         module._viewer_matches_sequence = lambda viewer, _key: viewer is not None

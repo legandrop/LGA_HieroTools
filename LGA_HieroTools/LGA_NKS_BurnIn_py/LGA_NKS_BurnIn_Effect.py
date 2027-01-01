@@ -1,16 +1,18 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn_Effect v1.12 | Lega
+  LGA_NKS_BurnIn_Effect v1.13 | Lega
 
-  Puente entre los knobs del soft effect LGA_BurnIn y sus nodos
-  internos. setup() es el onCreate del gizmo (en su Dot interno): pone
-  las fuentes, la mascara del viewer y el layout. apply_layout() traduce
-  el mapa a los knobs on/bg/rot de cada campo y apply_rotation() escribe
-  el giro de los costados en el Text2 del texto y en el de su fondo.
-  schedule_update() junta los pedidos del panel y del knobChanged en una
-  sola actualizacion por ciclo de eventos.
+  Puente entre los knobs del soft effect LGA_BurnIn y lo que dibuja
+  (LGA_NKS_BurnIn_Fast). setup() es el onCreate del gizmo (en su Dot
+  interno). schedule_update() junta los pedidos del panel y del
+  knobChanged en una sola actualizacion por ciclo de eventos.
 
+  v1.13: El efecto son tres Text2 con valores literales: update_now() los
+         escribe con Fast.aplica(). Salen apply_font, apply_layout,
+         apply_rotation y apply_panel_map. El formato se busca primero en
+         la secuencia activa, sin recorrer las demas, y fuera de Hiero sale
+         de la imagen de entrada, antes de cada render.
   v1.12: apply_panel_map() escribe el mapa de fondos (bi_pm) que leen en
          TCL los mensajes de frame, tc, res, fps, date y custom; lo llama
          apply_layout() y solo escribe si cambio.
@@ -79,16 +81,7 @@ ____________________________________________________________________
 ____________________________________________________________________
 """
 
-import LGA_NKS_BurnIn_Layout as bi_layout
-
-FIELDS = bi_layout.FIELDS
-
-# Fondos que no son de un campo: las franjas del modo Band.
-BAND_NODES = {"band_t": "Band_T", "band_b": "Band_B", "band_l": "Band_L", "band_r": "Band_R"}
-
-SHAPE_FAMILY = "LGA Shapes"
-SHAPE_STYLE = "Regular"
-
+import LGA_NKS_BurnIn_Fast as bi_fast
 
 def _log(message):
     try:
@@ -97,15 +90,6 @@ def _log(message):
         bi_logic._log("[Effect] " + message)
     except Exception:
         pass
-
-
-# La fuente del burn-in es LGA Inter Tab (Inter con digitos tabulares, del
-# pack; ver "Medicion del texto" en la logica). El peso se elige con el knob
-# bi_weight (enum 0/1/2). El knob font de Text2 es un FreeType_Knob: se setea
-# con setValue(family, style), NO acepta un path. Lo maneja apply_font, que
-# corre en el onCreate (via setup) y en el knobChanged de bi_weight (registrado
-# en LGA_NKS_BurnIn.py). Los Text2 heredan por la expresion [value parent.bi_font].
-_WEIGHT_STYLES = ["Regular", "SemiBold", "Bold"]
 
 
 def _gizmo_of(node):
@@ -121,38 +105,6 @@ def _gizmo_of(node):
     return None
 
 
-def apply_font(gizmo):
-    """Setea el knob bi_font a LGA Inter Tab (Inter con digitos tabulares)
-    con el estilo del peso elegido. Corre en el onCreate, asi que un efecto
-    de un proyecto viejo (guardado con Inter) pasa solo a la fuente nueva.
-
-    bi_weight es un Enumeration_Knob: value() devuelve el LABEL, que a
-    proposito ES el estilo ('Regular'/'SemiBold'/'Bold').
-    """
-    if gizmo is None:
-        return
-    try:
-        style = str(gizmo["bi_weight"].value())
-    except Exception:
-        style = "SemiBold"
-    if style not in _WEIGHT_STYLES:
-        style = "SemiBold"
-    import LGA_NKS_BurnIn_Logic as bi_logic
-
-    family = bi_logic.TEXT_FAMILY
-    try:
-        gizmo["bi_font"].setValue(family, style)
-    except Exception as exc:
-        _log("ERROR seteando bi_font a {} {}: {}".format(family, style, exc))
-    # Fuente de formas de los fondos (Panel_* y Band_*): fija.
-    try:
-        knob = gizmo.knobs().get("bi_shape_font")
-        if knob is not None:
-            knob.setValue(SHAPE_FAMILY, SHAPE_STYLE)
-    except Exception as exc:
-        _log("ERROR seteando bi_shape_font: {}".format(exc))
-
-
 def _is_gizmo(node):
     """True si el nodo es el propio LGA_BurnIn (tiene el mapa)."""
     try:
@@ -161,54 +113,34 @@ def _is_gizmo(node):
         return False
 
 
-# ── Rotacion por campo ────────────────────────────────────────────────────────
-#
-# El transform tab del Text2 NO renderiza en soft effects. Lo que SI renderiza
-# es el transform del GRUPO "root transform" del propio Text2, serializado en
-# el blob animation_layers:
-#
-#     {1 11 <cx> <cy> <tx> <ty> <sx> <sy> <skewX> <skewY> <ROT> <?>}
-#
-# La rotacion va en la posicion [10] y tiene que ser un LITERAL (una expresion
-# ahi rompe el layer y el texto desaparece; medido). Ademas el grupo tiene que
-# estar SELECCIONADO (group_animations ... selected: 0). Mecanismo capturado de
-# un Text2 rotado a mano en la UI (tab Groups). Por eso la rotacion no puede
-# vivir solo en el .gizmo: la escribe apply_rotation() leyendo bi_<f>_rot, en
-# el onCreate (setup) y en el knobChanged (LGA_NKS_BurnIn.py).
-#
-# El pivote (cx, cy) se escribe en bi_<f>_ax/ay. Desde v1.06 es fijo por
-# costado (ver _side_pivot) y solo los costados girados rotan. El panel de
-# fondo de un campo girado lo calcula la logica con el mismo pivote
-# (Layout.compute), asi que texto y fondo quedan juntos.
+# ── Formato del timeline ──────────────────────────────────────────────────────
 
 
-def _owner_sequences(gizmo):
+def _has_effect(seq, name):
+    for track in seq.videoTracks():
+        for sub in track.subTrackItems():
+            for item in sub:
+                try:
+                    if item.node().name() == name:
+                        return True
+                except Exception:
+                    continue
+    return False
+
+
+def _owner_sequences(gizmo, active):
     """Secuencias que contienen un efecto con el nombre de este nodo. El
-    nombre (LGA_BurnIn1...) se repite entre secuencias, asi que puede haber
-    varias; el que llama elige."""
+    nombre (LGA_BurnIn1...) se repite entre secuencias: si la activa lo tiene,
+    es esa y no se miran las demas; si no, todas las que lo tengan."""
     found = []
     try:
+        name = gizmo.name()
+        if active is not None and _has_effect(active, name):
+            return [active]
         import hiero.core
 
-        name = gizmo.name()
         for project in hiero.core.projects():
-            for seq in project.sequences():
-                hit = False
-                for track in seq.videoTracks():
-                    for sub in track.subTrackItems():
-                        for item in sub:
-                            try:
-                                if item.node().name() == name:
-                                    hit = True
-                                    break
-                            except Exception:
-                                continue
-                        if hit:
-                            break
-                    if hit:
-                        break
-                if hit:
-                    found.append(seq)
+            found.extend(seq for seq in project.sequences() if _has_effect(seq, name))
     except Exception:
         pass
     return found
@@ -228,25 +160,20 @@ def _timeline_format(gizmo):
 
     Orden: la secuencia activa si contiene el efecto; si no, la primera que
     lo contenga; si no, la activa. Una secuencia sin formato (0x0, medido en
-    una secuencia vacia) no cuenta: el pivote de los costados girados sale
-    de este formato y con 0x0 quedaba en (9.6, 9.6) y los campos girados
-    fuera del cuadro.
+    una secuencia vacia) no cuenta. Como el nombre se repite, la primera puede
+    no ser la suya: al activarse cada secuencia el registro vuelve a aplicar
+    sus efectos con el formato de ella.
 
     OJO: gizmo.width()/height() por API devuelve el formato default (640x480),
-    NO el del stream (medido): no se usa. Sin formato conocido el que llama
-    conserva el pivote guardado."""
+    NO el del stream (medido): no se usa."""
     try:
         import hiero.ui
 
         active = hiero.ui.activeSequence()
     except Exception:
         active = None
-    owners = _owner_sequences(gizmo)
-    ordered = []
-    if active is not None and any(active == s for s in owners):
-        ordered.append(active)
-    ordered.extend(owners)
-    if active is not None:
+    ordered = _owner_sequences(gizmo, active)
+    if active is not None and active not in ordered:
         ordered.append(active)
     for seq in ordered:
         fmt = _seq_format(seq)
@@ -255,169 +182,54 @@ def _timeline_format(gizmo):
     return None
 
 
-def _layout_arr(gizmo):
-    import LGA_NKS_BurnIn_Logic as bi_logic
-
-    return bi_layout.active(bi_layout.parse(bi_logic.layout_text(gizmo)))
-
-
-def _rotation_of(arr, field):
-    """Rotacion en grados del campo segun el mapa: 90 en el costado izquierdo
-    girado (se lee de abajo hacia arriba), 270 en el derecho, 0 el resto."""
-    if arr.get("sides") != "rotated":
-        return 0.0
-    slot = bi_layout.slot_of(arr, field)
-    if slot == "ml":
-        return 90.0
-    if slot == "mr":
-        return 270.0
-    return 0.0
-
-
-def _side_pivot(gizmo, field, arr, fmt):
-    """Pivote fijo del costado del campo: el mismo de Layout.compute."""
-    import LGA_NKS_BurnIn_Logic as bi_logic
-
-    fmt_w, fmt_h = fmt
-    h = bi_logic.line_height_px(gizmo, fmt_h)
-    edge = "l" if bi_layout.slot_of(arr, field) == "ml" else "r"
-    inset_x = bi_logic.mask_inset_px(gizmo, fmt_w, fmt_h)[0]
-    return bi_layout.side_pivot(edge, fmt_w, fmt_h, h, inset_x)
-
-
-def _blob_nums(text):
-    """Numeros del blob animation_layers, redondeados (toScript escribe
-    '1024' donde el literal propio dice '1024.0')."""
-    out = []
-    for tok in str(text or "").replace("{", " ").replace("}", " ").split():
-        try:
-            out.append(round(float(tok), 3))
-        except ValueError:
-            out.append(tok)
-    return out
-
-
-def apply_rotation(gizmo, fields=None):
-    """Escribe la rotacion literal de cada campo en su Text2 interno y el
-    pivote en bi_<f>_ax/ay. Idempotente; con rot=0
-    escribe el layer identidad.
-
-    El pivote de un campo girado es fijo por costado: no depende del ancho
-    del texto (que cambia de clip a clip), solo del formato, del tamano y
-    del padding. Sin formato conocido se conserva el pivote guardado.
-    """
-    if gizmo is None:
-        return False
-    changed = False
-    arr = _layout_arr(gizmo)
-    fmt = _timeline_format(gizmo)
-    if fmt is None:
-        _log("formato del timeline desconocido: conservo los pivotes guardados")
-    for f in fields if fields is not None else FIELDS:
-        try:
-            text_node = gizmo.node("Text_%s" % f.capitalize())
-            if text_node is None:
-                continue
-            rot = float(gizmo["bi_%s_rot" % f].value())
-            if rot != 0.0 and fmt is not None:
-                cx, cy = _side_pivot(gizmo, f, arr, fmt)
-                # Solo si cambia: cada setValue invalida el cache del viewer.
-                for comp, val in (("ax", round(cx, 4)), ("ay", round(cy, 4))):
-                    knob = gizmo["bi_%s_%s" % (f, comp)]
-                    if abs(float(knob.value()) - val) > 1e-4:
-                        knob.setValue(val)
-            else:
-                cx = float(gizmo["bi_%s_ax" % f].value())
-                cy = float(gizmo["bi_%s_ay" % f].value())
-            blob = "{1 11 %s %s 0 0 1 1 0 0 %s 0}" % (
-                repr(round(cx, 4)), repr(round(cy, 4)), repr(round(rot, 4))
-            )
-            # El fondo gira con el MISMO blob que su texto: mismo pivote y
-            # mismo angulo, asi no se separan.
-            for node in (text_node, gizmo.node("Panel_%s" % f.capitalize())):
-                if node is None:
-                    continue
-                if _blob_nums(node["animation_layers"].toScript()) == _blob_nums(blob):
-                    continue
-                node["group_animations"].fromScript(
-                    '{0} imported: 0 selected: 0 items: "root transform"'
-                )
-                node["animation_layers"].fromScript(blob)
-                changed = True
-        except Exception as exc:
-            _log("ERROR rotando campo {}: {}".format(f, exc))
-    if changed:
-        # El write del blob no ensucia el Text2: un toque de opacidad si.
-        _touch_texts(gizmo)
-    return changed
-
-
-def apply_layout(gizmo, do_nudge=True):
-    """Traduce el mapa (bi_layout) y el modo de fondo (bi_bg_mode) a los
-    knobs de cada campo: on (esta en el mapa), bg (modo Panels) y rot
-    (costado girado). Despues re-escribe las rotaciones. Lo llaman el panel,
-    el knobChanged del registro y el onCreate."""
-    if gizmo is None:
-        return
-    arr = _layout_arr(gizmo)
-    visible = set(bi_layout.visible_fields(arr))
+def _input_format(gizmo):
+    """Formato de la imagen que entra: el unico que hay en un render fuera de Hiero."""
     try:
-        panels = int(gizmo["bi_bg_mode"].getValue()) == 0
+        source = gizmo.input(0) or gizmo.node("Input1")
+        fmt = source.format()
+        return (float(fmt.width()), float(fmt.height()))
     except Exception:
-        panels = True
-    for f in FIELDS:
-        try:
-            on = 1.0 if f in visible else 0.0
-            if gizmo["bi_%s_on" % f].value() != on:
-                gizmo["bi_%s_on" % f].setValue(on)
-            bg = 1.0 if panels else 0.0
-            if gizmo["bi_%s_bg" % f].value() != bg:
-                gizmo["bi_%s_bg" % f].setValue(bg)
-            rot = _rotation_of(arr, f)
-            if float(gizmo["bi_%s_rot" % f].value()) != rot:
-                gizmo["bi_%s_rot" % f].setValue(rot)
-        except Exception as exc:
-            _log("ERROR aplicando layout a {}: {}".format(f, exc))
-    apply_rotation(gizmo)
-    apply_panel_map(gizmo)
-    if do_nudge:
-        nudge(gizmo)
+        return None
 
 
-def apply_panel_map(gizmo):
-    """Escribe en bi_pm la lista de fondos que leen en TCL los Text2 de
-    frame, tc, res, fps, date y custom (ver panel_map_text en la logica).
-    Se arma con el alto del cuadro que llega (si el render ya lo vio) o el
-    del formato del timeline; sin ninguno se usa el alto con el que ya
-    estaba armado, o no se toca. Solo escribe si cambio: cada
-    write vuelve a renderizar los cuadros cacheados."""
-    import LGA_NKS_BurnIn_Logic as bi_logic
+def apply(gizmo, fmt=None):
+    """Lleva los knobs del gizmo a lo que dibuja. True si cambio algo. Sin
+    formato conocido va en UHD hasta que se active su secuencia o se renderice."""
+    fmt = fmt or _timeline_format(gizmo) or (3840.0, 2160.0)
+    return bi_fast.aplica(gizmo, fmt)
 
+
+_render_hook = [False]
+
+
+def _before_render():
+    """Antes de cada Write: los efectos de un script exportado toman el formato de su entrada. Dentro de Nuke Studio
+    no encuentra ninguno (los del timeline no estan en el node graph)."""
     try:
-        knob = gizmo.knobs().get("bi_pm")
-        if knob is None:
-            return
-        fmt_h = bi_logic.pm_want.get(gizmo.fullName())
-        if not fmt_h:
-            fmt = _timeline_format(gizmo)
-            fmt_h = fmt[1] if fmt else bi_logic._pm_height(gizmo)
-        if not fmt_h:
-            return
-        text = bi_logic.panel_map_text(gizmo, fmt_h)
-        if text and knob.getText() != text:
-            knob.setValue(text)
+        import nuke
+
+        for node in nuke.allNodes("LGA_BurnIn", recurseGroups=True):
+            fmt = _input_format(node)
+            if fmt and apply(node, fmt):
+                nudge(node)
     except Exception as exc:
-        _log("ERROR armando bi_pm: {}".format(exc))
+        _log("ERROR antes del render: {}".format(exc))
+
+
+def _ensure_render_hook():
+    if _render_hook[0]:
+        return
+    import nuke
+
+    nuke.addBeforeRender(_before_render)
+    _render_hook[0] = True
 
 
 def nudge(gizmo):
     """Ensucia el gizmo para que el timeline re-renderice.
 
-    Incrementa bi_rev. Las expresiones de geometria del gizmo son [python] y
-    Nuke no ve que dependen del mapa: sin un valor que cambie, el timeline
-    reusaba el render cacheado y los paneles quedaban donde estaban antes
-    (medido en NKS 17 al pasar a Edge). Cada una suma 0*parent.bi_rev: esa
-    dependencia TCL hace que Nuke la vuelva a evaluar.
+    Incrementa bi_rev, que esta en el mensaje de los tres Text2: la tabla de
+    la secuencia y la configuracion viven en TCL y Nuke no ve que cambiaron.
 
     UN solo write: cada write invalida el cache del viewer y NKS vuelve a
     renderizar los frames cacheados alrededor del playhead (medido: con los
@@ -429,28 +241,13 @@ def nudge(gizmo):
         pass
 
 
-def _touch_texts(gizmo):
-    """Ensucia los Text2: el write por API de animation_layers no dispara el
-    re-render solo (medido)."""
-    for name in ("bi_opacity", "bi_bg_opacity"):
-        try:
-            value = gizmo[name].value()
-            gizmo[name].setValue(value - 0.001)
-            gizmo[name].setValue(value)
-        except Exception:
-            pass
-
-
 # ── Actualizacion agrupada ────────────────────────────────────────────────────
 #
 # Cada setValue en un knob del gizmo invalida el cache del viewer y NKS vuelve
-# a renderizar los frames cacheados alrededor del playhead. Antes un cambio
-# del panel disparaba en cadena: el write del panel, apply_layout del panel,
-# apply_layout del knobChanged, y cada _rot / ax / ay que esos escribian volvia
-# a entrar al knobChanged con su propio apply_rotation + nudge (tres writes).
-# Ahora todo pedido (knobChanged, panel) se anota en _pending y se resuelve
-# UNA vez por efecto al volver al loop de eventos; mientras corre, el
-# knobChanged ignora los writes propios (_busy).
+# a renderizar los frames cacheados alrededor del playhead. Todo pedido
+# (knobChanged, panel, mascara, tablas) se anota en _pending y se resuelve UNA
+# vez por efecto al volver al loop de eventos; mientras corre, el knobChanged
+# ignora los writes propios (_busy).
 
 _busy = [False]
 _pending = {}
@@ -461,17 +258,15 @@ def is_busy():
     return _busy[0]
 
 
-def schedule_update(gizmo, font=False):
-    """Pide una actualizacion (fuente, layout, rotacion, nudge) del efecto,
-    agrupada con todas las que lleguen en el mismo ciclo de eventos."""
+def schedule_update(gizmo):
+    """Pide una actualizacion del efecto, agrupada con todas las que lleguen
+    en el mismo ciclo de eventos."""
     if gizmo is None:
         return
     try:
-        key = gizmo.fullName()
+        _pending[gizmo.fullName()] = gizmo
     except Exception:
         return
-    prev = _pending.get(key)
-    _pending[key] = (gizmo, font or (prev[1] if prev else False))
     if _timer_holder and _timer_holder[0].isActive():
         return
     try:
@@ -491,52 +286,42 @@ def schedule_update(gizmo, font=False):
 def _flush_pending():
     items = list(_pending.values())
     _pending.clear()
-    for gizmo, font in items:
-        update_now(gizmo, font)
+    for gizmo in items:
+        update_now(gizmo)
 
 
-def update_now(gizmo, font=False):
-    """Aplica fuente (si se pidio), mapa y rotacion, y ensucia el efecto con
-    un solo write. Los writes de aca no re-entran al knobChanged."""
+def update_now(gizmo, fmt=None, force=True, what="actualizacion"):
+    """Aplica los knobs y ensucia el efecto con un solo write. Con force=False
+    no lo ensucia si no cambio nada. Los writes de aca no re-entran al
+    knobChanged. True si hubo que volver a dibujar."""
     if gizmo is None:
-        return
+        return False
     import time
 
-    _busy[0] = True
+    was_busy, _busy[0] = _busy[0], True
     t0 = time.perf_counter()
-    t_font = t_layout = t0
+    redraw = False
     try:
-        if font:
-            apply_font(gizmo)
-        t_font = time.perf_counter()
-        apply_layout(gizmo, do_nudge=False)
-        t_layout = time.perf_counter()
-        nudge(gizmo)
+        redraw = apply(gizmo, fmt) or force
+        if redraw:
+            nudge(gizmo)
     except Exception as exc:
-        _log("ERROR en update_now: {}".format(exc))
+        _log("ERROR en {}: {}".format(what, exc))
     finally:
-        _busy[0] = False
-    _perf_update("actualizacion", gizmo, t0, t_font, t_layout, font)
+        _busy[0] = was_busy
+    if redraw:
+        _perf_update(what, gizmo, t0)
+    return redraw
 
 
-def _perf_update(what, gizmo, t0, t_font, t_layout, font):
-    """Linea [Perf] de una actualizacion: total y cuanto se fue en cada paso."""
+def _perf_update(what, gizmo, t0):
+    """Linea [Perf] de una actualizacion."""
     try:
         import time
         import LGA_NKS_BurnIn_Logic as bi_logic
 
-        end = time.perf_counter()
         bi_logic.perf_mark("{} de {}".format(what, gizmo.name()))
-        bi_logic.perf_log(
-            "{} {}: {:.1f} ms (fuente {}, layout {:.1f}, nudge {:.1f})".format(
-                what,
-                gizmo.name(),
-                (end - t0) * 1000.0,
-                "{:.1f}".format((t_font - t0) * 1000.0) if font else "-",
-                (t_layout - t_font) * 1000.0,
-                (end - t_layout) * 1000.0,
-            )
-        )
+        bi_logic.perf_log("{} {}: {:.1f} ms".format(what, gizmo.name(), (time.perf_counter() - t0) * 1000.0))
     except Exception:
         pass
 
@@ -575,50 +360,52 @@ def viewer_mask_aspect():
 
 
 def apply_mask(gizmo, aspect):
-    """Escribe el aspect de la mascara en el efecto y re-ubica los pivotes de
-    los costados girados (dependen del area visible). No hace nada si ya
-    tenia ese valor."""
+    """Escribe el aspect de la mascara en el efecto y lo re-ubica dentro del
+    area visible. No hace nada si ya tenia ese valor."""
     try:
         aspect = round(float(aspect), 4)
         if abs(float(gizmo["bi_mask_aspect"].value()) - aspect) < 1e-4:
             return False
     except Exception:
         return False
-    _busy[0] = True
+    was_busy, _busy[0] = _busy[0], True
     try:
         gizmo["bi_mask_aspect"].setValue(aspect)
-        apply_rotation(gizmo)
-        nudge(gizmo)
     finally:
-        _busy[0] = False
+        _busy[0] = was_busy
+    update_now(gizmo, what="mascara")
     return True
 
 
+def _ensure_tables():
+    """La secuencia activa ya tiene su tabla cuando se dibuja un efecto recien agregado."""
+    try:
+        import hiero.ui
+
+        bi_fast.tablas(hiero.ui.activeSequence(), releer=False)
+    except Exception:
+        pass  # fuera de Hiero no hay secuencia
+
+
 def setup(node):
-    """onCreate del gizmo (lo dispara su Dot interno): fuentes, mascara del
-    viewer y layout (on/bg/rot por campo y rotaciones). Corre al agregar el
-    efecto y al cargar un proyecto. Acepta el gizmo o un nodo interno."""
+    """onCreate del gizmo (lo dispara su Dot interno): mascara del viewer y
+    todo lo que dibuja. Corre al agregar el efecto y al cargar un proyecto.
+    Acepta el gizmo o un nodo interno."""
     try:
         gizmo = node if _is_gizmo(node) else _gizmo_of(node)
         if gizmo is None:
             return
-        import time
-
-        _busy[0] = True
-        t0 = time.perf_counter()
-        t_font = t0
-        try:
-            apply_font(gizmo)
-            t_font = time.perf_counter()
-            # Un efecto recien agregado arranca con la mascara que ya tiene
-            # el viewer (el vigia del registro solo avisa cambios).
-            aspect = round(viewer_mask_aspect(), 4)
-            if abs(float(gizmo["bi_mask_aspect"].value()) - aspect) > 1e-4:
+        _ensure_render_hook()
+        # Un efecto recien agregado arranca con la mascara que ya tiene el
+        # viewer (el vigia del registro solo avisa cambios).
+        aspect = round(viewer_mask_aspect(), 4)
+        if abs(float(gizmo["bi_mask_aspect"].value()) - aspect) > 1e-4:
+            was_busy, _busy[0] = _busy[0], True
+            try:
                 gizmo["bi_mask_aspect"].setValue(aspect)
-            apply_layout(gizmo)
-        finally:
-            _busy[0] = False
-        end = time.perf_counter()
-        _perf_update("setup", gizmo, t0, t_font, end, True)
+            finally:
+                _busy[0] = was_busy
+        _ensure_tables()
+        update_now(gizmo, what="setup")
     except Exception as exc:
         _log("ERROR en setup: {}".format(exc))

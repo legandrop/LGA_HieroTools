@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_BurnIn_Panel v3.07 | Lega
+  LGA_NKS_BurnIn_Panel v3.08 | Lega
 
   Panel "Burn-ins" del soft effect LGA_BurnIn, con el diseno del menu
   Burn-ins de Shot Player (LGA Media Tools): seis distribuciones
@@ -14,10 +14,12 @@ ____________________________________________________________________
 
   Todo es global: los campos comparten tamano, peso, fondo y giro de
   los costados. El mapa vive en el knob bi_layout del efecto (JSON de
-  LGA_NKS_BurnIn_Layout) y el render lo convierte en posiciones
-  (LGA_NKS_BurnIn_Logic.field_geo). La ventana solo escribe knobs y
+  LGA_NKS_BurnIn_Layout) y LGA_NKS_BurnIn_Fast lo convierte en lo que se
+  dibuja. La ventana solo escribe knobs y
   config; los cambios se ven en el visor al instante.
 
+  v3.08: Todos los sliders y colores piden la actualizacion del efecto: ya
+         no llegan al render por expresiones.
   v3.07: WA_DeleteOnClose en BurnInPanel y cleanup en closeEvent.
   v3.06: Plate res acepta varias resoluciones separadas por comas: se
          normaliza al guardar (timeline, 3840x2160) y avisa los valores
@@ -736,7 +738,7 @@ class HieroController(object):
             self.node["bi_weight"].setValue(style)
         except Exception:
             pass
-        self._schedule(font=True)
+        self._schedule()
 
     def get_layout(self):
         return self.get_text("bi_layout", "")
@@ -746,13 +748,13 @@ class HieroController(object):
         self.set("bi_layout", text)
         self.apply_layout()
 
-    def _schedule(self, font=False):
+    def _schedule(self):
         """Una sola actualizacion por ciclo de eventos (LGA_NKS_BurnIn_Effect.schedule_update):
         el knobChanged del registro pide la misma y se juntan."""
         try:
             import LGA_NKS_BurnIn_Effect as bi_effect
 
-            bi_effect.schedule_update(self.node, font=font)
+            bi_effect.schedule_update(self.node)
         except Exception:
             pass
 
@@ -1260,11 +1262,8 @@ class BurnInPanel(QtWidgets.QDialog):
         for key, value in pend.items():
             knob, _lo, _hi, _default, scale, _suf = _SLIDERS[key]
             self.ctl.set(knob, float(value) * scale)
-            if key == "padding":
-                # El padding cambia la geometria (python) y el pivote de los
-                # costados girados. Opacidades y radio van al render por
-                # expresiones directas: no hace falta ensuciar nada.
-                self.ctl.apply_layout()
+        if pend:
+            self.ctl.nudge()
 
     def _reset_slider(self, key):
         default = _SLIDERS[key][3]
