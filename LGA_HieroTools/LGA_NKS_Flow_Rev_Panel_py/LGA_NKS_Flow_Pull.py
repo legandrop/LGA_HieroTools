@@ -677,6 +677,14 @@ def _ensure_pull_result_sequence_active(nav_data):
         return False
 
 
+def _mouse_clicks_waiting():
+    """True si Windows tiene clicks que Nuke todavia no atendio."""
+    if not sys.platform.startswith("win"):
+        return False
+    QS_MOUSEBUTTON = 0x0004
+    return bool((ctypes.windll.user32.GetQueueStatus(QS_MOUSEBUTTON) >> 16) & QS_MOUSEBUTTON)
+
+
 def navigate_to_pull_result(nav_data):
     """Abre/enfoca el timeline y ubica el playhead en el clip de la fila."""
     from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, same_sequence
@@ -2579,15 +2587,36 @@ class GUI_Table(QtWidgets.QDialog):
 
         return False
 
+    # Fila cliqueada que todavia no se atendio, y task (en una tupla) del Shot
+    # Info que falta abrir.
+    _clicked_row = None
+    _pending_shot_info = None
+
     def navigate_to_table_row(self, row, column=None):
+        """Anota la fila. Con varios clicks seguidos se atiende solo la ultima."""
+        scheduled = self._clicked_row is not None
+        self._clicked_row = row
+        if not scheduled:
+            QtCore.QTimer.singleShot(0, self._navigate_to_clicked_row)
+
+    def _navigate_to_clicked_row(self):
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
+        if _mouse_clicks_waiting():
+            # Los clicks hechos mientras Nuke estaba ocupado entran primero.
+            QtCore.QTimer.singleShot(0, self._navigate_to_clicked_row)
+            return
+        row, self._clicked_row = self._clicked_row, None
         if row < 0 or row >= len(self.row_navigation_data):
             debug_print(f"Fila sin datos de navegacion: {row}")
             return
         nav_data = self.row_navigation_data[row]
-        if navigate_to_pull_result(nav_data) and self._row_opens_shot_info(nav_data):
+        if navigate_to_pull_result(nav_data):
+            opens = self._row_opens_shot_info(nav_data)
+            self._pending_shot_info = (nav_data.get("task_name"),) if opens else None
+        if self._pending_shot_info is not None:
             # navigate_to_pull_result deja encolado el Zoom to Fit con un
             # singleShot(0); este va detras y lee el playhead ya movido.
-            self._pending_shot_info_task = nav_data.get("task_name")
             QtCore.QTimer.singleShot(0, self._open_pending_shot_info)
 
     def _row_opens_shot_info(self, nav_data):
@@ -2603,8 +2632,14 @@ class GUI_Table(QtWidgets.QDialog):
     def _open_pending_shot_info(self):
         if not _is_widget_alive(self) or getattr(self, "_closing", False):
             return
-        task_name = getattr(self, "_pending_shot_info_task", None)
-        self._open_shot_info(task_name)
+        if self._clicked_row is not None:
+            return  # hay otra fila esperando: esa navegacion lo vuelve a pedir
+        if _mouse_clicks_waiting():
+            QtCore.QTimer.singleShot(0, self._open_pending_shot_info)
+            return
+        pending, self._pending_shot_info = self._pending_shot_info, None
+        if pending is not None:
+            self._open_shot_info(pending[0])
 
     def _dismiss_hidden_window(self):
         if getattr(self, "_closing", False):
