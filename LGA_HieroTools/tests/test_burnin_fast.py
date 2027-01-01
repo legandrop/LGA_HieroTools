@@ -621,6 +621,12 @@ class Changes(Base):
         self.assertIn("bajo", self.shown(g, 50)[0])
         seq.t[1].i = (up,)
         self.assertTrue(self.sync(g, seq), "y vuelve a estar en dos")
+        seq.t[0].i = ()
+        self.sync(g, seq)
+        self.assertIn("alto", self.shown(g, 70)[0])
+        seq.t[0].i = (down,)
+        self.assertTrue(self.sync(g, seq), "se suma en un track de abajo")
+        self.assertIn("bajo", self.shown(g, 70)[0])
 
     def test_a_clip_drawn_before_its_edit_was_read(self):
         seq, g = Seq("a", Track("_comp_")), self.full()
