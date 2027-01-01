@@ -78,6 +78,7 @@ Todas las tasks del pipeline están disponibles con sus colores específicos:
   leer el viewer deshabilita temporalmente el VideoTrack `BurnIn` completo,
   espera el refresco para no reutilizar un frame cacheado y restaura su estado
   anterior incluso si la captura falla; no toca los textos individualmente.
+  Si el viewer reproduce, lo frena en el cuadro del playhead, captura y sigue.
 - Configuración de estados de shot y task
 - Copia de descripción del shot a las tasks
 - Reducción automática del 30% en tiempo estimado (v1.30)
@@ -678,7 +679,7 @@ El script utiliza un sistema de logging seguro para entornos multi-hilo que evit
 - **LGA_NKS_Flow_Pull.py:** Descarga de datos
 - **LGA_NKS_Flow_NamingUtils.py:** Utilidades de naming
 - **LGA_NKS_Utils/LGA_NKS_GetClip.py:** Módulo centralizado para selección de clips (método híbrido)
-- **LGA_NKS_Shared/LGA_NKS_ThumbnailCapture.py:** `capture_viewer_image_without_burnin()` apaga y restaura los tracks de burn-in alrededor de la lectura del viewer
+- **LGA_NKS_Shared/LGA_NKS_ThumbnailCapture.py:** `capture_viewer_snapshot()` captura el viewer en el cuadro del playhead; `capture_viewer_image_without_burnin()` apaga y restaura los tracks de burn-in alrededor de la lectura
 - **LGA_NKS_Flow_S3_Panel_py/LGA_NKS_Flow_ModifyShot.py:** Modificación segura de shots ya existentes
 
 ## Conclusión

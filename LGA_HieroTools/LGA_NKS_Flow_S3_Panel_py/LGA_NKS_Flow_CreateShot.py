@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_CreateShot v1.70 | Lega
+  LGA_NKS_Flow_CreateShot v1.71 | Lega
 
   Script para crear shots en ShotGrid basado en el nombre del clip seleccionado en Hiero.
   SIN usar templates predefinidos - crea tasks manualmente para mayor control.
 
+  v1.71: Reproduciendo, el thumbnail es el del playhead. La captura pasa entera
+         al modulo compartido LGA_NKS_ThumbnailCapture.
   v1.70: No repite carpetas en sys.path en cada click.
   v1.69: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.68: Los textos de la ventana ya no nombran a Flow.
@@ -205,7 +207,8 @@ except ImportError:
 from SecureConfig_Reader import get_flow_credentials
 from LGA_NKS_Shared.LGA_NKS_ThumbnailCapture import (
     BurnInTrackError,
-    capture_viewer_image_without_burnin,
+    capture_viewer_snapshot,
+    pump_events,
 )
 
 # Importar utilidades de naming
@@ -478,7 +481,7 @@ def zoom_to_fill_in_viewer():
     if callable(zoom):
         try:
             zoom()
-            QApplication.processEvents()
+            pump_events()
             debug_print("✅ Zoom to Fill aplicado desde el viewer")
             return True
         except Exception as exc:
@@ -489,7 +492,7 @@ def zoom_to_fill_in_viewer():
         legacy_zoom = getattr(player, "zoomToFill", None) if player else None
         if callable(legacy_zoom):
             legacy_zoom()
-            QApplication.processEvents()
+            pump_events()
             debug_print("✅ Zoom to Fill aplicado desde el player legacy")
             return True
     except Exception as exc:
@@ -602,21 +605,9 @@ def create_shot_thumbnail():
 
     sequence = hiero.ui.activeSequence()
 
-    def capture_after_track_settles():
-        if not zoom_to_fill_in_viewer():
-            debug_print("⚠️ Continuando la captura sin zoom to fill")
-        debug_print("Esperando 0.5 s con el track BurnIn apagado")
-        QApplication.processEvents()
-        time.sleep(0.5)
-        QApplication.processEvents()
-        return viewer.image()
-
     try:
-        qimage = capture_viewer_image_without_burnin(
-            sequence,
-            capture_after_track_settles,
-            process_events=QApplication.processEvents,
-            logger=debug_print,
+        qimage = capture_viewer_snapshot(
+            viewer, sequence, zoom_to_fill_in_viewer, logger=debug_print
         )
     except BurnInTrackError as exc:
         debug_print(

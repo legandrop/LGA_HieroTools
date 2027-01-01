@@ -161,6 +161,9 @@ no es 0. Los demás se buscan por `objectName` y se frenan con `stopPlaying()`,
 un slot de Qt del visor que está en 16.0 y 17.0; de ésos no se puede saber si
 reproducen.
 
+`stop_viewer()` frena un solo visor, sin congelar la ventana: lo usa la captura de
+Thumbnail, Slate Frame y Create Shot, que después sí reanuda.
+
 ## Rapidez y repintado
 
 Los nombres de columna se resuelven una vez en un diccionario por vista. Se

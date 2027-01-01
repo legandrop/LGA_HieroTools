@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_StopPlayback v1.04 | Lega
+  LGA_NKS_StopPlayback v1.05 | Lega
 
   Frena la reproduccion de todos los visores antes de cerrar paneles.
 
@@ -12,6 +12,7 @@ ____________________________________________________________________
   hiero.ui solo da el visor activo. Los demas se buscan como widgets de Qt y
   se frenan con stopPlaying(), un slot propio del visor en NKS 16 y 17.
 
+  v1.05: stop_viewer(), para frenar un solo visor antes de capturarlo.
   v1.04: Tambien espera a los visores de fondo. stopPlaying() vuelve antes de que
          frenen: necesitan procesar eventos, y cerrar la planilla en ese momento
          tardaba 10 s. Las esperas van adentro de timeline_change().
@@ -62,6 +63,11 @@ def _stop_current(viewer, log):
             QtCore.QEventLoop.ExcludeUserInputEvents, 10
         )
     return True
+
+
+def stop_viewer(viewer, log=None):
+    """Frena solo ese visor y espera a que lo confirme. True si reproducia."""
+    return _stop_current(viewer, log or (lambda _text: None))
 
 
 def _settle_background(count, log):

@@ -1,17 +1,31 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ThumbnailCapture v1.00 | Lega
+  LGA_NKS_ThumbnailCapture v1.01 | Lega
 
   Captura imagenes del viewer sin incluir el track de burn-in y restaura
   exactamente el estado previo del timeline al terminar.
 
+  v1.01: capture_viewer_snapshot(), una sola captura para Thumbnail, Slate Frame
+         y Create Shot. Si el viewer reproduce, lo frena en el cuadro del
+         playhead antes de leer y despues sigue: la imagen podia ser de otro
+         plano. Mientras captura no se atienden clicks ni teclas.
   v1.00: Proteccion compartida para Thumbnail y Create Shot. Busca el
          VideoTrack llamado exactamente BurnIn y conserva su estado.
 ____________________________________________________________________
 """
 
+import time
 from contextlib import contextmanager
+
+from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_viewer
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
+
+
+# Lo que se le da al viewer para dibujar el cuadro sin BurnIn antes de leerlo.
+SETTLE_TIMEOUT = 0.5
+# Tope para que el viewer informe que volvio a reproducir.
+RESUME_TIMEOUT = 0.5
 
 
 class BurnInTrackError(RuntimeError):
@@ -138,3 +152,65 @@ def capture_viewer_image_without_burnin(
         logger=logger,
     ):
         return capture_image()
+
+
+def pump_events():
+    """Procesa eventos sin los del usuario: nadie aprieta otro boton en el medio."""
+    QtCore.QCoreApplication.processEvents(QtCore.QEventLoop.ExcludeUserInputEvents)
+
+
+def _hold_playhead(viewer, frame, logger):
+    """Frena el viewer en `frame`, el cuadro del playhead."""
+    stop_viewer(viewer, lambda text: _log(logger, text))
+    # Los eventos de la espera pueden correrlo, y el clip ya se leyo antes.
+    if viewer.time() != frame:
+        viewer.setTime(frame)
+    _log(logger, f"Reproduccion frenada en el cuadro {frame} para capturar")
+
+
+def _resume(viewer, speed, logger):
+    """
+    Apagar un track reproduciendo solo la pausa: Nuke sigue solo. Aca igual.
+
+    Espera a que el viewer informe que arranco (medido: ~30 ms). Un segundo click en
+    cola entraria antes, lo veria quieto y capturaria sin frenarlo.
+    """
+    try:
+        viewer.setPlaybackSpeed(speed)
+        limit = time.perf_counter() + RESUME_TIMEOUT
+        while not viewer.playbackSpeed() and time.perf_counter() < limit:
+            pump_events()
+            QtCore.QThread.msleep(1)
+    except Exception as exc:
+        _log(logger, f"No se pudo reanudar la reproduccion: {exc}")
+
+
+def capture_viewer_snapshot(viewer, sequence, zoom_to_fill, logger=None):
+    """
+    Imagen del viewer en el cuadro del playhead, sin BurnIn y con zoom to fill.
+
+    zoom_to_fill: el de cada tool; devuelve False si no pudo y se captura igual.
+    """
+
+    def capture_after_track_settles():
+        if not zoom_to_fill():
+            _log(logger, "No se pudo aplicar zoom to fill; se captura igualmente")
+        _log(logger, f"Esperando {SETTLE_TIMEOUT} s con el track BurnIn apagado")
+        pump_events()
+        time.sleep(SETTLE_TIMEOUT)
+        pump_events()
+        return viewer.image()
+
+    frame, speed = viewer.time(), viewer.playbackSpeed()
+    try:
+        if speed:
+            _hold_playhead(viewer, frame, logger)
+        return capture_viewer_image_without_burnin(
+            sequence,
+            capture_after_track_settles,
+            process_events=pump_events,
+            logger=logger,
+        )
+    finally:
+        if speed:
+            _resume(viewer, speed, logger)

@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Thumbs v1.06 | Lega
+  LGA_NKS_Flow_Thumbs v1.07 | Lega
 
   Crea un snapshot del viewer actual con zoom to fill y lo guarda en <drive>/<proyecto>/Thumbs.
   Organiza por nombre de proyecto extraído del archivo.
@@ -10,6 +10,8 @@ ____________________________________________________________________
   - PROYECTO_SEQ_SHOT_DESC1_DESC2 (5 bloques con descripción)
   - PROYECTO_SEQ_SHOT (3 bloques simplificado)
 
+  v1.07: Reproduciendo, la imagen es la del playhead. La captura pasa entera al
+         modulo compartido LGA_NKS_ThumbnailCapture.
   v1.06: No repite carpetas en sys.path en cada click.
   v1.05: El disco de trabajo sale de la app que tiene el proyecto. En client,
          sin AltTPath, es N: y no T:.
@@ -33,7 +35,6 @@ import time
 from datetime import datetime
 from pathlib import Path
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
-QApplication = QtWidgets.QApplication
 QRect = QtCore.QRect
 QTimer = QtCore.QTimer
 
@@ -52,7 +53,8 @@ from LGA_NKS_Shared.LGA_NKS_ContextProfile import is_client_context
 from LGA_NKS_Shared.LGA_NKS_ProjectBackend import project_scope
 from LGA_NKS_Shared.LGA_NKS_ThumbnailCapture import (
     BurnInTrackError,
-    capture_viewer_image_without_burnin,
+    capture_viewer_snapshot,
+    pump_events,
 )
 
 DEBUG = False
@@ -251,7 +253,7 @@ def zoom_to_fill_simple():
             return False
 
         # Solo un procesamiento básico de eventos
-        QApplication.processEvents()
+        pump_events()
         debug_print("✅ Procesamiento básico de eventos Qt después del zoom")
 
         return True
@@ -312,7 +314,7 @@ def get_next_available_filename(base_path, shot_name):
 
 def main():
     _reset_log()
-    debug_print("🚀 Iniciando LGA_NKS_Flow_Thumbs v1.04...")
+    debug_print("🚀 Iniciando LGA_NKS_Flow_Thumbs v1.07...")
 
     # Obtener el nombre del proyecto
     project_name = get_project_name_from_clip()
@@ -360,21 +362,8 @@ def main():
 
         sequence = hiero.ui.activeSequence()
 
-        def capture_after_track_settles():
-            debug_print("Aplicando zoom con el track BurnIn apagado")
-            if not zoom_to_fill_simple():
-                debug_print("No se pudo aplicar zoom to fill; se captura igualmente")
-            debug_print("Esperando 0.5 s con el track BurnIn apagado")
-            QApplication.processEvents()
-            time.sleep(0.5)
-            QApplication.processEvents()
-            return viewer.image()
-
-        qimage = capture_viewer_image_without_burnin(
-            sequence,
-            capture_after_track_settles,
-            process_events=QApplication.processEvents,
-            logger=debug_print,
+        qimage = capture_viewer_snapshot(
+            viewer, sequence, zoom_to_fill_simple, logger=debug_print
         )
         if qimage is None or qimage.isNull():
             print("❌ viewer.image() devolvió None o imagen nula")

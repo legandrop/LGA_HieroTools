@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_UpdateThumb v1.11 | Lega
+  LGA_NKS_Flow_UpdateThumb v1.12 | Lega
 
   Reemplaza una imagen de un shot existente en Flow (ShotGrid) con un snapshot
   del viewer actual de Hiero. Dos destinos (TARGETS):
@@ -12,6 +12,8 @@ ____________________________________________________________________
     Es otra imagen a proposito: el thumbnail se pisa seguido y el slate frame
     lo elige el coordinador una vez.
 
+  v1.12: Reproduciendo, la imagen es la del playhead. La captura pasa entera al
+         modulo compartido LGA_NKS_ThumbnailCapture.
   v1.11: No repite carpetas en sys.path en cada click.
   v1.10: Se va la copia a Flow: en ShotSync se escribe solo en ShotSync.
   v1.09: Los textos de la ventana ya no nombran a Flow.
@@ -163,7 +165,7 @@ from LGA_NKS_Shared.LGA_NKS_GetClip import get_clip_to_process  # noqa: E402
 from LGA_NKS_Slate_Config import FIELD_SLATE_FRAME  # noqa: E402
 from LGA_NKS_Shared.LGA_NKS_ThumbnailCapture import (  # noqa: E402
     BurnInTrackError,
-    capture_viewer_image_without_burnin,
+    capture_viewer_snapshot,
 )
 
 # Reutilizar los helpers de captura del snapshot del viewer (mismo comportamiento
@@ -224,20 +226,8 @@ def capture_viewer_snapshot_to_temp(target=TARGET_THUMBNAIL):
 
         sequence = hiero.ui.activeSequence()
 
-        def capture_after_track_settles():
-            if not zoom_to_fill_simple():
-                debug_print("No se pudo aplicar zoom to fill; se captura igualmente")
-            debug_print("Esperando 0.5 s con el track BurnIn apagado")
-            QApplication.processEvents()
-            time.sleep(0.5)
-            QApplication.processEvents()
-            return viewer.image()
-
-        qimage = capture_viewer_image_without_burnin(
-            sequence,
-            capture_after_track_settles,
-            process_events=QApplication.processEvents,
-            logger=debug_print,
+        qimage = capture_viewer_snapshot(
+            viewer, sequence, zoom_to_fill_simple, logger=debug_print
         )
         if qimage is None or qimage.isNull():
             debug_print("viewer.image() devolvio None o imagen nula")

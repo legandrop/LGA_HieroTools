@@ -27,9 +27,7 @@ def load_thumbnail_functions(current_viewer):
         "hiero": types.SimpleNamespace(
             ui=types.SimpleNamespace(currentViewer=current_viewer)
         ),
-        "QApplication": types.SimpleNamespace(
-            processEvents=lambda: events.append("events")
-        ),
+        "pump_events": lambda: events.append("events"),
         "debug_print": lambda *args, **kwargs: None,
     }
     exec(compile(module, str(SOURCE_PATH), "exec"), namespace)
@@ -69,17 +67,15 @@ class ThumbnailZoomTests(unittest.TestCase):
         self.assertFalse(namespace["zoom_to_fill_in_viewer"]())
 
         create_function = functions["create_shot_thumbnail"]
-        zoom_guard = next(
+        # Que un zoom fallido no corte la captura lo prueba
+        # test_thumbnail_burnin_capture.py, sobre el modulo compartido.
+        capture = next(
             node
             for node in ast.walk(create_function)
-            if isinstance(node, ast.If)
-            and isinstance(node.test, ast.UnaryOp)
-            and isinstance(node.test.operand, ast.Call)
-            and getattr(node.test.operand.func, "id", "") == "zoom_to_fill_in_viewer"
+            if isinstance(node, ast.Call)
+            and getattr(node.func, "id", "") == "capture_viewer_snapshot"
         )
-        self.assertFalse(
-            any(isinstance(node, ast.Return) for node in ast.walk(zoom_guard))
-        )
+        self.assertEqual("zoom_to_fill_in_viewer", capture.args[2].id)
 
 
 if __name__ == "__main__":
