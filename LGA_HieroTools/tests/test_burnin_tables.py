@@ -47,7 +47,7 @@ class Timer:
 class Seq:
     def __init__(self, guid, effects=1, size=(3840, 2160)):
         self.g, self.size = guid, size
-        self.effects = [types.SimpleNamespace(Class=lambda: "LGA_BurnIn", seen=None) for _ in range(effects)]
+        self.effects = [types.SimpleNamespace(Class=lambda: "LGA_BurnIn", seen=None, saved="") for _ in range(effects)]
 
     guid = lambda self: self.g
 
@@ -66,25 +66,28 @@ class Tables(unittest.TestCase):
     def setUp(self):
         Timer.now, Timer.live = 0, []
         self.reads, self.updates, self.content, self.known = [], [], {}, {}
-        self.color = False
+        self.color = self.busy = False
         self.frozen = False
         self.seq = Seq("a")
         self.viewer = Viewer()
 
-        def tablas(seq, releer=True):
+        def tablas(seq, releer=True, pedida=""):
+            self.asked.append(pedida)
+            old = self.known.get(seq.g)
             if releer or seq.g not in self.known:
                 self.reads.append(seq.g)
                 self.known[seq.g] = "%s%s" % (seq.g, self.content.get(seq.g, 0))
-            return self.known[seq.g]
+            return seq.g, () if old == self.known[seq.g] else ("cs",)
 
-        def update_now(node, fmt=None, force=True, what="", table=None):
+        def update_now(node, fmt=None, force=True, what="", table=None, parts=()):
             self.undo_was_off.append(self.undo["off"])
-            changed = force or node.seen != (fmt, table)
+            changed = force or bool(parts) or node.seen != (fmt, table)
             node.seen = (fmt, table)
             if changed:
                 self.updates.append((node, fmt))
             return changed
 
+        self.asked, self.masks = [], []
         self.undo, self.undo_was_off = {"off": False}, []
         undo = types.SimpleNamespace(disabled=lambda: self.undo["off"], disable=lambda: self.undo.update(off=True),
                                      enable=lambda: self.undo.update(off=False))
@@ -95,9 +98,12 @@ class Tables(unittest.TestCase):
             "hiero": types.SimpleNamespace(ui=ui), "hiero.ui": ui,
             "LGA_NKS_Shared": types.ModuleType("LGA_NKS_Shared"),
             "LGA_NKS_Shared.LGA_QtAdapter_HieroTools": types.SimpleNamespace(QtCore=types.SimpleNamespace(QTimer=Timer)),
-            "LGA_NKS_BurnIn_Effect": types.SimpleNamespace(update_now=update_now, _seq_format=lambda s: s.size),
-            "LGA_NKS_BurnIn_Fast": types.SimpleNamespace(tablas=tablas, clave=lambda s: s.g, cambio_colorspace=lambda f: self.color,
-                                                         suelta_clips=lambda: self.reads.append("suelta")),
+            "LGA_NKS_BurnIn_Effect": types.SimpleNamespace(update_now=update_now, _seq_format=lambda s: s.size, is_busy=lambda: self.busy,
+                                                           schedule_update=self.updates.append),
+            "LGA_NKS_BurnIn_Fast": types.SimpleNamespace(tablas=tablas, clave=lambda s: s.g, PARTES=("cs", "tk", "pl"),
+                                                         tabla_de=lambda n: n.saved, cambio_colorspace=lambda f: self.color,
+                                                         suelta_cerrados=lambda: self.reads.append("suelta")),
+            "LGA_NKS_BurnIn_Layout": types.SimpleNamespace(FIELDS=()),
             "LGA_NKS_BurnIn_Logic": types.SimpleNamespace(_log=self.fail),
         }
         patch = mock.patch.dict(sys.modules, fakes)
@@ -108,7 +114,8 @@ class Tables(unittest.TestCase):
         with mock.patch("builtins.print"), mock.patch("traceback.print_exc"):
             spec.loader.exec_module(self.m)  # sin nuke el registro no llega a correr
         # El nuke falso entra recien ahora, para que el registro no corra al importar.
-        late = mock.patch.dict(sys.modules, {"nuke": types.SimpleNamespace(Undo=undo)})
+        late = mock.patch.dict(sys.modules, {"nuke": types.SimpleNamespace(Undo=undo, thisNode=lambda: None, thisKnob=lambda: types.SimpleNamespace(
+            name=lambda: self.knob))})
         late.start()
         self.addCleanup(late.stop)
         self.m._seq_project_open = lambda seq: True
@@ -238,6 +245,47 @@ class Tables(unittest.TestCase):
         self.edit()
         Timer.advance(1000)
         self.assertFalse(self.undo["off"])
+
+    def test_the_mask_leaves_no_undo_steps(self):
+        effect, ui = sys.modules["LGA_NKS_BurnIn_Effect"], sys.modules["hiero.ui"]
+        effect.viewer_mask_aspect = lambda: 1.5
+        effect.apply_mask = lambda _n, aspect: self.masks.append((aspect, self.undo["off"])) or True
+        effect.update_now = lambda *_a, **_k: False
+        ui.currentViewer = lambda: self.viewer
+        self.m._perf_tick, self.m._tables_tick, self.m._log = (lambda *_a: None,) * 3
+        self.m._has_open_viewer = lambda: True
+        self.m._viewer_matches_sequence = lambda _v, _k: True
+        self.m._mask_tick()
+        self.assertEqual((self.masks, self.undo["off"]), ([(1.5, True)], False))
+
+    def test_register_connects_the_effect_with_the_tables(self):
+        fakes = {n: mock.MagicMock() for n in ("nuke", "hiero", "hiero.ui", "hiero.core", "LGA_NKS_BurnIn_Logic",
+                                               "LGA_NKS_Shared.LGA_QtAdapter_HieroTools")}
+        with mock.patch.dict(sys.modules, fakes), mock.patch.object(sys, "path", list(sys.path)):
+            self.m._register()
+        self.assertIs(sys.modules["LGA_NKS_BurnIn_Effect"].on_setup, self.m._on_edit_event)
+        fakes["nuke"].addKnobChanged.assert_called_once_with(self.m._on_knob_changed, nodeClass="LGA_BurnIn")
+
+    def test_undo_of_the_message_checks_everything_again(self):
+        self.settle()
+        self.knob = "bi_pm"
+        self.busy = True  # la escritura propia
+        self.m._on_knob_changed()
+        Timer.advance(1000)
+        self.assertEqual((self.reads, self.updates), ([], []))
+        self.busy = False
+        self.m._on_knob_changed()
+        Timer.advance(1000)
+        self.assertEqual((self.reads, len(self.updates)), (["a"], 1), "nada cambio en la tabla y se revisa igual")
+        self.edit()
+        Timer.advance(1000)
+        self.assertEqual(len(self.updates), 1, "una sola vez")
+
+    def test_the_saved_table_of_the_effects_is_asked_for(self):
+        self.seq = Seq("a", effects=2)
+        self.seq.effects[1].saved = "guardada"
+        self.settle()
+        self.assertEqual(self.asked, ["guardada"])
 
     def test_every_event_reaches_its_handler(self):
         seen = {}

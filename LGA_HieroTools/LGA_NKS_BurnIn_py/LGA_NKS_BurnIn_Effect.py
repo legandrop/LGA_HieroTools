@@ -202,11 +202,11 @@ def _in_hiero():
         return False
 
 
-def apply(gizmo, fmt=None, table=None, force=False):
+def apply(gizmo, fmt=None, table=None, force=False, parts=()):
     """Lleva los knobs del gizmo a lo que dibuja. True si hubo que volver a dibujar. Sin formato conocido va en UHD
     hasta que se active su secuencia o, fuera de Hiero, hasta que se conecte la entrada."""
     fmt = fmt or _timeline_format(gizmo) or (None if _in_hiero() else _input_format(gizmo)) or (3840.0, 2160.0)
-    return bi_fast.aplica(gizmo, fmt, table, force)
+    return bi_fast.aplica(gizmo, fmt, table, force, parts)
 
 
 _script_hooks = [False]
@@ -236,6 +236,15 @@ def _on_input_change():
         _log("ERROR al conectar la entrada: {}".format(exc))
 
 
+def _report_errors():
+    """Despues de cada render de un script: nadie mas mira los errores del motor fuera de Hiero."""
+    error = bi_fast.error_del_motor()
+    if error:
+        import sys
+
+        print("[LGA_BurnIn] ERROR: {}".format(error), file=sys.stderr)
+
+
 def _ensure_script_hooks():
     if _script_hooks[0]:
         return
@@ -243,6 +252,7 @@ def _ensure_script_hooks():
 
     nuke.addBeforeRender(_apply_script)
     if not _in_hiero():
+        nuke.addAfterRender(_report_errors)
         nuke.addOnScriptLoad(_apply_script)
         nuke.addKnobChanged(_on_input_change, nodeClass="LGA_BurnIn")
     _script_hooks[0] = True
@@ -297,7 +307,7 @@ def _flush_pending():
         update_now(gizmo)
 
 
-def update_now(gizmo, fmt=None, force=True, what="actualizacion", table=None):
+def update_now(gizmo, fmt=None, force=True, what="actualizacion", table=None, parts=()):
     """Aplica los knobs y ensucia el efecto con un solo write (bi_pm o bi_rev,
     que estan en los mensajes). Con force=False no lo ensucia si no cambio
     nada. Los writes de aca no re-entran al knobChanged. True si hubo que
@@ -310,7 +320,7 @@ def update_now(gizmo, fmt=None, force=True, what="actualizacion", table=None):
     t0 = time.perf_counter()
     redraw = False
     try:
-        redraw = apply(gizmo, fmt, table, force)
+        redraw = apply(gizmo, fmt, table, force, parts)
     except Exception as exc:
         _log("ERROR en {}: {}".format(what, exc))
     finally:
@@ -388,9 +398,13 @@ def _active_table():
     try:
         import hiero.ui
 
-        return bi_fast.tablas(hiero.ui.activeSequence(), releer=False)
+        return bi_fast.tablas(hiero.ui.activeSequence(), releer=False)[0]
     except Exception:
         return ""  # fuera de Hiero no hay secuencia
+
+
+# Lo pone el registro: pide leer las tablas. Un efecto pegado trae la de la secuencia de donde se copio.
+on_setup = None
 
 
 def setup(node):
@@ -414,5 +428,7 @@ def setup(node):
         # Uno cargado de un proyecto conserva la suya: la activa puede ser otra.
         new = not gizmo["bi_pm"].getText()
         update_now(gizmo, force=False, what="setup", table=_active_table() if new else None)
+        if on_setup is not None:
+            on_setup()
     except Exception as exc:
         _log("ERROR en setup: {}".format(exc))

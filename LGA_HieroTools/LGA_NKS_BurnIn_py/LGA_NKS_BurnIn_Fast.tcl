@@ -8,13 +8,12 @@ proc lga_bi {lay id {rev 0}} {
     set k "$id|$rev|[frame]|[metadata input/filename]|[metadata input/frame]"
     if {![info exists lga_bm(k)] || $lga_bm(k) ne $k} {
         foreach {cfg lga_bk} [concat [split $id .] {{} {}}] break
-        # Lo que se dibuja sin su configuracion o su tabla (un proyecto recien abierto) queda anotado para dibujarlo otra vez.
-        set hay [info exists ::lga_bc_${cfg}(fs)]
-        if {!$hay || ($lga_bk ne "" && ![info exists ::lga_bt($lga_bk)])} {
-            set lga_bm(sin) 1
-            catch { set ::lga_bx($id|[expr {int($rev)}]) 1 }
-            if {!$hay} { return " " }
-        }
+        if {[catch { expr {int($rev)} } q]} { set q 0 }
+        set q "$id|$q"
+        if {$lga_bk ne "" && ![info exists ::lga_bt($lga_bk)]} { set lga_bm(sin) 1 }
+        # Sin su configuracion (un proyecto recien abierto) no se dibuja nada: queda anotado para dibujarlo otra vez.
+        if {![info exists ::lga_bc_${cfg}(fs)]} { set lga_bm(sin) 1; set ::lga_bx($q) 1; return " " }
+        if {$q ne $::lga_bq} { lga_bi_abre $q }
         if {[catch {lga_bi_calc $cfg} r]} { set lga_bm(err) $r; set r {} }
         set lga_bm(v) $r
         set lga_bm(k) $k
@@ -23,6 +22,84 @@ proc lga_bi {lay id {rev 0}} {
     set r [lindex $lga_bm(v) $lay]
     if {$r eq ""} { return " " }
     return $r
+}
+
+# ── Tablas ──
+# lga_bk: tabla del efecto que se esta armando (lga_bcs_<k> colorspace, lga_btk_<k> tracks, lga_bp_<k> aPlate por
+# tramos de 64). Cada respuesta que se usa para dibujar queda anotada en lga_br_<q> (q = config.tabla|rev): cuando la
+# tabla cambia, lga_bi_revisa vuelve a preguntar lo mismo y dice si algo de lo dibujado saldria distinto.
+
+proc lga_bi_abre {q} {
+    global lga_bq lga_brl
+    set lga_bq $q
+    set i [lsearch -exact $lga_brl $q]
+    if {$i >= 0} { set lga_brl [lreplace $lga_brl $i $i] }
+    lappend lga_brl $q
+    # Se guardan las ultimas 12; de una olvidada no se sabe que mostraba y se vuelve a dibujar.
+    if {[llength $lga_brl] > 12} {
+        set v [lindex $lga_brl 0]
+        set lga_brl [lrange $lga_brl 1 end]
+        unset -nocomplain ::lga_br_$v
+        set ::lga_brx($v) 1
+    }
+}
+
+proc lga_bi_tabla {parte clave} {
+    upvar #0 lga_br_$::lga_bq A
+    return [set A($parte,$clave) [eval [list lga_bi_t_$parte] $clave]]
+}
+
+proc lga_bi_revisa {q partes} {
+    global lga_bk
+    if {[info exists ::lga_brx($q)]} { return 1 }
+    upvar #0 lga_br_$q A
+    set lga_bk ""
+    regexp {\.([0-9a-f]+)\|} $q x lga_bk
+    foreach p $partes {
+        foreach {c v} [array get A $p,*] {
+            # Un clip que ya no esta en el timeline (otra version, borrado): lo dibujado con el no se ve mas.
+            if {$p ne "pl" && ![info exists ::lga_bcs_${lga_bk}([lindex [string range $c 3 end] 0])]} continue
+            if {[eval [list lga_bi_t_$p] [string range $c 3 end]] ne $v} { return 1 }
+        }
+    }
+    return 0
+}
+
+proc lga_bi_t_cs {clip} {
+    upvar #0 lga_bcs_$::lga_bk A
+    if {[info exists A($clip)]} { return $A($clip) }
+    # Un clip que no esta en la tabla: se avisa una vez, por si Nuke no aviso la edicion que lo trajo.
+    if {![info exists ::lga_bf($::lga_bk,$clip)]} { set ::lga_bf($::lga_bk,$clip) 1; set ::lga_bm(sin) 1 }
+    return ""
+}
+
+# 1 si el track de ese clip depende del frame (esta en mas de uno)
+proc lga_bi_varios {clip} {
+    upvar #0 lga_btk_$::lga_bk A
+    return [expr {[info exists A($clip)] && [lindex $A($clip) 0 1] ne ""}]
+}
+
+# fr vacio: se pregunto cuando estaba en un solo track
+proc lga_bi_t_tk {clip fr} {
+    upvar #0 lga_btk_$::lga_bk A
+    if {![info exists A($clip)]} { return "" }
+    if {[lga_bi_varios $clip]} {
+        if {$fr eq ""} { return "?" }
+        foreach e $A($clip) { if {[lindex $e 1] <= $fr && $fr <= [lindex $e 2]} { return [lindex $e 0] } }
+    }
+    return [lindex $A($clip) 0 0]
+}
+
+# TC de aPlate en ese frame, en cuadros; vacio si no hay
+proc lga_bi_t_pl {fr} {
+    upvar #0 lga_bp_$::lga_bk A
+    set b [expr {$fr / 64}]
+    if {![info exists A($b)]} { return "" }
+    foreach e $A($b) {
+        foreach {a z ini vel} $e break
+        if {$a <= $fr && $fr <= $z} { return [expr {$ini + int(floor(($fr - $a) * $vel + 0.5))}] }
+    }
+    return ""
 }
 
 # Nuke redondea cada avance y cada kerning a pixeles enteros del tamano de letra s (medido en el visor): todo va en
@@ -119,28 +196,26 @@ proc lga_bi_texto {cv f fn} {
     return [string map {\r\n " " \n " " \r " "} $v]
 }
 
-# lga_bk: tabla del efecto que se esta armando (lga_bcs_<k> colorspace, lga_btk_<k> tracks, lga_bp_<k> aPlate por tramos de 64).
+proc lga_bi_num {args} {
+    foreach v $args { if {![string is double -strict $v]} { return 0 } }
+    return 1
+}
+
 proc lga_bi_campo {cv f fn} {
     upvar #0 $cv c
-    global lga_bk
-    upvar #0 lga_bcs_$lga_bk lga_bcs lga_btk_$lga_bk lga_btk
     switch -- $f {
         clip    { return [metadata hiero/clip] }
-        cspace  { set k [metadata hiero/clip]; return [expr {[info exists lga_bcs($k)] ? $lga_bcs($k) : ""}] }
-        res     { set w [metadata input/width]; set h [metadata input/height]; if {$w eq "" || $h eq ""} { return "" }; return "[expr {int($w)}]x[expr {int($h)}]" }
+        cspace  { return [lga_bi_tabla cs [list [metadata hiero/clip]]] }
+        res     { set w [metadata input/width]; set h [metadata input/height]; if {![lga_bi_num $w $h]} { return "" }; return "[expr {int($w)}]x[expr {int($h)}]" }
         frame   { set v [metadata input/frame]; return [expr {$v eq "" ? "" : "$c(lf)$v"}] }
         tc      { set v [metadata input/timecode]; return [expr {$v eq "" ? "" : "$c(lt)$v"}] }
-        fps     { set v [metadata input/frame_rate]; if {$v eq ""} { return "" }; return "[format %g $v] fps" }
+        fps     { set v [metadata input/frame_rate]; if {![lga_bi_num $v]} { return "" }; return "[format %g $v] fps" }
         track   {
             set k [metadata hiero/clip]
-            if {![info exists lga_btk($k)]} {
-                # Un script exportado no tiene tabla, pero Hiero le escribe el track en la metadata.
-                set v [metadata hiero/track]
-                return [expr {$v eq "" ? "" : "$c(lk)$v"}]
-            }
-            set fr [frame]
-            foreach e $lga_btk($k) { if {[lindex $e 1] <= $fr && $fr <= [lindex $e 2]} { return "$c(lk)[lindex $e 0]" } }
-            return "$c(lk)[lindex $lga_btk($k) 0 0]"
+            set v [lga_bi_tabla tk [list $k [expr {[lga_bi_varios $k] ? int([frame]) : ""}]]]
+            # Un script exportado no tiene tabla, pero Hiero le escribe el track en la metadata.
+            if {$v eq ""} { set v [metadata hiero/track] }
+            return [expr {$v eq "" ? "" : "$c(lk)$v"}]
         }
         date    { return [lindex [split [metadata input/mtime] " "] 0] }
         codec   { return [lga_bi_codec $fn] }
@@ -149,34 +224,28 @@ proc lga_bi_campo {cv f fn} {
     return ""
 }
 
-# 1 si el campo coincide con el objetivo; ante la duda, 1
+# 1 si el campo coincide con el objetivo; con un dato ausente o ilegible, 1
 proc lga_bi_ok {cv f fn} {
     upvar #0 $cv c
-    global lga_bk
-    upvar #0 lga_bp_$lga_bk lga_bp
     switch -- $f {
         res {
+            set w [metadata input/width]; set h [metadata input/height]
+            if {![lga_bi_num $w $h]} { return 1 }
             if {[lsearch -exact $c(ext) [string tolower [string range [file extension $fn] 1 end]]] < 0} { return 1 }
-            return [expr {[lsearch -exact $c(res) "[expr {int([metadata input/width])}]x[expr {int([metadata input/height])}]"] >= 0}]
+            return [expr {[lsearch -exact $c(res) "[expr {int($w)}]x[expr {int($h)}]"] >= 0}]
         }
         fps {
-            set t $c(fps)
+            set v [metadata input/frame_rate]; set t $c(fps)
             if {$t eq ""} { set t [metadata hiero/sequence/frame_rate] }
-            if {$t eq ""} { return 1 }
-            return [expr {abs([metadata input/frame_rate] - $t) < 0.001}]
+            if {![lga_bi_num $v $t]} { return 1 }
+            return [expr {abs($v - $t) < 0.001}]
         }
         tc {
-            set fr [expr {int([frame])}]
-            set b [expr {$fr / 64}]
-            if {![info exists lga_bp($b)]} { return 1 }
-            foreach e $lga_bp($b) {
-                foreach {a z ini vel} $e break
-                if {$a <= $fr && $fr <= $z} {
-                    if {[scan [metadata input/timecode] {%d:%d:%d%*[:;]%d} h m s q] != 4} { return 1 }
-                    set base [expr {int(floor([metadata input/frame_rate] + 0.5))}]
-                    return [expr {(($h * 60 + $m) * 60 + $s) * $base + $q == $ini + int(floor(($fr - $a) * $vel + 0.5))}]
-                }
-            }
+            set v [metadata input/frame_rate]
+            if {![lga_bi_num $v]} { return 1 }
+            if {[scan [metadata input/timecode] {%d:%d:%d%*[:;]%d} h m s q] != 4} { return 1 }
+            set ref [lga_bi_tabla pl [expr {int([frame])}]]
+            return [expr {$ref eq "" || (($h * 60 + $m) * 60 + $s) * int(floor($v + 0.5)) + $q == $ref}]
         }
     }
     return 1
@@ -228,7 +297,7 @@ proc lga_bi_calc {id} {
                 foreach f $l {
                     set px [expr {int(floor($x + $pad - [lindex $md($f) 0] + 0.5))}]
                     set fin [expr {$px + [lindex $md($f) 2]}]
-                    if {[catch { lga_bi_ok $cv $f $fn } ok]} { set ok 1 }
+                    if {[catch { lga_bi_ok $cv $f $fn } ok]} { set ::lga_bm(err) "comparar $f: $ok"; set ok 1 }
                     if {$ok} {
                         append T($li) [lga_bi_mv $fs [expr {$px - ([info exists pt($li)] ? $pt($li) : 0)}]] $t($f); set pt($li) $fin
                     } else {
@@ -316,3 +385,5 @@ set lga_bm(n) 0
 set lga_bm(err) ""
 set lga_bm(sin) 0
 set lga_bk ""
+set lga_bq ""
+set lga_brl {}

@@ -7,6 +7,7 @@ hiero.ui.currentViewer() crea uno si no hay ninguno. Dos caminos llegaban ahi:
   - el propio cambio, si arranca sin visor (proyecto recien cerrado).
 """
 
+import contextlib
 import types
 import unittest
 from unittest import mock
@@ -138,6 +139,7 @@ class BlankViewerTest(base.Case):
         exec(compile(source[:start], str(BURNIN), "exec"), module.__dict__)
         module._perf_tick = lambda: None
         module._tables_tick = lambda _viewer, _seq: None  # test_burnin_tables.py
+        module._without_nuke_undo = contextlib.nullcontext
         module._seq_project_open = lambda _seq: True
         module._burnins_of = lambda _seq: []
         module._viewer_matches_sequence = lambda viewer, _key: viewer is not None

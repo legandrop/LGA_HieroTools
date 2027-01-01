@@ -165,6 +165,11 @@ def _on_knob_changed():
     if k is None:
         return
     name = k.name()
+    if name == "bi_pm":
+        # Lo cambio otro (deshacer): lo que se ve puede ser de antes de la ultima edicion.
+        _state["tables_all"] = True
+        _on_edit_event()
+        return
     if not name.startswith("bi_") or name in _KNOBS_DIRECTOS:
         return
     if _es_derivado(name, bi_layout.FIELDS):
@@ -376,9 +381,10 @@ def _mask_tick():
             return
         _state["mask_key"] = key
         changed = 0
-        for node in _burnins_of(seq):
-            if bi_effect.apply_mask(node, aspect):
-                changed += 1
+        with _without_nuke_undo():
+            for node in _burnins_of(seq):
+                if bi_effect.apply_mask(node, aspect):
+                    changed += 1
         if changed:
             _log("mascara del viewer {} -> {} efecto(s)".format(aspect, changed))
     except Exception as exc:
@@ -392,8 +398,8 @@ def _mask_tick():
 # guarda una tabla por secuencia y aca se decide cuando leerla. Una edicion
 # solo prende un timer que se reinicia con cada evento: una rafaga termina en
 # UNA lectura (7 ms en una secuencia real de 340 clips). Reproduciendo se
-# espera a que pare. El nombre de la tabla sale de su contenido y cada efecto
-# lleva el suyo: si nada cambio, o si solo se cambio de timeline, no se toca nada.
+# espera a que pare. El motor anota que respuestas de la tabla uso cada cuadro: un
+# efecto se vuelve a dibujar solo si alguna de esas respuestas ahora es otra.
 # El vigia de 500 ms es el respaldo: agarra un cambio de secuencia que no haya
 # avisado, lo que quedo pendiente y el colorspace, que no tiene evento fiable.
 
@@ -448,12 +454,15 @@ def _sync_tables():
             return False
         if reread:
             _state["tables_dirty"] = False
-        table = bi_fast.tablas(seq, reread)
+        asked = [name for name in map(bi_fast.tabla_de, effects) if name]
+        table, parts = bi_fast.tablas(seq, reread, asked[0] if asked else "")
+        if _state.pop("tables_all", False):
+            parts = bi_fast.PARTES
         _state["tables_key"] = key
         done = False
         with _without_nuke_undo():
             for node in effects:
-                done = bi_effect.update_now(node, fmt, force=False, what="tablas", table=table) or done
+                done = bi_effect.update_now(node, fmt, force=False, what="tablas", table=table, parts=parts) or done
         return done
     except Exception as exc:
         _state["tables_dirty"] = False
@@ -508,10 +517,10 @@ def _start_tables_timer(ms):
 
 
 def _on_project_closed(event=None):
-    """Suelta los clips del proyecto cerrado y vuelve a leer la tabla."""
+    """Suelta los clips y las tablas del proyecto cerrado y vuelve a leer la activa."""
     import LGA_NKS_BurnIn_Fast as bi_fast
 
-    bi_fast.suelta_clips()
+    bi_fast.suelta_cerrados()
     _on_edit_event()
 
 
@@ -559,9 +568,11 @@ def _register():
         sys.path.insert(0, package_dir)
     nuke.pluginAddPath(package_dir)
 
+    import LGA_NKS_BurnIn_Effect as bi_effect
     import LGA_NKS_BurnIn_Logic as bi_logic
 
     bi_logic.perf_header()
+    bi_effect.on_setup = _on_edit_event
 
     action = QAction(QtGui.QIcon("icons:Text.png"), "LGA BurnIn", None)
     action.setObjectName("foundry.timeline.effect.addLGABurnIn")

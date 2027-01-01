@@ -167,7 +167,9 @@ Input -> Dot -> BI_Back -> BI_Text -> BI_Red -> (lo mismo _L y _R, solo con cost
   corte no puede salir el dato del cuadro anterior. Si falta el motor el
   mensaje es un espacio, no un error de TCL sobre la imagen.
 - **Un dato ilegible no borra nada mas**: cada campo va aparte. Uno que no se
-  puede armar queda vacio; una comparacion que no se puede hacer, sin rojo.
+  puede armar queda vacio; una comparacion que no se puede hacer, sin rojo. Un
+  dato ausente no se anota; un error del motor si: `ERROR` en el log y, en el
+  render de un script, tambien en su salida.
   Los saltos de linea de un valor salen como espacios.
 - **Puente** (`LGA_NKS_BurnIn_Fast.py`): `aplica()` corre cuando cambia un
   knob, el formato, la mascara, la config o la tabla. Registra en TCL la
@@ -196,20 +198,34 @@ Colorspace, track y TC de aPlate no viajan en la metadata del cuadro. Se leen
 de la secuencia a una tabla TCL (`Fast.tablas`, 7 ms con 340 clips) y el
 dibujo solo consulta.
 
-- **El nombre de la tabla sale de su contenido** y cada efecto lleva el de la
-  suya en `bi_pm`. Cambiar de timeline, guardar con otro nombre o deshacer un
-  cambio no escribe nada si el contenido es el mismo. Dos timelines, o dos
-  versiones de un proyecto (comparten los guid), no se mezclan.
+- **Una edicion redibuja solo si cambia algo que se ve.** El motor anota que le
+  contesto la tabla a cada cuadro que dibujo (`lga_br_*`). Despues de una
+  edicion, `lga_bi_revisa` hace las mismas preguntas a la tabla nueva y solo si
+  alguna respuesta es otra se escribe `bi_rev`. Mover, agregar o borrar clips,
+  cambiar versiones (un Pull) o tocar plates en otra parte no escribe nada.
+  Cuando algo si cambia se escribe un solo knob, que vale para todo el efecto;
+  falta medir en Nuke cuantos cuadros vuelve a dibujar.
+- **Costo**, con 340 clips y 340 plates, fuera de Nuke: 2 ms si la edicion no
+  cambia la tabla; con los 6.800 cuadros ya dibujados, 11 ms un cambio de
+  version y 28 agregar un plate.
+- **El nombre de la tabla es fijo** y cada efecto lleva el de la suya en
+  `bi_pm`. Cambiar de timeline o guardar con otro nombre no escribe nada. Con
+  dos versiones de un proyecto abiertas (comparten los guid y el `bi_pm`
+  guardado), la segunda toma un nombre nuevo.
 - **Cuando se lee**: al activar una secuencia por primera vez y despues de una
-  edicion, un cambio de version, una carga o un guardado. Los eventos seguidos
-  se juntan en una lectura 300 ms despues del ultimo; reproduciendo se espera
-  a que pare. Actualizar los efectos no deja pasos en Deshacer.
+  edicion, un cambio de version, una carga, un guardado, agregar o pegar un
+  efecto, o deshacer un cambio del efecto. Los eventos seguidos se juntan en una
+  lectura 300 ms despues del ultimo; reproduciendo se espera a que pare.
+- **Deshacer**: la actualizacion por tablas y por la mascara corre con el undo de
+  Nuke apagado: no es algo que hizo el usuario. El setup de un efecto nuevo no:
+  es parte de agregarlo, y apagarlo ahi podria cortar ese paso.
+- **Al cerrar un proyecto** se borran sus tablas de la memoria.
 - **Colorspace**: Nuke no avisa. Cada 3 s, sin reproducir, se miran solo los
   clips bajo el playhead.
 - **Respaldo**: el vigia de 500 ms de la mascara toma lo que haya quedado
   pendiente.
 - **Proyecto recien abierto**: lo que se dibujo antes de tener su
-  configuracion o su tabla queda anotado en TCL (`lga_bx`) y se dibuja de nuevo.
+  configuracion o su tabla se dibuja de nuevo.
 
 ## Fuera de Hiero (export, NukeX)
 
@@ -436,10 +452,10 @@ duena (el pivote se fuerza con el formato del Read).
 |---|---|---|
 | `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_has_open_viewer`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick`, `_sync_tables`, `_tables_tick`, `_on_edit_event`, `_on_view_event`, `_on_project_closed` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Layout.py` | `import LGA_NKS_BurnIn_Layout` | `line_height` (`CAP_HEIGHT_FS`, `TEXT_DY_FS`), `parse`, `dump`, `active`, `default_state`, `fresh_arrangement`, `move_to`, `move_next_to`, `slot_of`, `visible_fields`, `stack_state`, `set_stack`, `is_default`, `compute`, `mask_inset`, `side_pivot`, `line_height` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.py` | `import LGA_NKS_BurnIn_Fast` | `aplica`, `config`, `grilla`, `registra`, `look_de`, `tablas`, `tabla_de`, `clave`, `lee_tablas`, `cambio_colorspace`, `suelta_clips`, `novedades`, `asegura_tcl` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.tcl` | lo registra `asegura_tcl` | `lga_bi`, `lga_bi_calc`, `lga_bi_texto`, `lga_bi_campo`, `lga_bi_ok`, `lga_bi_med`, `lga_bi_mv`, `lga_bi_fill`, `lga_bi_banda` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.py` | `import LGA_NKS_BurnIn_Fast` | `aplica`, `config`, `grilla`, `registra`, `look_de`, `tablas`, `tabla_de`, `clave`, `lee_tablas`, `cambio_colorspace`, `suelta_cerrados`, `novedades`, `error_del_motor`, `asegura_tcl` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.tcl` | lo registra `asegura_tcl` | `lga_bi`, `lga_bi_calc`, `lga_bi_texto`, `lga_bi_campo`, `lga_bi_tabla`, `lga_bi_revisa`, `lga_bi_ok`, `lga_bi_med`, `lga_bi_mv`, `lga_bi_fill`, `lga_bi_banda` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_ok` (puntos rojos del panel), `get_config`, `invalidate_cache`, `_res_targets` / `_res_matches`, `_plate_tc_frames`, `layout_text`, `viewer_frame`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `setup`, `schedule_update`, `update_now`, `is_busy`, `apply`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_input_format`, `_apply_script`, `_on_input_change` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `setup`, `schedule_update`, `update_now`, `is_busy`, `apply`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_input_format`, `_apply_script`, `_on_input_change`, `_report_errors`, `on_setup` |
 | `LGA_HieroTools/LGA_NKS_ViewerTL_Panel_py/LGA_NKS_Viewer_Mask.py` | `from LGA_NKS_ViewerTL_Panel_py import LGA_NKS_Viewer_Mask` | `set_mask`, `apply_mask` (el boton 3:2; solo pone la mascara para LGA_BurnIn) |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Panel.py` | `import LGA_NKS_BurnIn_Panel` | `show_panel`, `_perf_open`, `BurnInPanel`, `BurnInMap`, `TickSlider`, `Segmented`, `HieroController` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Config.py` | `import LGA_NKS_BurnIn_Config` | `resolve`, `parse_res`, `parse_res_targets`, `format_res_targets`, `parse_fps`, `load_user_file`, `save_user_file`, `list_presets`, `load_preset`, `save_preset` |
