@@ -356,7 +356,7 @@ Los nombres de track se obtienen via `track_for_task()` (de `LGA_NKS_TaskSelecti
      f. Deshabilitar track item
 ```
 
-Un solo Ctrl+Z deshace todo lo que Hiero registró en el paso 6.
+Un solo Ctrl+Z deshace todo lo que Hiero registró en el paso 6, para todas las tasks y todos los shots de la ventana. Si hay shots de dos proyectos, cada proyecto tiene su propio paso de undo: `_group_by_project()` los compara con `==`, porque `seq.project()` devuelve un objeto de Python distinto en cada llamada.
 
 **Implementacion:** `_insert_task_track()`, `_get_above_neighbor_for_task()`, `_create_v000_for_params()`
 

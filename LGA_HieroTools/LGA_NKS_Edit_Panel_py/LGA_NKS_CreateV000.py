@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateV000 v1.26 | Lega
+  LGA_NKS_CreateV000 v1.27 | Lega
 
   Crea una secuencia EXR negra v000 para el shot activo en Hiero/Nuke Studio.
   Permite elegir frame range, resolucion, handle persistente y una o varias
@@ -16,6 +16,8 @@ ____________________________________________________________________
   crear solo los EXRs, crear/importar al bin sin insertar, o reemplazar los
   clips solapados por la nueva v000.
 
+  v1.27: Un solo Ctrl+Z para todas las tasks de un proyecto: se agrupaba por
+         id(project), y seq.project() devuelve un objeto nuevo cada vez.
   v1.26: Donde el vendor va en los renders y no en el shot, la v000 lleva el
          codigo del estudio (PROJA_020_010_VEN_comp_v000). El nombre del shot
          no cambia. Ver studio_vendor_for_render().
@@ -1376,6 +1378,22 @@ def _active_project_for_sequence(seq):
 
     projects = hiero.core.projects()
     return projects[-1] if projects else None
+
+
+def _group_by_project(pairs):
+    """[(proyecto, [items])] en orden, un grupo por proyecto de Nuke Studio.
+
+    Con == y no con id(): seq.project() devuelve un objeto de Python nuevo cada vez.
+    """
+    groups = []
+    for project, item in pairs:
+        for known, items in groups:
+            if known == project:
+                items.append(item)
+                break
+        else:
+            groups.append((project, [item]))
+    return groups
 
 
 def _find_child_bin(parent_bin, bin_name):
@@ -3511,7 +3529,7 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
             if payload["integration_mode"] != "exrs_only"
         ]
 
-        grouped = {}
+        with_project = []
         for payload in hiero_payloads:
             seq = payload["seq"]
             project = _active_project_for_sequence(seq)
@@ -3524,12 +3542,9 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
                     )
                 )
                 continue
-            project_key = id(project)
-            if project_key not in grouped:
-                grouped[project_key] = {"project": project, "items": []}
-            grouped[project_key]["items"].append(payload)
+            with_project.append((project, payload))
 
-        if hiero_payloads and not grouped:
+        if hiero_payloads and not with_project:
             show_warning(
                 self,
                 "Create v000",
@@ -3540,11 +3555,10 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
         import_errors = []
         self.create_all_btn.setEnabled(False)
         try:
-            for group in grouped.values():
-                project = group["project"]
+            for project, items in _group_by_project(with_project):
                 try:
                     with project.beginUndo("Create v000"):
-                        for payload in group["items"]:
+                        for payload in items:
                             panel = payload["panel"]
                             seq = payload["seq"]
                             params = payload["params"]

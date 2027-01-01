@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] `Create EXR v000` con varias tasks se deshace entero con un solo Ctrl+Z. Antes hacía falta uno por task.
 - [improved] En `Locate Shots from Thumbnails`, la imagen del visor aparece mucho antes al cambiar de fila.
 - [fixed] `Replace Clip` y `Self ReplaceClip` dejan el clip en el mismo bin que el original. Antes quedaba en una subcarpeta nueva o, en `Self ReplaceClip` con dos proyectos abiertos, en `Conform`.
 - [improved] Aplicar `Shot Marks` congela mucho menos Nuke Studio: con 300 marcas, actualizarlas baja de 9 a unos 3 segundos, y si la planilla no cambió es inmediato.
