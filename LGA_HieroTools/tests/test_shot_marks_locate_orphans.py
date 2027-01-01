@@ -137,13 +137,12 @@ class KilledEngineTests(unittest.TestCase):
                     raise
                 time.sleep(0.1)
 
-    def _kill_engine_at(self, stage, children):
-        """Corre el motor, lo mata en el primer aviso de `stage` y devuelve
-        cuantos procesos suyos quedan despues de GONE_TIMEOUT."""
+    def _start_engine(self, thumbs):
+        """(proceso, grupo) del motor con `thumbs` filas, con tope de tiempo."""
         thumb = self.root / "thumb.png"
         thumb.write_bytes(self.image)
         rows = [{"row": n, "shot": "PROJA_001_%04d" % n, "status": "", "sha1": "%040x" % n,
-                 "file": str(thumb)} for n in range(1, 61)]
+                 "file": str(thumb)} for n in range(1, thumbs + 1)]
         job = self.root / "job.json"
         job.write_text(json.dumps({
             "ffmpeg": str(FFMPEG), "ffprobe": str(FFPROBE), "video": str(self.movie),
@@ -159,6 +158,12 @@ class KilledEngineTests(unittest.TestCase):
         watchdog = threading.Timer(RUN_TIMEOUT, group.kill)
         watchdog.start()
         self.addCleanup(watchdog.cancel)
+        return process, group
+
+    def _kill_engine_at(self, stage, children):
+        """Corre el motor, lo mata en el primer aviso de `stage` y devuelve
+        cuantos procesos suyos quedan despues de GONE_TIMEOUT."""
+        process, group = self._start_engine(60)
         events = []
         for line in process.stdout:
             events.append(json.loads(line))
@@ -189,6 +194,20 @@ class KilledEngineTests(unittest.TestCase):
         (folder / "scd.bin").write_bytes(scores.tobytes())
         (folder / "meta.json").write_text(json.dumps({"frames": INDEX_FRAMES}), encoding="utf-8")
         self.assertEqual(self._kill_engine_at("match", WORKERS), 0)
+
+    def test_without_a_job_object_the_engine_still_works(self):
+        engine = self.root / ENGINE
+        source = engine.read_text(encoding="utf-8")
+        head = "def _tie_children():\n"
+        self.assertIn(head, source)
+        engine.write_text(source.replace(head, head + '    raise OSError("simulado")\n'), encoding="utf-8")
+        write_movie(self.movie, self.image, 48)
+        process, _group = self._start_engine(2)
+        output = process.stdout.read().decode("utf-8", "replace")
+        self.assertEqual(process.wait(10), 0, output)
+        self.assertTrue((self.root / "result.json").is_file())
+        log = (self.root / "logs" / "DebugPy_LGA_NKS_ShotMarks_Locate_Engine.log").read_text(encoding="utf-8")
+        self.assertIn("Sin Job Object (simulado)", log)
 
 
 if __name__ == "__main__":

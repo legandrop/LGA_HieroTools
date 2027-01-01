@@ -127,7 +127,7 @@ def _tie_children():
     handle, que no se hereda: se cierra cuando el motor termina, como sea que
     termine. Hay que llamarla antes de lanzar nada: los hijos nacen adentro,
     incluido un proceso de la busqueda que no llego a arrancar Python.
-    Si no se puede, el motor trabaja igual y queda en el log.
+    Si no se puede, lanza la excepcion: el arranque la deja en el log y sigue.
     """
     if os.name != "nt":
         return
@@ -153,8 +153,7 @@ def _tie_children():
     job = k32.CreateJobObjectW(None, None)
     if not (job and k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
             and k32.AssignProcessToJobObject(job, k32.GetCurrentProcess())):
-        _log.warning("Sin Job Object (error %d): si se corta el motor, sus procesos pueden quedar vivos",
-                     ctypes.get_last_error())
+        raise ctypes.WinError(ctypes.get_last_error())
 
 
 def emit(event, **data):
@@ -981,7 +980,10 @@ def _frame_print_hex(index_folder, frame):
 if __name__ == "__main__":
     try:
         _setup_log()
-        _tie_children()
+        try:
+            _tie_children()
+        except Exception as exc:
+            _log.warning("Sin Job Object (%s): si se corta el motor, sus procesos pueden quedar vivos", exc)
         main(sys.argv[1])
     except Exception as exc:
         _log.exception("Fallo el motor")
