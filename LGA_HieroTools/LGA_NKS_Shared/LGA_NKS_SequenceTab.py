@@ -22,7 +22,23 @@ ____________________________________________________________________
 import hiero.core
 import hiero.ui
 
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, iter_live_widgets
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
+    QtWidgets,
+    is_widget_alive,
+    iter_live_widgets,
+)
+
+
+# Ultima pestaña encontrada por has_timeline_tab().
+_last_tab = None
+
+
+def _is_tab_of(widget, name):
+    try:
+        return ("TimelineEditor" in widget.metaObject().className()
+                and widget.windowTitle() == name)
+    except RuntimeError:  # murio mientras se recorria
+        return False
 
 
 def _timeline_tabs(seq):
@@ -32,20 +48,24 @@ def _timeline_tabs(seq):
     Limite conocido: el titulo no distingue dos secuencias con el mismo nombre
     en proyectos distintos.
     """
-    tabs = []
-    for widget in iter_live_widgets():
-        try:
-            if ("TimelineEditor" in widget.metaObject().className()
-                    and widget.windowTitle() == seq.name()):
-                tabs.append(widget)
-        except RuntimeError:  # murio mientras se recorria
-            continue
-    return tabs
+    name = seq.name()
+    return [widget for widget in iter_live_widgets() if _is_tab_of(widget, name)]
 
 
 def has_timeline_tab(seq):
-    """True si la secuencia tiene una pestaña de timeline."""
-    return bool(_timeline_tabs(seq))
+    """
+    True si la secuencia tiene una pestaña de timeline.
+
+    Recorrer todos los widgets de Nuke cuesta, y el click en una fila del Pull
+    lo pide cada vez: primero se mira si la ultima pestaña sigue viva y con ese
+    titulo, que es lo mismo que buscaria el recorrido.
+    """
+    global _last_tab
+    name = seq.name()
+    if is_widget_alive(_last_tab) and _is_tab_of(_last_tab, name):
+        return True
+    _last_tab = next((w for w in iter_live_widgets() if _is_tab_of(w, name)), None)
+    return _last_tab is not None
 
 
 def ensure_sequence_open(seq, log=None):
@@ -61,10 +81,9 @@ def ensure_sequence_open(seq, log=None):
         if seq.project() not in hiero.core.projects():
             log("ensure_sequence_open: el proyecto de la secuencia se cerro")
             return False
-        tabs = _timeline_tabs(seq)
-        if tabs and hiero.ui.activeSequence() == seq:
+        if hiero.ui.activeSequence() == seq and has_timeline_tab(seq):
             return True
-        for tab in tabs:
+        for tab in _timeline_tabs(seq):
             stack = tab.parent()
             if isinstance(stack, QtWidgets.QStackedWidget):
                 stack.setCurrentWidget(tab)
