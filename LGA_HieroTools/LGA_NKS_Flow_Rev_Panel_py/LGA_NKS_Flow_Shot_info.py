@@ -720,6 +720,15 @@ def _refresh_user_colors(_backend=None):
 subscribe_backend_change(_refresh_user_colors, key="shot_info_user_colors")
 
 
+def start_session():
+    """Deja el modulo como recien cargado: log de cero, colores al dia y sin ventana."""
+    global debug_logger, script_start_time, window
+    debug_logger = setup_debug_logging(script_name="FlowShotInfo")
+    script_start_time = None
+    window = None
+    _refresh_user_colors()
+
+
 def _get_user_readable_color(user_name):
     """Color legible para fondo oscuro (sin atenuar). Port de getAssigneeReadableTextColor."""
     if not user_name:

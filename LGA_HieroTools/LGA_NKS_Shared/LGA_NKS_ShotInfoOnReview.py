@@ -63,6 +63,10 @@ _LOG_LINES = []
 # Ventana abierta por este flujo (compartida entre ViewerTL y Pull).
 _current_window = None
 
+# El Shot Info ya cargado, con la fecha y el tamano del archivo del que salio.
+_module = None
+_module_key = None
+
 
 def debug_print(*message):
     """Acumula para el .log y, si DEBUG, ademas escribe en la consola."""
@@ -150,6 +154,23 @@ def _reusable_window():
         return None
 
 
+def _shot_info_module():
+    """El modulo del Shot Info. Se carga una vez, y de nuevo solo si cambio el archivo."""
+    global _module, _module_key
+    info = os.stat(_SHOT_INFO_PATH)
+    key = (info.st_mtime_ns, info.st_size)
+    if _module is not None and key == _module_key:
+        _module.start_session()
+        return _module
+    spec = importlib.util.spec_from_file_location(
+        "LGA_NKS_Flow_Shot_info", _SHOT_INFO_PATH
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    _module, _module_key = module, key
+    return module
+
+
 def open_shot_info(source, task_name=None):
     """Muestra el Shot Info del shot del playhead en la ventana unica.
 
@@ -176,11 +197,7 @@ def open_shot_info(source, task_name=None):
             debug_print("Shot Info no encontrado en la ruta: {0}".format(_SHOT_INFO_PATH))
             return None
 
-        spec = importlib.util.spec_from_file_location(
-            "LGA_NKS_Flow_Shot_info", _SHOT_INFO_PATH
-        )
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = _shot_info_module()
         # Contra el borde izquierdo. Se le pasa a main() en vez de mover la
         # ventana despues: asi se muestra ya ubicada, sin el salto desde el
         # centro. main() aplica el Keep on top de la ventana.
