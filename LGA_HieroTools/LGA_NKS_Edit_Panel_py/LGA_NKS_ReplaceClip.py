@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ReplaceClip v1.01 | Lega
+  LGA_NKS_ReplaceClip v1.02 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel.py (boton Replace Clip)
@@ -16,6 +16,8 @@ ____________________________________________________________________
   replace restaura los trims, el color del clip y el bin, igual que
   Self ReplaceClip.
 
+  v1.02: El clip vuelve al bin del original. Quedaba en una subcarpeta nueva:
+         se movia entera la carpeta que Nuke crea en Conform.
   v1.01: El log ya no fuerza el disco (fsync) en cada linea. Cada linea se
          sigue entregando a Windows en el acto (flush): queda si NKS se cae.
   v1.00: Version inicial.
@@ -31,6 +33,7 @@ import hiero.ui
 
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets
 from LGA_NKS_Shared.LGA_NKS_MessageBox import ask_question, show_error, show_warning
+from LGA_NKS_Shared.LGA_NKS_ReplacedClipBin import bin_path, conform_guids, move_to_bin, original_bin
 
 DEBUG = False  # consola; el .log se escribe siempre
 
@@ -58,7 +61,7 @@ def _abrir_log():
     global _log_file
     os.makedirs(os.path.dirname(LOG_PATH), exist_ok=True)
     _log_file = open(LOG_PATH, "w", newline="\n", encoding="utf-8")
-    debug_print(f"LGA_NKS_ReplaceClip v1.01 - {time.strftime('%Y-%m-%d %H:%M:%S')}")
+    debug_print(f"LGA_NKS_ReplaceClip v1.02 - {time.strftime('%Y-%m-%d %H:%M:%S')}")
 
 
 def _cerrar_log():
@@ -114,7 +117,7 @@ def rango_texto(datos):
 
 
 # ------------------------------------------------------------------
-# Helpers de color y bin (misma logica que Self ReplaceClip)
+# Helpers de color (misma logica que Self ReplaceClip)
 # ------------------------------------------------------------------
 
 def get_clip_color(track_item):
@@ -133,50 +136,6 @@ def set_clip_color(track_item, color):
         debug_print("Color del clip restaurado.")
     except Exception as e:
         debug_print(f"No se pudo restaurar el color: {e}")
-
-
-def get_full_bin_path(bin_item):
-    path = []
-    while bin_item:
-        if isinstance(bin_item, hiero.core.Bin):
-            path.append(bin_item.name())
-        bin_item = bin_item.parentBin() if hasattr(bin_item, "parentBin") else None
-    return "/".join(reversed(path))
-
-
-def find_or_create_bin(project, bin_path):
-    current_bin = project.clipsBin()
-    for bin_name in [b for b in bin_path.split("/") if b]:
-        found = None
-        for item in current_bin.items():
-            if isinstance(item, hiero.core.Bin) and item.name() == bin_name:
-                found = item
-                break
-        if not found:
-            found = hiero.core.Bin(bin_name)
-            current_bin.addItem(found)
-        current_bin = found
-    return current_bin
-
-
-def mover_clip_desde_conform(project, clip_name, target_bin_path):
-    """replaceClips deja el clip nuevo en el bin 'Conform': se lo lleva al bin original."""
-    conform = None
-    for item in project.clipsBin().items():
-        if isinstance(item, hiero.core.Bin) and item.name() == "Conform":
-            conform = item
-            break
-    if conform is None:
-        debug_print("No hay bin 'Conform'; el clip queda donde lo dejo Hiero.")
-        return
-    for item in conform.items():
-        if item.name() == clip_name:
-            target = find_or_create_bin(project, target_bin_path)
-            conform.removeItem(item)
-            target.addItem(item)
-            debug_print(f"Clip '{clip_name}' movido de 'Conform' a '{target_bin_path}'.")
-            return
-    debug_print(f"No se encontro '{clip_name}' en 'Conform'.")
 
 
 # ------------------------------------------------------------------
@@ -213,7 +172,7 @@ def comparar(original, candidato):
     return diferencias
 
 
-def reemplazar_clip(project, track_item):
+def reemplazar_clip(track_item, en_conform):
     nombre = track_item.name()
     debug_print("=" * 70)
     debug_print(f"Clip: {nombre}  track: {track_item.parentTrack().name()}")
@@ -236,12 +195,8 @@ def reemplazar_clip(project, track_item):
 
     debug_print("-> leyendo color y bin del clip")
     color = get_clip_color(track_item)
-    try:
-        bin_path = get_full_bin_path(clip.binItem()).replace("Sequences/", "")
-    except Exception as e:
-        bin_path = None
-        debug_print(f"No se pudo leer el bin del clip: {e}")
-    debug_print(f"Bin original: {bin_path}")
+    bin_original = original_bin(track_item)
+    debug_print(f"Bin original: {'/'.join(bin_path(bin_original)) or 'ninguno (zombie)'}")
 
     # Eleccion y validacion del archivo nuevo
     elegido = pedir_archivo(nombre, carpeta_existente_mas_cercana(ruta_original))
@@ -316,8 +271,7 @@ def reemplazar_clip(project, track_item):
         avisos.append(f"Frame rate changed: {fps_original} -> {fps_nuevo}")
 
     set_clip_color(track_item, color)
-    if bin_path:
-        mover_clip_desde_conform(project, track_item.source().name(), bin_path)
+    debug_print(move_to_bin(track_item, bin_original, en_conform))
 
     debug_print(
         f"Final: source {track_item.sourceIn()}-{track_item.sourceOut()}  "
@@ -346,10 +300,11 @@ def main():
             return
 
         project = seq.project()
+        en_conform = conform_guids(project)
         with project.beginUndo("Replace Clip"):
             for track_item in clips:
                 try:
-                    reemplazar_clip(project, track_item)
+                    reemplazar_clip(track_item, en_conform)
                 except Exception as e:
                     debug_print(traceback.format_exc())
                     show_error(None, "Replace Clip", f"Error replacing '{track_item.name()}':\n{e}")

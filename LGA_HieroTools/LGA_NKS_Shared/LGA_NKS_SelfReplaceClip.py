@@ -1,14 +1,17 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_SelfReplaceClip v1.23 | Lega
+  LGA_NKS_SelfReplaceClip v1.24 | Lega
 
   Usado por runtime activo:
   - LGA_NKS_Edit_Panel.py
 
   Reconnect automático con el mismo clip, corrige desplazamiento de frames,
-  mueve versión original al bin 'Conform' y restaura color original.
+  devuelve el clip al bin del original y restaura color original.
 
+  v1.24: El clip vuelve al bin del original. Quedaba en una subcarpeta nueva: se
+         movia entera la carpeta que Nuke crea en Conform. Un clip zombie ya no
+         corta la tanda al leer su bin.
   v1.23: Usa el proyecto del timeline y no projects()[-1]: con dos abiertos buscaba
          el bin Conform en el otro y el clip no volvia a su bin.
   v1.22: _stop_previous_listener() en setup_debug_logging() guardando el
@@ -31,6 +34,7 @@ import time
 from logging.handlers import QueueHandler, QueueListener
 
 from LGA_NKS_Shared.LGA_NKS_ActiveProject import active_project
+from LGA_NKS_Shared.LGA_NKS_ReplacedClipBin import bin_path, conform_guids, move_to_bin, original_bin
 
 # Variables globales de logging (valores por defecto)
 DEBUG = True
@@ -214,77 +218,6 @@ def print_clip_info(shot, prefix=""):
         debug_print(f"Format: {format_obj.name()}")
         debug_print(f"Resolution: {format_obj.width()}x{format_obj.height()}")
 
-def get_full_bin_path(bin_item):
-    path = []
-    while bin_item:
-        if isinstance(bin_item, hiero.core.Bin):
-            path.append(bin_item.name())
-        bin_item = bin_item.parentBin() if hasattr(bin_item, 'parentBin') else None
-    return '/'.join(reversed(path))
-
-def find_or_create_bin(project, bin_path):
-    """
-    Encuentra un bin existente o crea uno nuevo si no existe.
-
-    Args:
-    - project (hiero.core.Project): El proyecto actual en Hiero.
-    - bin_path (str): La ruta del bin.
-
-    Returns:
-    - hiero.core.Bin: El bin encontrado o creado.
-    """
-    bin_names = bin_path.split('/')
-    current_bin = project.clipsBin()
-    for bin_name in bin_names:
-        found_bin = None
-        for item in current_bin.items():
-            if isinstance(item, hiero.core.Bin) and item.name() == bin_name:
-                found_bin = item
-                break
-        if not found_bin:
-            found_bin = hiero.core.Bin(bin_name)
-            current_bin.addItem(found_bin)
-        current_bin = found_bin
-    return current_bin
-
-def move_clip_to_bin(project, clip_name, source_bin_name, target_bin_path, shot):
-    """
-    Mueve un clip de un bin de origen a un bin de destino en el proyecto.
-
-    Args:
-    - project (hiero.core.Project): El proyecto actual en Hiero.
-    - clip_name (str): El nombre del clip que se movera.
-    - source_bin_name (str): El nombre del bin de origen que contiene el clip.
-    - target_bin_path (str): La ruta del bin de destino donde se movera el clip.
-    """
-    source_bin = None
-    for bin_item in project.clipsBin().items():
-        if bin_item.name() == source_bin_name:
-            source_bin = bin_item
-            break
-
-    if source_bin:
-        clip_to_move = None
-        for clip_item in source_bin.items():
-            if clip_item.name() == clip_name:
-                clip_to_move = clip_item
-                break
-
-        if clip_to_move:
-            target_bin = find_or_create_bin(project, target_bin_path)
-            source_bin.removeItem(clip_to_move)
-            # Remover el clip del bin original (no me esta funcionando)
-            original_bin_item = shot.source().binItem()
-            original_bin = original_bin_item.parentBin()
-            # original_bin.removeItem(original_bin_item)    
-
-            target_bin.addItem(clip_to_move)
-            debug_print(f"Se movio el clip '{clip_name}' del bin '{source_bin_name}' al bin '{target_bin_path}'.")
-        else:
-            debug_print(f"No se encontro el clip '{clip_name}' en el bin de origen '{source_bin_name}'.")
-    else:
-        debug_print(f"No se encontro el bin de origen '{source_bin_name}'.")
-
 def get_clip_color(clip):
     """
     Devuelve el color actual del BinItem asociado al clip.
@@ -347,6 +280,7 @@ def main(force_all_clips=False):
                 if skipped_clips:
                     debug_print(f"Salteando {len(skipped_clips)} efectos: {', '.join(skipped_clips)}")
                 
+                in_conform = conform_guids(project)
                 for shot in valid_clips:
                     # Leer color original antes del replace
                     original_color = get_clip_color(shot)
@@ -365,10 +299,8 @@ def main(force_all_clips=False):
                         continue
                     debug_print("\nFile path:", file_path)
 
-                    bin_item = shot.source().binItem()
-                    full_bin_path = get_full_bin_path(bin_item)
-                    full_bin_path = full_bin_path.replace("Sequences/", "")
-                    debug_print("Ruta completa del bin para el clip:", full_bin_path)
+                    clip_bin = original_bin(shot)
+                    debug_print("Ruta completa del bin para el clip:", "/".join(bin_path(clip_bin)))
 
                     try:
                         shot.replaceClips(file_path)
@@ -404,9 +336,10 @@ def main(force_all_clips=False):
                     new_clip_name = shot.source().name()
                     debug_print(f"Nombre del clip: {new_clip_name}")
 
-                    conform_bin_name = "Conform"
-                    original_bin_name = full_bin_path.split(' > ')[-1]
-                    move_clip_to_bin(project, new_clip_name, conform_bin_name, full_bin_path, shot)
+                    try:
+                        debug_print(move_to_bin(shot, clip_bin, in_conform))
+                    except Exception as e:
+                        debug_print(f"No se pudo devolver el clip a su bin: {e}")
 
         debug_print("\n==== SCRIPT DE SELFREPLACE COMPLETADO ====")
     except Exception as e:

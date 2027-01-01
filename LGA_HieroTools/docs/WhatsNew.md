@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [fixed] `Replace Clip` y `Self ReplaceClip` dejan el clip en el mismo bin que el original. Antes quedaba en una subcarpeta nueva o, en `Self ReplaceClip` con dos proyectos abiertos, en `Conform`.
 - [improved] Aplicar `Shot Marks` congela mucho menos Nuke Studio: con 300 marcas, actualizarlas baja de 9 a unos 3 segundos, y si la planilla no cambió es inmediato.
 - [fixed] Después de un `Pull Status` que trae versiones nuevas alcanza con un Ctrl+Z. Antes quedaban pasos vacíos en el medio.
 - [improved] `Fix Zombies` revisa el timeline sin congelar Nuke Studio medio segundo.
@@ -33,7 +34,7 @@ platforms: [win, mac]
 - [improved] `TL | Refresh` ya no muestra saltos mientras trabaja: se ve sólo el resultado final.
 - [fixed] `TL | Refresh` vuelve a reabrir el timeline, y conserva la saturación y el aspecto de la máscara del viewer.
 - [fixed] Al abrir desde el Projects Panel un timeline que nunca habías visitado, el playhead queda en el mismo cuadro que tenías en el anterior.
-- [fixed] Con dos proyectos abiertos, deshacer un Pull, un Reconnect o un cambio del Edit Panel vuelve atrás la acción entera. `Self ReplaceClip` ya no deja el clip en el bin `Conform`.
+- [fixed] Con dos proyectos abiertos, deshacer un Pull, un Reconnect o un cambio del Edit Panel vuelve atrás la acción entera.
 - [fixed] Cambiar de timeline desde el Projects Panel, o usar `TL | Refresh`, mientras se está reproduciendo ya no congela Nuke Studio unos 20 segundos. La reproducción se frena y el timeline nuevo queda quieto.
 - [fixed] `Shot Priority` ya no congela Nuke Studio mientras cambia la prioridad, tampoco con varios shots seleccionados.
 - [fixed] `Check Frames` ya no marca como faltantes los cuadros con ceros adelante (`0001`), y revisa también los EXR sueltos, que siempre salían sanos.

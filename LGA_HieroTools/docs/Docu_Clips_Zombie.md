@@ -83,6 +83,15 @@ usuario**, aunque se llame distinto o esté en otra carpeta.
   los trims si se corrieron, el color del BinItem y el bin. Todo en un undo.
 - Avisa si cambió la posición en el timeline o el fps.
 
+### A qué bin va el clip nuevo — `LGA_NKS_Shared/LGA_NKS_ReplacedClipBin.py`
+`replaceClips()` crea un BinItem nuevo en `Conform/<nombre del clip>/` y deja el original en su bin. Replace Clip
+y Self ReplaceClip llevan el nuevo al bin del original, adentro del mismo undo, así que en ese bin quedan los dos.
+
+- Se mueve el **BinItem** que quedó en el timeline, no la carpeta ni algo buscado por nombre.
+- La carpeta `<nombre del clip>` se saca sólo si la creó ese replace y quedó vacía. `Conform` se deja siempre.
+- Un clip que ya estaba en el proyecto (en `Conform` o en otro bin) no se mueve.
+- Si el original estaba zombie no hay bin al cual volver: queda en `Conform`, como en Fix Zombies.
+
 ### Fix Zombies — `LGA_NKS_Edit_Panel_py/LGA_NKS_FixZombieClips.py`
 Recorre **todos** los clips del timeline, detecta los zombie con las dos
 llamadas seguras y a cada uno le hace un self replace (`replaceClips` con su
@@ -119,6 +128,7 @@ En `+Building_Blocks/` (solo lectura, log crash-safe línea por línea):
   con `parentBin()`/`project()`), `arreglar()` (self replace), `main()`.
 - `LGA_NKS_Edit_Panel_py/LGA_NKS_ReplaceClip.py` — `datos_media()` (lo que el
   clip recuerda del media), `main()`.
+- `LGA_NKS_Shared/LGA_NKS_ReplacedClipBin.py` — `original_bin()`, `conform_guids()` y `move_to_bin()`.
 - `LGA_NKS_Edit_Panel_py/LGA_NKS_FixColorspaces.py` — `_bin_item_seguro()`
   (mismo chequeo, devuelve None para un huérfano), `pasar_mxf_a_video_range()`
   y `corregir_versiones_del_bin_item()`, que recorren `items()`.

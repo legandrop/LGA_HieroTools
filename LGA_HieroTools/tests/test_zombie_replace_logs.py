@@ -68,6 +68,7 @@ def load(script, log, clips=()):
         "hiero": hiero, "hiero.core": core, "hiero.ui": ui,
         "LGA_NKS_Shared": types.ModuleType("LGA_NKS_Shared"),
         "LGA_NKS_Shared.LGA_NKS_MessageBox": messages,
+        "LGA_NKS_Shared.LGA_NKS_ReplacedClipBin": mock.MagicMock(),
         "LGA_NKS_Shared.LGA_QtAdapter_HieroTools": adapter,
     }
     with mock.patch.dict(sys.modules, fakes):

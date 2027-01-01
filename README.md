@@ -350,8 +350,8 @@ indicators.
 - **Replace Clip**  
   Replaces the media of the selected clip with a file you choose, even if it has a different name or folder. Pick any frame of a sequence. Frame range and resolution are checked before replacing, and trims, color and bin are kept. See [Docu_Clips_Zombie.md](LGA_HieroTools/docs/Docu_Clips_Zombie.md).
 - **Self ReplaceClip**  
-  Replaces the selected clip with its own media while preserving trims and
-  color, rebuilding a damaged relationship with its bin item.
+  Replaces the selected clip with its own media while preserving trims,
+  color and bin, rebuilding a damaged relationship with its bin item.
 - **Fix Zombies**  
   Scans every clip in the timeline and repairs the broken ones (no Properties, no metadata, Reconnect Media does nothing) with a self replace. Offline ones are listed so you can fix them with Replace Clip.
 - **Check Frames**  
