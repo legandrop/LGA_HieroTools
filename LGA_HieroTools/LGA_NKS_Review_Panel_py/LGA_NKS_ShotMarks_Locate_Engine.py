@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks_Locate_Engine v1.04 | Lega
+  LGA_NKS_ShotMarks_Locate_Engine v1.05 | Lega
 
   Motor de Shot Marks sin columna de timecode: ubica cada thumbnail de
   la planilla en el video del corte y devuelve el plano (corte a corte)
@@ -29,6 +29,9 @@ ____________________________________________________________________
 
   Log: logs/DebugPy_LGA_NKS_ShotMarks_Locate_Engine.log.
 
+  v1.05: Al morir el motor mueren sus hijos (_tie_children): cerrar la
+         ventana lo mata con kill() y quedaban vivos los procesos de la
+         busqueda y el ffmpeg del indice.
   v1.04: Busca primero la decision de este video (find_decision con
          video): en un proyecto con dos cortes, la del otro corte ya no
          tapa la de este.
@@ -114,6 +117,44 @@ def _setup_log():
     _log.addHandler(handler)
     if DEBUG:
         _log.addHandler(logging.StreamHandler(sys.stderr))
+
+
+def _tie_children():
+    """Ata al motor todo lo que lance: si muere, Windows cierra a sus hijos.
+
+    La ventana corta el motor con kill(), que no lo deja limpiar nada. El
+    motor entra en un Job Object con KILL_ON_JOB_CLOSE y tiene el unico
+    handle, que no se hereda: se cierra cuando el motor termina, como sea que
+    termine. Hay que llamarla antes de lanzar nada: los hijos nacen adentro,
+    incluido un proceso de la busqueda que no llego a arrancar Python.
+    Si no se puede, el motor trabaja igual y queda en el log.
+    """
+    if os.name != "nt":
+        return
+    import ctypes
+    from ctypes import wintypes
+
+    class Limits(ctypes.Structure):  # JOBOBJECT_EXTENDED_LIMIT_INFORMATION
+        _fields_ = [("process_time", ctypes.c_int64), ("job_time", ctypes.c_int64),
+                    ("flags", wintypes.DWORD),
+                    ("min_working_set", ctypes.c_size_t), ("max_working_set", ctypes.c_size_t),
+                    ("active_processes", wintypes.DWORD), ("affinity", ctypes.c_size_t),
+                    ("priority", wintypes.DWORD), ("scheduling", wintypes.DWORD),
+                    ("io_counters", ctypes.c_uint64 * 6), ("memory", ctypes.c_size_t * 4)]
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateJobObjectW.restype = wintypes.HANDLE
+    k32.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+    k32.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+    k32.GetCurrentProcess.restype = wintypes.HANDLE
+    k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    limits = Limits(flags=0x2000)  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    # El handle no se cierra a proposito: cerrarlo mata al motor.
+    job = k32.CreateJobObjectW(None, None)
+    if not (job and k32.SetInformationJobObject(job, 9, ctypes.byref(limits), ctypes.sizeof(limits))
+            and k32.AssignProcessToJobObject(job, k32.GetCurrentProcess())):
+        _log.warning("Sin Job Object (error %d): si se corta el motor, sus procesos pueden quedar vivos",
+                     ctypes.get_last_error())
 
 
 def emit(event, **data):
@@ -678,7 +719,6 @@ def refine(ffmpeg, video, fine_thumb, frame, fps, total):
 # -- principal -----------------------------------------------------------------
 
 def main(job_path):
-    _setup_log()
     t0 = time.time()
     with open(job_path, encoding="utf-8") as handle:
         job = json.load(handle)
@@ -940,6 +980,8 @@ def _frame_print_hex(index_folder, frame):
 
 if __name__ == "__main__":
     try:
+        _setup_log()
+        _tie_children()
         main(sys.argv[1])
     except Exception as exc:
         _log.exception("Fallo el motor")

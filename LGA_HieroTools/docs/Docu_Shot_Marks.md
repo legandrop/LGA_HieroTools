@@ -511,6 +511,9 @@ nuevas (`REC TC IN (located)` / `OUT`) y sigue igual que con una planilla con TC
 - `LGA_NKS_ShotMarks_Locate_Engine.py`: el motor. **Corre como proceso aparte** con el Python
   embebido del pack (`QProcess`), no en un hilo de NKS: es ~1 min de Python puro que en un hilo
   se pelearia el GIL con la UI. Solo libreria estandar; progreso por stdout en lineas JSON.
+  Al cerrar la ventana se corta con `kill()`, que no lo deja limpiar: por eso `_tie_children()` lo
+  mete en un Job Object antes de lanzar nada y Windows cierra a sus hijos (los 8 procesos de la
+  busqueda y los ffmpeg) cuando el motor termina (`_Locate_Engine v1.05`).
 - `LGA_NKS_ShotMarks_Locate.py`: la ventana de revision.
 - `LGA_NKS_Shared/FFmpeg_Win/bin/ffmpeg_lga.exe`: un ffmpeg minimo propio (4,2 MB, LGPL), con la
   misma receta que el ffprobe (`+Building_Blocks/Binarios_Pack/build_ffmpeg_lga.sh`). Solo trae
@@ -807,7 +810,8 @@ agrega la barra antes de pasarla a ffmpeg. Medido en NKS 16.
   `execute_PreviousMark` / `execute_NextMark` (Shift+Click: las anotaciones).
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_Locate_Engine.py`,
   `LGA_NKS_ShotMarks_Locate.py` y `LGA_NKS_ShotMarks_Thumbs.py`: ubicar desde thumbnails. El motor
-  y el lector de thumbs se prueban sin host en `tests/test_shot_marks_locate.py`.
+  y el lector de thumbs se prueban sin host en `tests/test_shot_marks_locate.py`; que no queden
+  procesos al cortarlo, en `tests/test_shot_marks_locate_orphans.py`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_EDL.py`:
   `parse_edl`, `align`, `cut_frames`, `segments`, `segment_at`, `source_info`. El motor lo carga
   por ruta (corre con `-I`) en `load_edl`. Tests: `tests/test_shot_marks_edl.py`.
