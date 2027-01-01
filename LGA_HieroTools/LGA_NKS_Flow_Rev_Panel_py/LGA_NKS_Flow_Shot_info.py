@@ -120,6 +120,7 @@ import platform
 import logging
 import queue
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
@@ -1028,6 +1029,87 @@ class ThumbnailContainerWidget(QWidget):
         layout.addWidget(self.frame_label, alignment=Qt.AlignCenter)
 
 
+_THUMBNAIL_WIDTH = 150
+# Thumbnails ya achicados, por (ruta, fecha, tamano del archivo): si el adjunto
+# se vuelve a bajar, la clave cambia. Cada uno pesa unos 50 KB.
+_THUMBNAIL_CACHE = OrderedDict()
+_THUMBNAIL_CACHE_MAX = 300
+# Un QRunnable sin autoDelete no se puede soltar mientras corre.
+_LIVE_LOADERS = []
+
+
+def _thumbnail_key(path):
+    try:
+        info = os.stat(path)
+        return (path, info.st_mtime_ns, info.st_size)
+    except OSError:
+        return (path, 0, 0)
+
+
+def _remember_thumbnail(key, pixmap):
+    _THUMBNAIL_CACHE[key] = pixmap
+    _THUMBNAIL_CACHE.move_to_end(key)
+    while len(_THUMBNAIL_CACHE) > _THUMBNAIL_CACHE_MAX:
+        _THUMBNAIL_CACHE.popitem(last=False)
+
+
+def _read_thumbnail(path):
+    """QImage achicada, apta para otro hilo. Los mismos pasos que hacia QPixmap."""
+    image = QtGui.QImage(path)
+    if image.isNull():
+        return image
+    image = image.convertToFormat(
+        QtGui.QImage.Format_ARGB32_Premultiplied
+        if image.hasAlphaChannel()
+        else QtGui.QImage.Format_RGB32
+    )
+    return image.scaledToWidth(_THUMBNAIL_WIDTH, Qt.SmoothTransformation)
+
+
+def _expected_thumbnail_size(path):
+    """Tamano que va a tener el thumbnail, leyendo solo el encabezado; None si no se sabe."""
+    size = QtGui.QImageReader(path).size()
+    if not size.isValid() or size.width() <= 0:
+        return None
+    return QSize(
+        _THUMBNAIL_WIDTH, int(size.height() * (_THUMBNAIL_WIDTH / size.width()) + 0.5)
+    )
+
+
+class ThumbnailLoaderSignals(QObject):
+    loaded = Signal(object, object)  # clave, QImage
+
+
+class ThumbnailLoader(QRunnable):
+    """Lee y achica thumbnails fuera del hilo principal, de a uno y en orden."""
+
+    def __init__(self, keys):
+        super(ThumbnailLoader, self).__init__()
+        self.setAutoDelete(False)
+        self._cancelled = False
+        self.finished = False
+        self.keys = keys
+        self.signals = ThumbnailLoaderSignals()
+
+    def cancel(self):
+        self._cancelled = True
+
+    @Slot()
+    def run(self):
+        try:
+            for key in self.keys:
+                if self._cancelled:
+                    return
+                image = _read_thumbnail(key[0])
+                if self._cancelled:
+                    return
+                self.signals.loaded.emit(key, image)
+        except RuntimeError:
+            pass  # Nuke se esta cerrando y las senales ya no existen
+        finally:
+            self.finished = True
+
+
 class ThumbnailButton(QPushButton):
     """QPushButton que muestra un thumbnail de imagen y lo abre al hacer clic.
 
@@ -1044,19 +1126,35 @@ class ThumbnailButton(QPushButton):
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setFlat(True)
 
-        pix = QPixmap(image_path)
-        if pix.isNull():
-            pix = QPixmap(150, 80)
-            pix.fill(QColor(UIColor.SURFACE_RAISED))
+        # Si no esta en la memoria, el boton nace con su tamano final y vacio, y
+        # la ventana le trae la imagen de otro hilo (_load_waiting_thumbnails).
+        self.image_key = _thumbnail_key(image_path)
+        self.waiting = False
+        pix = _THUMBNAIL_CACHE.get(self.image_key)
+        size = None if pix is not None else _expected_thumbnail_size(image_path)
+        if size is not None:
+            self.waiting = True
+            self.setFixedSize(size)
         else:
-            pix = pix.scaledToWidth(150, Qt.SmoothTransformation)
-        self.setIcon(QIcon(pix))
-        self.setIconSize(pix.size())
-        self.setFixedSize(pix.size())
+            if pix is None:
+                pix = QPixmap.fromImage(_read_thumbnail(image_path))
+            self.show_pixmap(pix)
         set_custom_tooltip(
             self, _TOOLTIPS["thumbnail"].format(name=os.path.basename(image_path))
         )
         self.clicked.connect(self._open_image)
+
+    def show_pixmap(self, pix):
+        self.waiting = False
+        if pix.isNull():
+            pix = QPixmap(_THUMBNAIL_WIDTH, 80)
+            pix.fill(QColor(UIColor.SURFACE_RAISED))
+        else:
+            _remember_thumbnail(self.image_key, pix)
+        # El tamano fijo va primero: asi el icono no vuelve a pedir layout.
+        self.setFixedSize(pix.size())
+        self.setIcon(QIcon(pix))
+        self.setIconSize(pix.size())
 
     def mousePressEvent(self, event):
         # Shift+Click: forzar refresh de attachments en vez de abrir la imagen.
@@ -1939,6 +2037,10 @@ class GUIWindow(QWidget):
         # trae attachments nuevos desde refresh_note_attachments.py.
         self._thumbnail_widgets_by_note = {}
         self._active_refresh_workers = {}
+        # Botones que esperan su imagen, por clave del archivo. Va por archivo y
+        # no por turno: una imagen que llega tarde nunca cae en otro shot.
+        self._waiting_thumbnails = {}
+        self._thumbnail_turn = 0
         self.initUI()
 
     def initUI(self):
@@ -2259,6 +2361,7 @@ class GUIWindow(QWidget):
         self._wrapping_labels = []
         self._assignment_spans = []
         self._thumbnail_widgets_by_note = {}
+        self._waiting_thumbnails = {}
         self.hiero_ops = None
         if globals().get("window") is self:
             globals()["window"] = None
@@ -2630,6 +2733,8 @@ class GUIWindow(QWidget):
                 path, note_db_id=note_db_id, refresh_callback=self._on_thumbnail_shift_click
             )
             cl.addWidget(btn)
+            if btn.waiting:
+                self._waiting_thumbnails.setdefault(btn.image_key, []).append(btn)
 
             frame_text = (
                 frame_texts[valid_idx] if valid_idx < len(frame_texts) else "Sin Frame Number"
@@ -2644,6 +2749,41 @@ class GUIWindow(QWidget):
             valid_idx += 1
 
         tl.addStretch(1)
+
+    def _load_waiting_thumbnails(self):
+        """Pide las imagenes de los botones nuevos que todavia nadie pidio."""
+        asked = set()
+        for name, worker in self._active_refresh_workers.items():
+            if isinstance(name, tuple):
+                asked.update(worker.keys)
+        keys = [key for key in self._waiting_thumbnails if key not in asked]
+        if not keys:
+            return
+        _LIVE_LOADERS[:] = [loader for loader in _LIVE_LOADERS if not loader.finished]
+        loader = ThumbnailLoader(keys)
+        loader.signals.loaded.connect(self._on_thumbnail_loaded)
+        _LIVE_LOADERS.append(loader)
+        # Mismo registro que el Shift+Click: closeEvent ya los cancela a todos.
+        self._thumbnail_turn += 1
+        self._active_refresh_workers[("thumbnails", self._thumbnail_turn)] = loader
+        QThreadPool.globalInstance().start(loader)
+
+    def _cancel_thumbnails(self):
+        for name in [n for n in self._active_refresh_workers if isinstance(n, tuple)]:
+            self._active_refresh_workers.pop(name).cancel()
+        self._waiting_thumbnails = {}
+
+    def _on_thumbnail_loaded(self, key, image):
+        """Slot (hilo principal): le pone la imagen a los botones de ese archivo."""
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
+        buttons = self._waiting_thumbnails.pop(key, None)
+        if not buttons:
+            return
+        pixmap = QPixmap.fromImage(image)
+        for button in buttons:
+            if _is_widget_alive(button):
+                button.show_pixmap(pixmap)
 
     def create_thumbnails_widget(self, attachment_paths, frame_texts=None, note_db_id=None):
         """Layout horizontal de thumbnails con label "Frame N" debajo de cada uno."""
@@ -2759,6 +2899,7 @@ class GUIWindow(QWidget):
 
         try:
             self._populate_thumbnails_widget(thumbs_w, attachment_paths, frame_texts, note_id)
+            self._load_waiting_thumbnails()
             debug_print(success_log)
         except RuntimeError:
             # El widget C++ ya fue destruido (p.ej. se cerro el panel entre el
@@ -2865,6 +3006,7 @@ class GUIWindow(QWidget):
         debug_print("Displaying results...")
 
         # Limpiar contenido anterior
+        self._cancel_thumbnails()
         for i in reversed(range(self.scroll_layout.count())):
             child = self.scroll_layout.itemAt(i).widget()
             if child:
@@ -2916,6 +3058,7 @@ class GUIWindow(QWidget):
             first.get("task_type", ""),
         )
         self._open_fitted()
+        self._load_waiting_thumbnails()
         debug_print("Results displayed successfully.")
 
 
