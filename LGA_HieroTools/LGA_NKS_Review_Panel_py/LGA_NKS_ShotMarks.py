@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotMarks v1.16 | Lega
+  LGA_NKS_ShotMarks v1.17 | Lega
 
   Shot Marks: lee una planilla de breakdown (xlsx, csv o un link de
   Google Sheets) y pone un tag
@@ -26,6 +26,9 @@ ____________________________________________________________________
   Filas y filtro de la vista previa: LGA_NKS_ShotMarks_Preview.py.
   Log de cada corrida: logs/DebugPy_LGA_NKS_ShotMarks.log.
 
+  v1.17: Aplicar 300 marcas ya no congela varios segundos: el panel Project
+         se actualiza una sola vez, al final, y las marcas del principio que
+         ya estan iguales no se sacan ni se vuelven a poner.
   v1.16: WA_DeleteOnClose y limpieza en closeEvent/fin de exec_() para no
          retener secuencia, clips ni tabla al cerrar el dialogo.
   v1.15: Columna Keyshot entre las de datos (se sugiere Key Shot). La marca de
@@ -138,6 +141,7 @@ from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     semibold_css,
 )
 from LGA_NKS_Shared.LGA_NKS_ArrowComboBox import ArrowComboBox
+from LGA_NKS_Shared.LGA_NKS_ProjectPanelQuiet import project_panel_quiet
 from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import set_custom_tooltip
 from LGA_NKS_Shared.LGA_NKS_MessageBox import (
     ask_question,
@@ -521,15 +525,15 @@ class TimelineInfo(object):
         return _sheet_module().format_timecode(frames, self.fps)
 
 
+def _is_own(tag):
+    try:
+        return bool(tag.metadata().hasKey(TAG_KEY))
+    except Exception:
+        return False
+
+
 def own_tags(sequence):
-    tags = []
-    for tag in sequence.tags():
-        try:
-            if tag.metadata().hasKey(TAG_KEY):
-                tags.append(tag)
-        except Exception:
-            continue
-    return tags
+    return [tag for tag in sequence.tags() if _is_own(tag)]
 
 
 def previous_marks(sequence):
@@ -582,38 +586,88 @@ def _add_tag(sequence, name, note, icon, metadata, frame_in, frame_out):
     sequence.addTagToRange(tag, int(frame_in), int(frame_out))
 
 
+def _same_mark(tag, name, note, icon, metadata, frame_in, frame_out):
+    """True si el tag ya esta como lo dejaria _add_tag.
+
+    Mira la metadata de Shot Marks y no la ajena: una key que alguien puso a
+    mano en una marca que se conserva, queda.
+    """
+    data = tag.metadata()
+    own = {key: str(data.value(key)) for key in data.keys() if key.startswith(TAG_KEY)}
+    return (tag.name() == name and tag.note() == note and tag.icon() == icon
+            and bool(tag.visible())
+            and int(tag.inTime()) == int(frame_in) and int(tag.outTime()) == int(frame_out)
+            and all(key in own for key in metadata)
+            and all(value == str(metadata.get(key, "")) for key, value in own.items()))
+
+
+def _marks_to_keep(sequence, wanted):
+    """Cuantas marcas propias, desde la primera, ya estan como las pide `wanted`.
+
+    Solo las primeras seguidas: un tag nuevo va siempre al final de
+    sequence.tags(), asi que saltear una del medio cambiaria el orden. Por lo
+    mismo, con un tag hecho a mano despues de una propia no se conserva
+    ninguna. La ultima se vuelve a poner siempre: un undo sin cambios no deja
+    paso, y Ctrl+Z desharia lo que el usuario hizo antes.
+    """
+    tags = list(sequence.tags())
+    own = [_is_own(tag) for tag in tags]
+    if True not in own or False in own[own.index(True):]:
+        return 0
+    keep = 0
+    for tag, mark in zip(tags[own.index(True):], wanted[:-1]):
+        if not _same_mark(tag, *mark):
+            break
+        keep += 1
+    return keep
+
+
 def apply_plan(sequence, plan, align_start=None, source_label="", removed=()):
-    """Reemplaza los tags propios por los del plan, en un solo undo.
+    """Deja como tags propios los del plan, en un solo undo.
 
     Cada marca va con el icono de su cambio contra la corrida anterior
     (mark.change; sin corrida anterior, el icono comun). `removed` son las
     marcas anteriores cuyo shot ya no esta: se vuelven a crear en rojo en su
     lugar de antes, para que se vea que se fueron.
+
+    Devuelve cuantas marcas de la corrida anterior habia. Las que ya estaban
+    iguales no se tocan (_marks_to_keep); a un tag que cambia nunca se le
+    escribe encima, se saca y se pone otro.
     """
     log = _logger_ref()
     project = sequence.project()
-    replaced = 0
     module = _sheet_module()
+    wanted = [(mark.shot, mark.note, mark_icon(mark, module),
+               module.mark_metadata(mark, source_label), mark.frame_in, mark.frame_out)
+              for mark in plan.marks]
+    for old in removed:
+        metadata = dict(old["metadata"])
+        metadata[module.META_KEY] = "1"
+        metadata[module.meta_key("change")] = module.CHANGE_REMOVED
+        if old.get("reason"):
+            metadata[module.meta_key("change_reason")] = old["reason"]
+        wanted.append((old["shot"], old["note"], CHANGE_ICONS["removed"], metadata,
+                       old["frame_in"], old["frame_out"]))
+    previous = own_tags(sequence)
+    align = align_start is not None and align_start != sequence.timecodeStart()
+    keep = 0 if align else _marks_to_keep(sequence, wanted)
+    steps = [(sequence.removeTag, (tag,)) for tag in previous[keep:]]
+    if align:
+        log.info("TC de inicio del timeline: %s -> %s", sequence.timecodeStart(), align_start)
+        steps.append((sequence.setTimecodeStart, (int(align_start),)))
+    steps += [(_add_tag, (sequence,) + mark) for mark in wanted[keep:]]
     with project.beginUndo(UNDO_NAME):
-        for tag in own_tags(sequence):
-            sequence.removeTag(tag)
-            replaced += 1
-        if align_start is not None and align_start != sequence.timecodeStart():
-            log.info("TC de inicio del timeline: %s -> %s", sequence.timecodeStart(), align_start)
-            sequence.setTimecodeStart(int(align_start))
-        for mark in plan.marks:
-            _add_tag(sequence, mark.shot, mark.note, mark_icon(mark, module),
-                     module.mark_metadata(mark, source_label), mark.frame_in, mark.frame_out)
-        for old in removed:
-            metadata = dict(old["metadata"])
-            metadata[module.META_KEY] = "1"
-            metadata[module.meta_key("change")] = module.CHANGE_REMOVED
-            if old.get("reason"):
-                metadata[module.meta_key("change_reason")] = old["reason"]
-            _add_tag(sequence, old["shot"], old["note"], CHANGE_ICONS["removed"], metadata,
-                     old["frame_in"], old["frame_out"])
-    log.info("Aplicado: %d tags nuevos, %d en rojo (ya no estan), %d tags propios anteriores "
-             "reemplazados", len(plan.marks), len(removed), replaced)
+        with project_panel_quiet(log) as quiet:
+            for step, args in steps[:-1]:
+                step(*args)
+        # Con el panel Project otra vez atento: este cambio lo pone al dia.
+        for step, args in steps[-1:]:
+            step(*args)
+    log.info("Aplicado: %d marcas del plan, %d en rojo (ya no estan). De las %d propias "
+             "anteriores, %d ya estaban iguales y no se tocaron, %d se sacaron; se pusieron %d",
+             len(plan.marks), len(removed), len(previous), keep, len(previous) - keep,
+             len(wanted) - keep)
+    log.info("Panel Project: %d modelos callados mientras tanto", quiet)
     for mark in plan.marks:
         changed = ", ".join(sorted(mark.changed))
         log.info("  %-28s %6d-%-6d  TC %s  fila %d  %s%s", mark.shot, mark.frame_in,
@@ -622,7 +676,7 @@ def apply_plan(sequence, plan, align_start=None, source_label="", removed=()):
     for old in removed:
         log.info("  %-28s %6d-%-6d  removed%s", old["shot"], old["frame_in"], old["frame_out"],
                  " (%s)" % old["reason"] if old.get("reason") else "")
-    return replaced
+    return len(previous)
 
 
 def _copy_thumbs_later(project_dir, copies):

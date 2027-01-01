@@ -27,6 +27,7 @@ clip (ver "Una marca por clip").
 4. Al aplicar, en un solo undo: borra los tags que puso antes, opcionalmente alinea el TC de inicio
    del timeline y crea un tag de rango por shot (`Sequence.addTagToRange`), con el shot como nombre y
    el brief como nota. El rango sale del REC TC de la planilla o, por clip, del clip del shot.
+   Las marcas que ya estan iguales no se tocan: ver «Que se saca y que queda al re-correr».
 
 ## El dialogo: ajustes a la izquierda, vista previa a la derecha
 
@@ -371,6 +372,28 @@ icono del bin Markers de los Tag Presets de NKS (`icons:TagGreen.png`, etc.):
   `tag.label`). `DataCollection` no tiene `removeKey`, asi que `_add_tag` vacia las keys propias que
   esta corrida no escribe. Sin eso, un status o un vendor borrados en la planilla seguian apareciendo
   en la ventanita. Vaciar keys no rompe el undo: medido, deshacer deja la metadata identica.
+
+### Que se saca y que queda al re-correr
+
+`apply_plan()` arma primero la lista de marcas que tiene que quedar y la compara con las que hay
+(`_same_mark`: nombre, nota, icono, visible, rango y metadata propia).
+
+- **Quedan las primeras que coinciden; desde la primera distinta se sacan y se ponen todas de nuevo**
+  (`_marks_to_keep`). Un tag nuevo va siempre al final de `sequence.tags()`: saltear una marca del medio
+  cambiaria el orden. Con un tag hecho a mano despues de una marca propia, o si cambia el TC de inicio,
+  se ponen todas de nuevo.
+- **La ultima se vuelve a poner siempre.** Un `beginUndo` sin cambios no deja paso (medido en NKS 17), y
+  Ctrl+Z desharia lo que el usuario hizo antes.
+- **Nunca se escribe sobre un tag que ya estaba**: un timeline duplicado podria compartirlo.
+- **Una metadata ajena puesta a mano en una marca que se conserva, queda**: solo se comparan las keys
+  `tag.lga_shotmarks*`. Hasta la v1.16 se podia perder, porque todas las marcas se creaban de nuevo.
+- La segunda corrida sobre la misma planilla cambia todas (pasan del icono comun a verde); recien la
+  tercera las encuentra iguales.
+- **El panel Project se calla mientras tanto** (`project_panel_quiet()`, `LGA_NKS_ProjectPanelQuiet`).
+  Con cada tag que entra o sale, el panel reordena toda su lista: en un proyecto de 2.475 clips era la
+  mayor parte del costo. Solo en NKS 17, donde se midio. El ultimo cambio va afuera del `with` y pone
+  el panel al dia. El log dice cuantos modelos se callaron; 0 quiere decir que no actuo.
+- Deshacer lo hace Nuke, con el panel atento: tarda unos 15 ms por tag que entra o sale.
 
 Verificado en NKS 16 sobre una copia del proyecto y de la planilla, con cambios hechos a mano en la
 copia: descripcion y brief cambiados (amarillo), un TC corrido 10 cuadros (verde, en su lugar nuevo),
@@ -745,7 +768,8 @@ agrega la barra antes de pasarla a ffmpeg. Medido en NKS 16.
   `parse_timecode`, `build_plan`, `compare_marks`, `previous_mark`, `change_counts`, `clip_shot`,
   `with_clip_ranges`, `finish_clip_plan`. Sin host; probado por `tests/test_shot_marks_sheet.py`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks.py`:
-  `TimelineInfo` (TC de secuencia y de media), `own_tags`, `previous_marks`, `apply_plan`, `guess_episode`,
+  `TimelineInfo` (TC de secuencia y de media), `own_tags`, `previous_marks`, `apply_plan` (probado por
+  `tests/test_shot_marks_apply.py`), `guess_episode`,
   `ShotMarksDialog`, `main`.
 - `C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\LGA_NKS_Review_Panel_py\LGA_NKS_ShotMarks_Preview.py`:
   `preview_entries`, `filter_entries`, `filter_counts`, `missing_required`, `data_column_count`,
