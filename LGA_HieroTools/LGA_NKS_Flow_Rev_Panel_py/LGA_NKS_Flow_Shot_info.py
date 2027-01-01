@@ -216,7 +216,6 @@ def save_keep_on_top(value):
         debug_print(f"No se pudo guardar keep_on_top: {e}")
 
 # Usar directamente las clases del adapter (ya manejan compatibilidad PySide2/6)
-QCoreApplication = QApplication  # Para compatibilidad
 Qt = QtCore.Qt
 QSize = QtCore.QSize
 Signal = QtCore.Signal
@@ -1824,8 +1823,8 @@ class HieroOperations:
                 f"shot_code='{shot_code}'",
             )
 
-            # Operaciones intensivas: ceder tiempo de UI
-            QCoreApplication.processEvents()
+            # Sin processEvents(): un click o un cierre de la ventana en el medio
+            # dejaba en pantalla el shot viejo. Leer un shot son pocos ms.
             shot = self.sg_manager.find_shot(project_name, shot_code)
             debug_print(f"Shot found: {shot}")
             if not shot:
@@ -1836,7 +1835,6 @@ class HieroOperations:
                     level="warning",
                 )
 
-            QCoreApplication.processEvents()
             if shot:
                 task = self.sg_manager.find_task(shot, active_task_name)
                 debug_print(f"Task found ({active_task_name}): {task}")
@@ -1884,7 +1882,6 @@ class HieroOperations:
                     "versions": version_info,
                 }
                 results.append(shot_info)
-            QCoreApplication.processEvents()
 
         debug_print("Processing completed.")
         return results
