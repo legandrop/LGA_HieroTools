@@ -82,12 +82,34 @@ open_create_v000_dialog(shot_targets?)
             ├── tabs shell (_ImportShotTabBar + _HeaderSeparator)
             ├── CreateV000Dialog(embedded=True) por shot
             └── _create_all_tabs()
-                    ├── _preflight_and_create_exr() por task
-                    ├── beginUndo único por proyecto
-                    └── _hiero_import_for_params()
+                    ├── por task: _preflight() (preguntas) → _create_task_files() en otro hilo
+                    └── _import_created(), con todos los EXR en disco
+                          ├── beginUndo único por proyecto
+                          └── _hiero_import_for_params()
 ```
 
----
+### Qué corre en cada hilo
+
+Un click es una sola corrida (`self._run`). Lo elegido en los tabs se lee entero en el click.
+
+- **Hilo principal:** preguntas, carteles y todo lo de hiero.
+- **Hilo `LGA_CreateV000`, uno por task y de a uno:** carpetas, `oiiotool`, escritura de los cuadros y reemplazo de la
+  v000 anterior (`_create_task_files()`). Recibe sólo datos. Mientras vive, el recolector de Python está en pausa con
+  `pause_gc()`, la misma cuenta que usa Push.
+
+Una task empieza cuando terminó la anterior, así los errores y las preguntas salen en el mismo orden que las tasks.
+Mientras corre:
+
+- el botón dice `Creating...`; un segundo click, `Preview In/Out`, `Cancel`, Escape y la X no hacen nada, y la ventana
+  se cierra sola al terminar. El cierre que pide Nuke Studio al salir no se frena;
+- antes de seguir espera a que no haya un cartel, un menú, un arrastre ni un cambio de timeline (`_when_free()`);
+- antes de cada task y de tocar el timeline busca el proyecto y la secuencia del click por `guid()`
+  (`_live_sequence()`). Si se cerraron, avisa, no crea las tasks que faltan y no toca otro proyecto;
+- al reemplazar clips, sólo saca los que el usuario aceptó. Si hay otro en el lugar, avisa y no toca el timeline. Vale
+  también para dos shots del mismo click cuyos rangos se pisan en el track (pasa con handles): queda la v000 del
+  primero y la del segundo se avisa y no entra. Sus EXR sí quedan creados;
+- al salir de Nuke Studio corta la task en curso, espera hasta 5 segundos a que saque lo que escribió, y no sigue.
+
 
 ### Deteccion de isla del shot
 
@@ -346,7 +368,7 @@ Los nombres de track se obtienen via `track_for_task()` (de `LGA_NKS_TaskSelecti
    (un track nuevo no tiene items, por eso el overlap check se omite)
 3. Si track existe → verificar overlaps → dialog de opciones
 4. Si checkbox activo → _ensure_task_folder_structure()  [op. de disco, fuera del undo]
-5. _create_black_exr_sequence()                          [op. de disco, fuera del undo]
+5. _create_black_exr_sequence()                          [op. de disco, fuera del undo; 4 y 5 en otro hilo]
 6. with project.beginUndo("Create v000 <task>"):         [UNICO bloque de undo]
      a. Si track_needs_creation → _insert_task_track()
      b. Importar al bin
@@ -530,32 +552,33 @@ Parametros del EXR generado:
 | Compresion  | `dwaa`   |
 | Valor pixel | negro    |
 
-**Paso 2 - Duplicar para todos los frames restantes:**
+**Paso 2 - Escribir los frames restantes** con los bytes del primero, leidos una sola vez. Todos son identicos.
 
-```python
-shutil.copyfile(first_file, target_frame_file)
-```
-
-Este enfoque es rapido y garantiza que todos los frames son identicos al primero.
-
-Al finalizar se valida que la cantidad de archivos `.exr` en la carpeta coincida con `frame_count`.
+Al finalizar se valida, con un solo listado de la carpeta, que esten todos los cuadros esperados.
 
 ### Flujo de creacion y manejo de conflictos
 
 1. Resolver `oiiotool.exe` relativo a `LGA_NKS_Shared`.
 2. Si la carpeta de salida **no existe**: crearla.
 3. Si la carpeta de salida **ya existe y tiene EXRs**: mostrar dialogo de confirmacion con opciones `Cancel` / `Replace`.
-   - `Replace`: borra la carpeta completa y la recrea desde cero.
+   - `Replace`: aparta la carpeta con el nombre `.<shot>_<task>_replaced1` y la borra recién cuando la nueva está completa.
+     Si Nuke tiene un cuadro abierto el renombrado falla: insiste hasta 5 segundos, y si no puede avisa y no toca nada.
+     Las guardas de borrado corren antes de apartarla y otra vez antes de borrarla.
 4. Crear el primer frame con oiiotool.
-5. Duplicar el primer frame para los frames restantes.
+5. Escribir los frames restantes con los bytes del primero.
 6. Validar cantidad de archivos escritos.
+7. Si algo falla (disco lleno, sin permiso) o se cierra Nuke Studio: borra sólo los archivos que escribió esta
+   corrida, saca la carpeta si la creó ella y quedó vacía, y la v000 vieja vuelve a su nombre (`_undo_creation()`).
+
+El nombre de la carpeta apartada no lleva `_v` y número, así ningún escaneo de versiones del pack la toma por una. Si
+no se puede borrar, la v000 nueva entra igual y un aviso dice dónde quedó la otra.
 
 ### macOS
 
 Pendiente. No implementado hasta cerrar la version Windows.
 La futura implementacion debera usar su propio `oiiotool` en `LGA_NKS_Shared/OIIO_Mac`.
 
-**Implementacion:** `_create_black_exr_sequence()`, `_oiio_tool_path()`
+**Implementacion:** `_create_black_exr_sequence()`, `_write_black_frames()`, `_run_oiiotool()`, `_v000_set_aside()`, `_undo_creation()`, `_output_exr_status()`, `_oiio_tool_path()`
 
 ---
 
@@ -621,8 +644,10 @@ El dialogo bloquea `Create v000` y muestra un warning si:
 | `LGA_NKS_TaskSelectionDialog`       | `track_for_task()` para mapear task a nombre de track               |
 | `LGA_NKS_Flow_Task_Config`          | `get_task_color()` para colores de botones de task                  |
 | `LGA_NKS_ContextProfile`            | `is_client_context()` para definir scope de tasks activas por contexto |
+| `LGA_NKS_ActiveProject`             | `is_open()`: si el proyecto del click sigue abierto                 |
+| `LGA_NKS_GcPause`                   | `pause_gc()`: recolector en pausa mientras vive el hilo             |
+| `LGA_NKS_TimelineChange`            | `in_progress()`, `window_frozen()`: esperar un cambio de timeline   |
 | `oiiotool.exe` (vendorizado)        | Creacion del primer frame EXR negro                                 |
-| `shutil.copyfile`                   | Duplicacion del primer frame para el resto de la secuencia          |
 
 ---
 
@@ -726,7 +751,7 @@ C:\Users\leg4-pc\.nuke\Python\Startup\LGA_HieroTools\+Building_Blocks\Hiero\Time
 
 | Archivo | Funciones / clases clave |
 |---------|--------------------------|
-| `LGA_NKS_Edit_Panel_py\LGA_NKS_CreateV000.py` | `open_create_v000_dialog(shot_targets=...)`, `_resolve_active_tasks()`, `_collect_dialog_contexts()`, `_selected_shot_targets()`, `_collect_context_for_target()`, `_collect_context_from_playhead()`, `_task_overlap_state()`, `_context_has_available_tasks()`, `CreateV000TabsDialog`, `CreateV000Dialog`, `_create_all_tabs()`, `_build_outputs()`, `_preview_in_out()`, `_preflight_and_create_exr()`, `_hiero_import_for_params()`, `_create_black_exr_sequence()`, `_insert_task_track()` |
+| `LGA_NKS_Edit_Panel_py\LGA_NKS_CreateV000.py` | `open_create_v000_dialog(shot_targets=...)`, `_resolve_active_tasks()`, `_collect_dialog_contexts()`, `_selected_shot_targets()`, `_collect_context_for_target()`, `_collect_context_from_playhead()`, `_task_overlap_state()`, `_context_has_available_tasks()`, `CreateV000TabsDialog`, `CreateV000Dialog`, `_create_all_tabs()`, `_build_outputs()`, `_preview_in_out()`, `_preflight()`, `_create_task_files()`, `_next_job()`, `_when_free()`, `_import_created()`, `_group_by_project()`, `_hiero_import_for_params()`, `_create_black_exr_sequence()`, `_insert_task_track()` |
 | `LGA_NKS_Edit_Panel_py\LGA_tab_width_config.py` | `ANCHO_TAB_EXRA`, margen horizontal compartido por los tabs de Import Shot y Create V000 |
 | `+Building_Blocks\Hiero\LGA_H-Tracks-InsertTest.py` | Referencia del workaround remove-all/re-add para insertar tracks en posicion especifica |
 | `docs\Docu_Logging_System.md` | Valores por defecto y patron de `QueueHandler` / `QueueListener` |

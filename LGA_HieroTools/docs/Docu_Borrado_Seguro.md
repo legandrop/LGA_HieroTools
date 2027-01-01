@@ -56,7 +56,8 @@ Dos caminos de perdida que no pasaban por ningun `rmtree`, en el transcode de Im
 - `LGA_import_shots_transcode.py` (v1.02): `Originals/<plate>` y `_tc_temp_src`. Ver la
   seccion "Borrado honesto y enlaces" de `LGA_import_shots_transcode.md`, que explica por que
   el borrado posterior al exito informa en vez de levantar excepcion.
-- `LGA_NKS_CreateV000.py` (v1.21): reemplazo de una v000 existente. La carpeta tiene que ser
+- `LGA_NKS_CreateV000.py` (v1.28): reemplazo de una v000 existente. Se aparta con otro nombre y se borra
+  recién con la nueva completa; las guardas corren las dos veces. La carpeta tiene que ser
   exactamente `<shot>/<task>/4_publish/<shot>_<task>_v000`: nombre completo y tres niveles
   bajo el shot. El resultado va al log sin depender de `DEBUG`.
 - `LGA_import_shots_rename.py` (v1.02): la copia del modo test (`<padre>/renamned/<plate>`),

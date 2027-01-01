@@ -11,6 +11,8 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [improved] `Create EXR v000` ya no congela Nuke Studio mientras escribe los EXR: el botón muestra `Creating...` y los clips aparecen cuando están todos.
+- [fixed] Reemplazar una v000 que estás viendo en `Create EXR v000` ya no puede dejarla con cuadros de menos.
 - [fixed] `Create EXR v000` con varias tasks se deshace entero con un solo Ctrl+Z. Antes hacía falta uno por task.
 - [improved] En `Locate Shots from Thumbnails`, la imagen del visor aparece mucho antes al cambiar de fila.
 - [fixed] `Replace Clip` y `Self ReplaceClip` dejan el clip en el mismo bin que el original. Antes quedaba en una subcarpeta nueva o, en `Self ReplaceClip` con dos proyectos abiertos, en `Conform`.

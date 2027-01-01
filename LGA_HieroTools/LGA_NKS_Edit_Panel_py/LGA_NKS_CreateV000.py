@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_CreateV000 v1.27 | Lega
+  LGA_NKS_CreateV000 v1.28 | Lega
 
   Crea una secuencia EXR negra v000 para el shot activo en Hiero/Nuke Studio.
   Permite elegir frame range, resolucion, handle persistente y una o varias
@@ -16,6 +16,12 @@ ____________________________________________________________________
   crear solo los EXRs, crear/importar al bin sin insertar, o reemplazar los
   clips solapados por la nueva v000.
 
+  v1.28: Los EXR se crean en otro hilo: la ventana dice "Creating..." y Nuke
+         Studio no se congela. Los cuadros se escriben desde memoria y la
+         carpeta se lista una vez. Los clips entran cuando estan todos los EXR,
+         si el proyecto y el timeline del click siguen abiertos. Al reemplazar,
+         la v000 vieja se aparta y se borra recien con la nueva completa; si
+         algo falla se saca lo escrito y vuelve la vieja.
   v1.27: Un solo Ctrl+Z para todas las tasks de un proyecto: se agrupaba por
          id(project), y seq.project() devuelve un objeto nuevo cada vez.
   v1.26: Donde el vendor va en los renders y no en el shot, la v000 lleva el
@@ -140,7 +146,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 import time
+from collections import deque
 from pathlib import Path
 from logging.handlers import QueueHandler, QueueListener
 
@@ -284,6 +292,9 @@ from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import (
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
 from LGA_NKS_Shared.LGA_NKS_TrackStack import insert_video_tracks, warn_lost_links
 from LGA_NKS_Shared.LGA_NKS_SequenceTab import ensure_sequence_open
+from LGA_NKS_Shared.LGA_NKS_ActiveProject import is_open
+from LGA_NKS_Shared.LGA_NKS_GcPause import pause_gc
+from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, window_frozen
 from LGA_NKS_Shared.LGA_UI_Style_HieroTools import (
     Style,
     Color,
@@ -1343,12 +1354,22 @@ def _expected_exr_paths(params):
 
 
 def _output_exr_status(params):
+    """(esperados que existen, otros .exr), con un solo listado de la carpeta."""
     expected_paths = _expected_exr_paths(params)
-    existing_expected = [path for path in expected_paths if path.exists()]
     output_dir = Path(params["output_dir"])
-    all_exrs = list(output_dir.glob("*.exr")) if output_dir.exists() else []
+    try:
+        with os.scandir(str(output_dir)) as entries:
+            # Un enlace roto figura en el listado, pero no es un cuadro que exista.
+            names = [e.name for e in entries if not e.is_symlink() or os.path.exists(e.path)]
+    except (FileNotFoundError, NotADirectoryError):
+        names = []
+    found = {os.path.normcase(name) for name in names}
+    existing_expected = [path for path in expected_paths if os.path.normcase(path.name) in found]
     expected_names = {path.name for path in expected_paths}
-    unexpected_exrs = [path for path in all_exrs if path.name not in expected_names]
+    unexpected_exrs = [
+        output_dir / name for name in names
+        if os.path.normcase(name).endswith(".exr") and name not in expected_names
+    ]
     return existing_expected, unexpected_exrs
 
 
@@ -1708,11 +1729,12 @@ def _is_publish_folder_name(name):
     return bool(sep) and prefijo.isdigit() and resto == "publish"
 
 
-def _v000_replace_guard_error(output_dir, shot_root, version_name):
+def _v000_replace_guard_error(output_dir, shot_root, version_name, folder_name=None):
     """Devuelve None si `output_dir` es la carpeta v000 de ESTE shot; si no, el motivo.
 
     La forma exigida es exactamente <shot_root>/<task>/<n>_publish/<version_name>: tres
     niveles por debajo del shot, con el nombre de la version completo (no un prefijo).
+    folder_name: el nombre que le puso _v000_set_aside(), al borrar la que se aparto.
     """
     if not shot_root or not version_name:
         return "missing shot root or version name"
@@ -1724,8 +1746,9 @@ def _v000_replace_guard_error(output_dir, shot_root, version_name):
         return "drive root rejected: output=%s shot_root=%s" % (out, root)
     if not root.is_dir():
         return "shot root does not exist: %s" % root
-    if out.name != version_name or not version_name.endswith("_" + VERSION):
-        return "unexpected folder name: %s (expected %s)" % (out.name, version_name)
+    expected = folder_name or version_name
+    if out.name != expected or not version_name.endswith("_" + VERSION):
+        return "unexpected folder name: %s (expected %s)" % (out.name, expected)
     if not _is_publish_folder_name(out.parent.name):
         return "folder is not inside a publish folder: %s" % out
 
@@ -1754,14 +1777,9 @@ def _v000_replace_guard_error(output_dir, shot_root, version_name):
     return None
 
 
-def _v000_remove_existing(output_dir, shot_root, version_name):
-    """Borra la v000 existente si pasa las guardas. Devuelve None o el motivo del fallo.
-
-    Escanea el arbol ENTERO antes de tocar el disco y aborta si hay un enlace. Los
-    fallos se juntan (nada de dar por borrado lo que sigue ahi) y un archivo de solo
-    lectura se destraba y se reintenta.
-    """
-    reason = _v000_replace_guard_error(output_dir, shot_root, version_name)
+def _v000_blocked(output_dir, shot_root, version_name, folder_name=None):
+    """Por que no se puede reemplazar esa carpeta, o None. Mira el arbol ENTERO."""
+    reason = _v000_replace_guard_error(output_dir, shot_root, version_name, folder_name)
     if reason:
         return "Replace blocked, nothing was deleted (%s)" % reason
     links = _v000_find_links(output_dir)
@@ -1770,6 +1788,59 @@ def _v000_remove_existing(output_dir, shot_root, version_name):
             "Replace blocked, nothing was deleted: the v000 folder contains %d link(s) "
             "(junction/symlink). First: %s" % (len(links), links[0])
         )
+    return None
+
+
+# Nuke abre los cuadros que se ven o se reproducen, y el antivirus tambien: cada uno por un
+# instante. Se insiste seguido para encontrar un hueco; corre en el hilo, no congela nada.
+_RENAME_LIMIT_S = 5
+_RENAME_RETRY_S = 0.02
+
+
+def _v000_rename(source, target, stop=None):
+    """Renombra una carpeta. Devuelve None o el error."""
+    end = time.monotonic() + _RENAME_LIMIT_S
+    while True:
+        try:
+            os.rename(str(source), str(target))
+            return None
+        except OSError as exc:
+            error = exc
+        if time.monotonic() >= end or (stop is not None and stop.is_set()):
+            return error
+        time.sleep(_RENAME_RETRY_S)
+
+
+def _v000_set_aside(output_dir, shot_root, version_name, stop=None):
+    """Aparta la v000 existente al lado. Devuelve (carpeta apartada, None) o (None, motivo).
+
+    Con un archivo abierto el renombrado falla y no se toco nada. El nombre no lleva
+    `_v` y numero: ningun escaneo del pack lo toma por una version.
+    """
+    blocked = _v000_blocked(output_dir, shot_root, version_name)
+    if blocked:
+        return None, blocked
+    base = ".%s_replaced" % version_name[: -len("_" + VERSION)]
+    number = 1
+    while os.path.lexists(str(output_dir.with_name("%s%d" % (base, number)))):
+        number += 1
+    aside = output_dir.with_name("%s%d" % (base, number))
+    error = _v000_rename(output_dir, aside, stop)
+    if error:
+        return None, "The existing v000 is in use, nothing was deleted: %s" % error
+    return aside, None
+
+
+def _v000_remove_existing(output_dir, shot_root, version_name, folder_name=None):
+    """Borra una v000 si pasa las guardas. Devuelve None o el motivo del fallo.
+
+    Escanea el arbol ENTERO antes de tocar el disco y aborta si hay un enlace. Los
+    fallos se juntan (nada de dar por borrado lo que sigue ahi) y un archivo de solo
+    lectura se destraba y se reintenta.
+    """
+    blocked = _v000_blocked(output_dir, shot_root, version_name, folder_name)
+    if blocked:
+        return blocked
 
     failures = []
 
@@ -1795,45 +1866,117 @@ def _v000_remove_existing(output_dir, shot_root, version_name):
     return None
 
 
-def _create_black_exr_sequence(params, replace=False):
+class _CreationStopped(Exception):
+    """Nuke Studio se cierra: se deja como estaba."""
+
+
+def _log_replace(message, failed):
+    """Directo al logger y no por debug_print: la traza de un borrado no puede depender
+    de un flag de debug."""
+    try:
+        (debug_logger.warning if failed else debug_logger.info)("Replace v000: %s" % message)
+    except Exception:
+        pass
+
+
+def _create_black_exr_sequence(params, replace=False, stop=None):
+    """Crea la secuencia en disco: (success, status, message).
+
+    No usa hiero ni Qt: corre en otro hilo. stop: threading.Event que la corta entre
+    cuadros. Si no termina, saca lo que escribio y la v000 vieja vuelve a su lugar.
+    """
     oiiotool = _oiio_tool_path()
     if not oiiotool:
         return False, "error", "OIIO Windows tool not found. Mac implementation is pending."
 
     output_dir = Path(params["output_dir"])
-    if output_dir.exists():
-        existing_expected, unexpected_exrs = _output_exr_status(params)
-        if existing_expected:
-            if not replace:
-                return False, "exists", "Output folder already contains EXR files: %s" % output_dir
-            version_name = params["output_name_pattern"][: -len("_####.exr")]
-            try:
-                remove_error = _v000_remove_existing(
-                    output_dir, params.get("shot_root"), version_name
-                )
-            except Exception as exc:
-                remove_error = "Failed to remove existing v000 folder: %s" % exc
-            # Directo al logger y no por debug_print: la traza de un borrado no puede
-            # depender de un flag de debug.
-            try:
-                (debug_logger.warning if remove_error else debug_logger.info)(
-                    "Replace v000: %s result: %s"
-                    % (output_dir, remove_error or "removed (verified)")
-                )
-            except Exception:
-                pass
-            if remove_error:
-                return False, "error", remove_error
-            output_dir.mkdir(parents=True)
-        elif unexpected_exrs:
-            debug_print(
-                "Ignoring unexpected EXR files in output folder:",
-                [str(path) for path in unexpected_exrs[:5]],
-                level="warning",
-            )
-    else:
-        output_dir.mkdir(parents=True)
+    version_name = params["output_name_pattern"][: -len("_####.exr")]
+    aside = None
+    existing_expected, unexpected_exrs = _output_exr_status(params)
+    if existing_expected:
+        if not replace:
+            return False, "exists", "Output folder already contains EXR files: %s" % output_dir
+        aside, error = _v000_set_aside(
+            output_dir, params.get("shot_root"), version_name, stop
+        )
+        _log_replace("%s result: %s" % (output_dir, error or "moved to %s" % aside.name), error)
+        if error:
+            return False, "error", error
+    elif unexpected_exrs:
+        debug_print(
+            "Ignoring unexpected EXR files in output folder:",
+            [str(path) for path in unexpected_exrs[:5]],
+            level="warning",
+        )
 
+    made_dir = False
+    written = []
+    try:
+        made_dir = not output_dir.exists()
+        if made_dir:
+            output_dir.mkdir(parents=True)
+        error = _write_black_frames(params, oiiotool, written, stop)
+    except _CreationStopped:
+        error = "Nuke Studio is closing."
+    except Exception as exc:
+        error = "Failed to create the v000 files: %s" % exc
+    if error:
+        left = _undo_creation(output_dir, made_dir, written, aside)
+        return False, "error", error + left
+
+    message = "Created %d EXR frames in %s" % (int(params["frame_count"]), output_dir)
+    if aside is not None:
+        try:
+            error = _v000_remove_existing(
+                aside, params.get("shot_root"), version_name, aside.name
+            )
+        except Exception as exc:
+            error = "Failed to remove existing v000 folder: %s" % exc
+        _log_replace("%s result: %s" % (aside, error or "removed (verified)"), error)
+        if error:
+            return True, "leftover", (
+                "The new v000 is complete, but the previous one is still in %s:\n%s"
+                % (aside, error)
+            )
+    return True, "created", message
+
+
+def _undo_creation(output_dir, made_dir, written, aside):
+    """Saca solo los archivos de `written` y devuelve la v000 vieja a su nombre.
+
+    Devuelve que no se pudo dejar como estaba, para sumar al aviso, o "".
+    """
+    left = 0
+    for path in written:
+        try:
+            os.remove(str(path))
+        except FileNotFoundError:
+            pass
+        except OSError:
+            left += 1
+    if made_dir:
+        try:
+            os.rmdir(str(output_dir))  # solo si quedo vacia
+        except OSError:
+            pass
+    text = "\n%d partial file(s) could not be removed from %s" % (left, output_dir) if left else ""
+    if aside is not None:
+        try:
+            occupied = output_dir.exists()
+        except OSError:
+            occupied = False  # si lo esta, el renombrado falla solo
+        error = (
+            "%s is not empty" % output_dir if occupied else _v000_rename(aside, output_dir)
+        )
+        _log_replace("%s restored: %s" % (output_dir, error or "ok"), error)
+        if error:
+            text += "\nThe previous v000 is in %s: %s" % (aside, error)
+    return text
+
+
+def _write_black_frames(params, oiiotool, written, stop):
+    """Escribe los cuadros y los anota en `written`. Devuelve None o el error."""
+    output_dir = Path(params["output_dir"])
     first_frame = int(params["source_first_frame"])
     last_frame = int(params["source_last_frame"])
     frame_count = int(params["frame_count"])
@@ -1848,11 +1991,50 @@ def _create_black_exr_sequence(params, replace=False):
         last_frame,
         "count:",
         frame_count,
-        "replace:",
-        replace,
     )
 
+    def check_stop():
+        if stop is not None and stop.is_set():
+            raise _CreationStopped()
+
+    check_stop()
     first_file = output_dir / _frame_file_name(pattern, first_frame)
+    if first_file.exists():
+        return "Output folder already contains EXR files: %s" % output_dir
+    written.append(first_file)
+    error = _run_oiiotool(oiiotool, first_file, width, height)
+    if error:
+        return error
+
+    try:
+        frame_bytes = first_file.read_bytes()
+        for frame in range(first_frame + 1, last_frame + 1):
+            check_stop()
+            path = output_dir / _frame_file_name(pattern, frame)
+            # "x": un archivo que aparecio mientras tanto no es nuestro, y no se pisa.
+            with open(str(path), "xb") as target:
+                written.append(path)
+                target.write(frame_bytes)
+    except OSError as exc:
+        return "Failed while duplicating EXR frames: %s" % exc
+    check_stop()
+
+    found = {os.path.normcase(path.name) for path in _output_exr_status(params)[0]}
+    missing = [
+        path for path in _expected_exr_paths(params) if os.path.normcase(path.name) not in found
+    ]
+    if missing:
+        return "Expected %d EXR files, missing %d. First missing: %s" % (
+            frame_count,
+            len(missing),
+            missing[0],
+        )
+    debug_print("Validated expected EXR frames:", len(found), "expected:", frame_count)
+    return None
+
+
+def _run_oiiotool(oiiotool, first_file, width, height):
+    """Escribe un EXR negro. Devuelve None o el error."""
     cmd = [
         str(oiiotool),
         "--create",
@@ -1879,34 +2061,84 @@ def _create_black_exr_sequence(params, replace=False):
             stderr=subprocess.PIPE,
             shell=False,
             check=False,
+            # Sin esto Windows abre una consola, y ahora la ventana sigue viva detras.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except Exception as exc:
-        return False, "error", "Failed to run oiiotool: %s" % exc
+        return "Failed to run oiiotool: %s" % exc
 
     if result.returncode != 0:
         stderr = result.stderr.decode("utf-8", errors="replace").strip()
-        return False, "error", "oiiotool failed: %s" % (stderr or result.returncode)
+        return "oiiotool failed: %s" % (stderr or result.returncode)
     if not first_file.exists():
-        return False, "error", "oiiotool did not create the first EXR frame."
+        return "oiiotool did not create the first EXR frame."
+    return None
 
+
+def _create_task_files(job, stop=None):
+    """Todo lo que una task escribe en disco: (success, status, message).
+
+    Corre en otro hilo: no usa hiero ni Qt, y nunca levanta una excepcion.
+    """
+    params = job["params"]
     try:
-        for frame in range(first_frame + 1, last_frame + 1):
-            target = output_dir / _frame_file_name(pattern, frame)
-            shutil.copyfile(str(first_file), str(target))
+        if job["create_folders"]:
+            created_dirs, dir_errors = _ensure_task_folder_structure(
+                params["shot_root"], params["task"]
+            )
+            if created_dirs:
+                debug_print(
+                    "Created %d folder(s): %s" % (len(created_dirs), ", ".join(created_dirs))
+                )
+            for err_path, err_msg in dir_errors:
+                debug_print(
+                    "Failed to create folder %s: %s" % (err_path, err_msg), level="warning"
+                )
+        result = _create_black_exr_sequence(params, replace=job["replace"], stop=stop)
     except Exception as exc:
-        return False, "error", "Failed while duplicating EXR frames: %s" % exc
+        result = False, "error", "Failed to create the v000 files: %s" % exc
+    debug_print("EXR creation result:", result[1], result[2])
+    return result
 
-    expected_paths = _expected_exr_paths(params)
-    missing = [path for path in expected_paths if not path.exists()]
-    if missing:
-        return False, "error", "Expected %d EXR files, missing %d. First missing: %s" % (
-            frame_count,
-            len(missing),
-            missing[0],
-        )
 
-    debug_print("Validated expected EXR frames:", len(expected_paths), "expected:", frame_count)
-    return True, "created", "Created %d EXR frames in %s" % (frame_count, output_dir)
+def _create_files_in_thread(job, stop, created):
+    """El hilo. `job` lleva solo datos: nada de hiero ni de la ventana."""
+    result = _create_task_files(job, stop)
+    try:
+        created.emit(result)
+    except RuntimeError:
+        pass  # Nuke Studio se esta cerrando
+
+
+# Cada cuanto se vuelve a mirar si Nuke Studio esta libre.
+_RETRY_MS = 50
+# Un cierre de proyecto que la persona cancelo no avisa: si pasado esto el proyecto
+# sigue abierto, se sigue.
+_CLOSE_WAIT_S = 2
+# Al cerrar Nuke Studio se corta la task en curso y se espera a que saque lo que escribio.
+_QUIT_WAIT_S = 5
+
+
+def _nuke_is_busy():
+    """True si hay un cartel, un menu, un arrastre o un cambio de timeline en curso."""
+    app = QtWidgets.QApplication
+    return bool(
+        in_progress()
+        or window_frozen()
+        or app.activeModalWidget() is not None
+        or app.activePopupWidget() is not None
+        or app.mouseButtons()
+    )
+
+
+def _live_sequence(project, sequence_guid):
+    """La secuencia con ese guid si su proyecto sigue abierto, o None."""
+    if not is_open(project):
+        return None
+    for sequence in project.sequences():
+        if sequence.guid() == sequence_guid:
+            return sequence
+    return None
 
 
 def _range_bounds(range_sources):
@@ -2941,6 +3173,8 @@ class CreateV000Dialog(QtWidgets.QDialog):
         self.output_text.setHtml("<br><br>".join(preview_blocks))
 
     def _preview_in_out(self):
+        if getattr(self.window(), "_run", None):
+            return  # esconde y vuelve a mostrar la ventana, que se esta por cerrar
         params_list, warning = self._build_outputs()
         if warning:
             self._set_warning(warning)
@@ -3015,7 +3249,10 @@ class CreateV000Dialog(QtWidgets.QDialog):
             try:
                 with project.beginUndo("Create v000"):
                     for result in hiero_tasks:
-                        self._hiero_import_for_params(seq, project, result["params"], result["integration_mode"])
+                        self._hiero_import_for_params(
+                            seq, project, result["params"], result["integration_mode"],
+                            result["overlap_guids"],
+                        )
             except Exception as exc:
                 message = "EXRs were created, but Hiero import/placement failed:\n%s" % exc
                 self._set_warning(str(exc))
@@ -3209,9 +3446,26 @@ class CreateV000Dialog(QtWidgets.QDialog):
         return result["choice"]
 
     def _preflight_and_create_exr(self, seq, params):
-        """Phase 1: dialogs de confirmación + creación de EXRs en disco (fuera del undo).
+        """_preflight() y la creacion de los EXR, de corrido y en este hilo."""
+        job = self._preflight(seq, params, self.create_folders_chk.isChecked())
+        if job is None or not self._files_created(_create_task_files(job)):
+            return None
+        return job
 
-        Retorna un dict con params e integration_mode, o None si el usuario cancela.
+    def _files_created(self, result):
+        """Avisa si fallo la creacion en disco. Devuelve si salio bien."""
+        success, status, message = result
+        if not success or status == "leftover":
+            self._set_warning(message)
+            show_warning(self, "Create v000", message)
+            debug_print("error:", message)
+        return success
+
+    def _preflight(self, seq, params, create_folders):
+        """Phase 1: dialogs de confirmación. No escribe nada.
+
+        Retorna lo que hace falta para crear los EXRs e importarlos, o None si el
+        usuario cancela.
         """
         debug_print(
             "Starting Create v000 task:",
@@ -3242,6 +3496,7 @@ class CreateV000Dialog(QtWidgets.QDialog):
             debug_print("User confirmed EXR replacement:", params["output_dir"])
 
         integration_mode = "timeline"
+        overlap_guids = []
         target_track_name = track_for_task(params["task"])
         target_track = _find_video_track(seq, target_track_name)
 
@@ -3254,36 +3509,22 @@ class CreateV000Dialog(QtWidgets.QDialog):
                     debug_print("Create v000 skipped by user at overlap dialog:", params["task"])
                     return None
                 integration_mode = choice
+                overlap_guids = [item.guid() for item in overlaps]
         debug_print("Create v000 integration mode:", integration_mode)
 
-        if self.create_folders_chk.isChecked():
-            created_dirs, dir_errors = _ensure_task_folder_structure(
-                params["shot_root"], params["task"]
-            )
-            if created_dirs:
-                debug_print(
-                    "Created %d folder(s): %s" % (len(created_dirs), ", ".join(created_dirs))
-                )
-            for err_path, err_msg in dir_errors:
-                debug_print(
-                    "Failed to create folder %s: %s" % (err_path, err_msg), level="warning"
-                )
+        return {
+            "params": params,
+            "integration_mode": integration_mode,
+            "replace": replace_existing,
+            "create_folders": create_folders,
+            "overlap_guids": overlap_guids,
+        }
 
-        success, status, message = _create_black_exr_sequence(params, replace=replace_existing)
-        debug_print("EXR creation result:", status, message)
-
-        if not success:
-            self._set_warning(message)
-            show_warning(self, "Create v000", message)
-            debug_print("error:", message)
-            return None
-
-        return {"params": params, "integration_mode": integration_mode}
-
-    def _hiero_import_for_params(self, seq, project, params, integration_mode):
+    def _hiero_import_for_params(self, seq, project, params, integration_mode, overlap_guids):
         """Phase 2: operaciones de Hiero (bin, track, timeline).
 
         Debe llamarse dentro de un bloque project.beginUndo() del caller.
+        overlap_guids: los clips que el usuario acepto reemplazar.
         Lanza RuntimeError si algo falla.
         """
         target_track_name = track_for_task(params["task"])
@@ -3296,6 +3537,21 @@ class CreateV000Dialog(QtWidgets.QDialog):
                     "Could not create track %s: %s" % (target_track_name, create_err)
                 )
             debug_print("Track created:", target_track_name)
+        elif integration_mode == "replace_timeline":
+            # El timeline pudo cambiar mientras se creaban los EXR, o lo puso otro shot
+            # de este click que se pisa con este.
+            added = [
+                item.name()
+                for item in _timeline_overlaps(
+                    target_track, params["timeline_in"], params["timeline_out"]
+                )
+                if item.guid() not in overlap_guids
+            ]
+            if added:
+                raise RuntimeError(
+                    "There are other clips on %s in that range, nothing was replaced: %s"
+                    % (target_track_name, ", ".join(added))
+                )
 
         clip, bin_item, import_error = _import_v000_to_bin(project, params)
         if import_error:
@@ -3356,7 +3612,13 @@ class CreateV000Dialog(QtWidgets.QDialog):
 
 
 class CreateV000TabsDialog(QtWidgets.QDialog):
-    """Shell de tabs multi-shot para Create v000."""
+    """Shell de tabs multi-shot para Create v000.
+
+    Mientras se crean los EXR, _run es el estado de ese click: un segundo click no
+    arranca otro, y Cancel, Escape y la X esperan, porque la ventana se cierra sola.
+    """
+
+    files_created = QtCore.Signal(object)  # lo que devuelve _create_task_files()
 
     def __init__(self, contexts, skipped_full=None, skipped_errors=None, parent=None):
         super(CreateV000TabsDialog, self).__init__(parent)
@@ -3364,6 +3626,8 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
         self.skipped_full = skipped_full or []
         self.skipped_errors = skipped_errors or []
         self.panels = []
+        self._run = None
+        self.files_created.connect(self._on_files_created, QtCore.Qt.QueuedConnection)
 
         self.setObjectName("LGA_NKS_CreateV000Dialog")
         self.setWindowTitle("Create v000 — %d shot(s)" % len(contexts))
@@ -3442,6 +3706,7 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
         cancel_btn.setStyleSheet(_BTN_SECONDARY)
         cancel_btn.clicked.connect(self.reject)
         footer.addWidget(cancel_btn)
+        self.cancel_btn = cancel_btn
 
         self.create_all_btn = QtWidgets.QPushButton()
         self.create_all_btn.setStyleSheet(_BTN_PRIMARY)
@@ -3458,6 +3723,8 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
         apply_ui_font(self)
 
     def _update_create_all_label(self, *args):
+        if self._run:
+            return
         shot_count = sum(1 for panel in self.panels if panel.has_selected_tasks())
         self.create_all_btn.setText("Create v000 (%d shots)" % shot_count)
 
@@ -3470,8 +3737,21 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
         if panel and hasattr(panel, "_update_state"):
             panel._update_state()
 
+    def reject(self):
+        if not self._run:
+            super(CreateV000TabsDialog, self).reject()
+
+    def closeEvent(self, event):
+        if not self._run:
+            super(CreateV000TabsDialog, self).closeEvent(event)
+        elif event.spontaneous():
+            event.ignore()  # la X; el cierre que pide Nuke Studio al salir si pasa
+
     def _create_all_tabs(self):
-        preflight_payloads = []
+        """El click. Lo elegido se lee entero ahora; cada task se crea en otro hilo."""
+        if self._run:
+            return
+        jobs = deque()
         collected_errors = []
         shots_without_task = []
 
@@ -3486,18 +3766,160 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
                 continue
 
             seq = panel.context["sequence"]
-            for params in params_list:
-                result = panel._preflight_and_create_exr(seq, params)
-                if result is None:
-                    continue
-                preflight_payloads.append(
-                    {
-                        "panel": panel,
-                        "seq": seq,
-                        "params": result["params"],
-                        "integration_mode": result["integration_mode"],
-                    }
+            target = {
+                "panel": panel,
+                "seq": seq,
+                "seq_guid": seq.guid(),
+                "project": _active_project_for_sequence(seq),
+                "create_folders": panel.create_folders_chk.isChecked(),
+            }
+            jobs.extend(dict(target, params=params) for params in params_list)
+
+        self._run = {
+            "jobs": jobs,
+            "current": None,
+            "payloads": [],
+            "collected_errors": collected_errors,
+            "shots_without_task": shots_without_task,
+            "stop": threading.Event(),
+            "thread": None,
+            "resume_gc": None,
+            "closing": False,
+            "quitting": False,
+            "free_since": None,
+        }
+        self.cancel_btn.setEnabled(False)
+        self.create_all_btn.setEnabled(False)
+        self.create_all_btn.setText("Creating...")
+        self._listen(hiero.core.events.registerInterest)
+        self._guarded(self._next_job)
+
+    def _guarded(self, step):
+        """Corre un paso. Si se rompe, la ventana vuelve a quedar usable."""
+        try:
+            step()
+        except Exception:
+            self._end_run()
+            raise
+
+    def _end_run(self):
+        if self._run:
+            self._listen(hiero.core.events.unregisterInterest)
+            self._run = None
+            self.cancel_btn.setEnabled(True)
+            self.create_all_btn.setEnabled(True)
+            self._update_create_all_label()
+
+    def _listen(self, change):
+        change("kBeforeProjectClose", self._project_closing)
+        change("kShutdown", self._shutdown)
+
+    def _project_closing(self, _event):
+        if self._run:
+            self._run["closing"] = True
+
+    def _shutdown(self, _event):
+        if self._run:
+            self._run["quitting"] = True
+            self._run["stop"].set()
+            if self._run["thread"]:
+                self._run["thread"].join(_QUIT_WAIT_S)
+
+    def _next_job(self):
+        """Pregunta lo que haga falta de la task que sigue y la manda al hilo."""
+        run = self._run
+        while run["jobs"]:
+            job = run["jobs"].popleft()
+            seq = self._sequence_of(job)
+            if seq is None:
+                continue
+            prepared = job["panel"]._preflight(seq, job["params"], job["create_folders"])
+            if prepared is None:
+                continue
+            run["current"] = dict(job, **prepared)
+            self._start_thread(prepared)
+            return
+        self._finish_run()
+
+    def _sequence_of(self, job):
+        """La secuencia del click si sigue abierta. Si no, lo anota y devuelve None."""
+        if not job["project"]:
+            return job["seq"]  # el aviso de que no hay proyecto sale al final
+        seq = _live_sequence(job["project"], job["seq_guid"])
+        if seq is None:
+            self._run["collected_errors"].append(
+                "%s / %s: The project or the timeline was closed. Nothing was added to it."
+                % (
+                    job["panel"].context.get("shot_code") or "Shot",
+                    job["params"].get("task") or "?",
                 )
+            )
+        return seq
+
+    def _start_thread(self, prepared):
+        run = self._run
+        run["thread"] = threading.Thread(
+            target=_create_files_in_thread,
+            args=(prepared, run["stop"], self.files_created),
+            name="LGA_CreateV000",
+            daemon=True,
+        )
+        run["resume_gc"] = pause_gc()
+        try:
+            run["thread"].start()
+        except Exception:
+            self._thread_ended()
+            raise
+
+    def _thread_ended(self):
+        run = self._run
+        run["thread"] = None
+        run["resume_gc"]()
+
+    @QtCore.Slot(object)
+    def _on_files_created(self, result):
+        self._run["thread"].join()  # ya aviso: solo le falta morir
+        self._thread_ended()
+        self._when_free(lambda: self._job_created(result))
+
+    def _when_free(self, step):
+        """Sigue cuando se pueda tocar el proyecto y mostrar un cartel."""
+        run = self._run
+        if run["quitting"] or not hiero.ui.mainWindow().isVisible():
+            return  # Nuke Studio se esta cerrando
+        now = time.monotonic()
+        if _nuke_is_busy():
+            run["free_since"] = None
+        else:
+            if run["free_since"] is None:
+                run["free_since"] = now
+            if not run["closing"] or now - run["free_since"] >= _CLOSE_WAIT_S:
+                run["closing"] = False
+                self._guarded(step)
+                return
+        QtCore.QTimer.singleShot(_RETRY_MS, lambda: self._when_free(step))
+
+    def _job_created(self, result):
+        run = self._run
+        job, run["current"] = run["current"], None
+        if job["panel"]._files_created(result):
+            run["payloads"].append(job)
+        self._next_job()
+
+    def _finish_run(self):
+        """Con todos los EXR en disco, los clips al bin y al timeline."""
+        try:
+            close = self._import_created()
+        finally:
+            self._end_run()
+        if close:
+            self.accept()
+
+    def _import_created(self):
+        """Devuelve si la ventana se tiene que cerrar."""
+        preflight_payloads = self._run["payloads"]
+        collected_errors = self._run["collected_errors"]
+        shots_without_task = self._run["shots_without_task"]
 
         if not preflight_payloads:
             if collected_errors:
@@ -3520,7 +3942,7 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
                     "Create v000",
                     "No se creó ninguna v000.",
                 )
-            return
+            return False
 
         created_count = len(preflight_payloads)
         hiero_payloads = [
@@ -3530,9 +3952,9 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
         ]
 
         with_project = []
+        closed = False
         for payload in hiero_payloads:
-            seq = payload["seq"]
-            project = _active_project_for_sequence(seq)
+            project = payload["project"]
             if not project:
                 collected_errors.append(
                     "%s / %s: No active project found."
@@ -3542,46 +3964,47 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
                     )
                 )
                 continue
+            payload["seq"] = self._sequence_of(payload)
+            if payload["seq"] is None:
+                closed = True
+                continue
             with_project.append((project, payload))
 
-        if hiero_payloads and not with_project:
+        if hiero_payloads and not with_project and not closed:
             show_warning(
                 self,
                 "Create v000",
                 "No active project found for selected shots.",
             )
-            return
+            return False
 
         import_errors = []
-        self.create_all_btn.setEnabled(False)
-        try:
-            for project, items in _group_by_project(with_project):
-                try:
-                    with project.beginUndo("Create v000"):
-                        for payload in items:
-                            panel = payload["panel"]
-                            seq = payload["seq"]
-                            params = payload["params"]
-                            try:
-                                panel._hiero_import_for_params(
-                                    seq,
-                                    project,
-                                    params,
-                                    payload["integration_mode"],
+        for project, items in _group_by_project(with_project):
+            try:
+                with project.beginUndo("Create v000"):
+                    for payload in items:
+                        panel = payload["panel"]
+                        seq = payload["seq"]
+                        params = payload["params"]
+                        try:
+                            panel._hiero_import_for_params(
+                                seq,
+                                project,
+                                params,
+                                payload["integration_mode"],
+                                payload["overlap_guids"],
+                            )
+                        except Exception as exc:
+                            import_errors.append(
+                                "%s / %s: %s"
+                                % (
+                                    panel.context.get("shot_code") or "Shot",
+                                    params.get("task") or "?",
+                                    exc,
                                 )
-                            except Exception as exc:
-                                import_errors.append(
-                                    "%s / %s: %s"
-                                    % (
-                                        panel.context.get("shot_code") or "Shot",
-                                        params.get("task") or "?",
-                                        exc,
-                                    )
-                                )
-                except Exception as exc:
-                    import_errors.append("Undo block failed: %s" % exc)
-        finally:
-            self.create_all_btn.setEnabled(True)
+                            )
+            except Exception as exc:
+                import_errors.append("Undo block failed: %s" % exc)
 
         if import_errors or collected_errors:
             detail_lines = []
@@ -3596,8 +4019,7 @@ class CreateV000TabsDialog(QtWidgets.QDialog):
                 % (created_count, "\n\n".join(detail_lines)),
             )
 
-        if created_count:
-            self.accept()
+        return True
 
 
 def _clear_create_v000_dialog_instance(*args):
