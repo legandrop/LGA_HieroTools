@@ -76,7 +76,7 @@ Todas las tasks del pipeline están disponibles con sus colores específicos:
   `viewer.zoomToFill()` y conserva el fallback legacy del player; si ninguna
   API de zoom está disponible, captura igualmente `viewer.image()`. Antes de
   leer el viewer deshabilita temporalmente el VideoTrack `BurnIn` completo,
-  espera el refresco para no reutilizar un frame cacheado y restaura su estado
+  espera a que avise que mostró el cuadro (tope 0,5 s) y restaura su estado
   anterior incluso si la captura falla; no toca los textos individualmente.
   Si el viewer reproduce, lo frena en el cuadro del playhead, captura y sigue.
 - Configuración de estados de shot y task

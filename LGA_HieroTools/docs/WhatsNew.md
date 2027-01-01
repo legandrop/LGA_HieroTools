@@ -11,6 +11,7 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
+- [improved] `Thumbnail`, `Slate Frame` y `Create Shot` capturan hasta medio segundo más rápido cuando el track `BurnIn` está prendido.
 - [fixed] `Thumbnail`, `Slate Frame` y `Create Shot` capturan el cuadro del playhead aunque estés reproduciendo. Antes la imagen podía ser de otro plano.
 - [improved] `Create EXR v000` ya no congela Nuke Studio mientras escribe los EXR: el botón muestra `Creating...` y los clips aparecen cuando están todos.
 - [fixed] Reemplazar una v000 que estás viendo en `Create EXR v000` ya no puede dejarla con cuadros de menos.

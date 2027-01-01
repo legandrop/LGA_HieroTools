@@ -425,6 +425,12 @@ fill, 0,5 s con eventos, `viewer.image()`, restaurar) se midio el 17-10 en NKS
 viewer dibuja el frame nuevo. Apagar el track alcanza para que el viewer
 re-renderice: no hace falta ningun flush.
 
+Desde `LGA_NKS_ThumbnailCapture v1.02` no se esperan siempre los 0,5 s: se lee
+cuando llega `frameDisplayed` con el cuadro del playhead. El aviso trae el cuadro
+(un int) y puede llegar uno viejo, todavia con el BurnIn: Nuke rearma el viewer
+con un evento `MetaCall` encolado, asi que se despacha ese evento, se descartan
+los avisos anteriores y se cuentan los que siguen.
+
 ## BlinkScript y un bbox distinto del formato: paneles estirados (medido 17-10)
 
 Sintoma, en NKS 17.0v4: secuencia 4094x2160 con un clip 1920x1080 (reformat

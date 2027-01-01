@@ -365,6 +365,65 @@ class SnapshotTests(unittest.TestCase):
                 self.assertEqual([], studio.burnin.states)
 
 
+class WaitForFrameTests(unittest.TestCase):
+    """Se lee cuando el viewer avisa que mostro el cuadro, con tope de 0,5 s."""
+
+    def waited(self, studio):
+        """Segundos hasta leer la imagen, y la imagen."""
+        read, seen = studio.image, []
+        studio.image = lambda: seen.append(studio.clock) or read()
+        started = studio.clock
+        image = studio.capture()
+        return seen[0] - started, image
+
+    def test_reads_as_soon_as_the_frame_is_shown(self):
+        for speed in (0, 1):
+            with self.subTest(speed=speed):
+                seconds, image = self.waited(Studio(speed=speed, render=0.1))
+                self.assertEqual((100, False), image)
+                self.assertAlmostEqual(0.1, seconds, delta=0.02)
+
+    def test_ignores_what_was_shown_before_the_track_went_off(self):
+        studio = Studio(render=0.2)
+        studio.stale = [100]
+        seconds, image = self.waited(studio)
+        self.assertEqual((100, False), image)
+        self.assertGreaterEqual(seconds, 0.2)
+
+    def test_ignores_another_frame(self):
+        studio = Studio(render=0.2)
+        studio.shown = (90, True)
+        events = studio.events
+
+        def late_frame(*args):
+            if studio.clock < 0.1:
+                studio.frameDisplayed.emit(90)
+            events(*args)
+
+        studio.helper.QtCore.QCoreApplication.processEvents = late_frame
+        self.assertEqual((100, False), self.waited(studio)[1])
+
+    def test_silent_viewer_waits_the_old_half_second(self):
+        studio = Studio(render=0.3)
+        studio.silent = True
+        seconds, image = self.waited(studio)
+        self.assertEqual((100, False), image)
+        self.assertAlmostEqual(0.5, seconds, delta=0.01)
+
+    def test_host_without_the_signal(self):
+        studio = Studio(render=0.3)
+        studio.silent = True
+        del studio.frameDisplayed
+        self.assertAlmostEqual(0.5, self.waited(studio)[0], delta=0.01)
+
+    def test_signal_is_connected_once_and_released(self):
+        studio = Studio()
+        during = []
+        studio.capture(zoom=lambda: during.append(len(studio.frameDisplayed.slots)) or True)
+        self.assertEqual([1], during)
+        self.assertEqual([], studio.frameDisplayed.slots)
+
+
 class CaptureIntegrationTests(unittest.TestCase):
     CASES = (
         (

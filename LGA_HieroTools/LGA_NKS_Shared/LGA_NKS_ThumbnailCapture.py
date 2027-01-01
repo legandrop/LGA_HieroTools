@@ -1,11 +1,13 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ThumbnailCapture v1.01 | Lega
+  LGA_NKS_ThumbnailCapture v1.02 | Lega
 
   Captura imagenes del viewer sin incluir el track de burn-in y restaura
   exactamente el estado previo del timeline al terminar.
 
+  v1.02: Lee apenas el viewer avisa que mostro el cuadro del playhead sin
+         BurnIn, en vez de esperar siempre 0,5 s. Sin aviso, los mismos 0,5 s.
   v1.01: capture_viewer_snapshot(), una sola captura para Thumbnail, Slate Frame
          y Create Shot. Si el viewer reproduce, lo frena en el cuadro del
          playhead antes de leer y despues sigue: la imagen podia ser de otro
@@ -22,10 +24,13 @@ from LGA_NKS_Shared.LGA_NKS_StopPlayback import stop_viewer
 from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtCore
 
 
-# Lo que se le da al viewer para dibujar el cuadro sin BurnIn antes de leerlo.
+# Tope para que el viewer avise que dibujo el cuadro sin BurnIn. No avisa si no
+# tiene nada que redibujar (sin track BurnIn, o ya apagado) o con el cache pausado.
 SETTLE_TIMEOUT = 0.5
 # Tope para que el viewer informe que volvio a reproducir.
 RESUME_TIMEOUT = 0.5
+# QEvent::MetaCall: por ahi Nuke rearma el viewer despues de prender o apagar un track.
+_META_CALL = 43
 
 
 class BurnInTrackError(RuntimeError):
@@ -185,6 +190,46 @@ def _resume(viewer, speed, logger):
         _log(logger, f"No se pudo reanudar la reproduccion: {exc}")
 
 
+class _ShownFrames:
+    """Cuadros que el viewer aviso que mostro. La senal se suelta siempre al salir."""
+
+    def __init__(self, viewer, logger):
+        self._signal = getattr(viewer, "frameDisplayed", None)
+        self._logger = logger
+        self._frames = []
+
+    def __enter__(self):
+        if self._signal is not None:
+            self._signal.connect(self._on_frame)
+        return self
+
+    def __exit__(self, *_exc):
+        if self._signal is not None:
+            try:
+                self._signal.disconnect(self._on_frame)
+            except Exception as exc:
+                _log(self._logger, f"No se pudo soltar frameDisplayed: {exc}")
+
+    def _on_frame(self, frame, *_args):
+        self._frames.append(frame)
+
+    def refresh(self):
+        """Rearma el viewer, olvida lo que mostro antes de eso y procesa eventos."""
+        QtCore.QCoreApplication.sendPostedEvents(None, _META_CALL)
+        self._frames.clear()
+        pump_events()
+
+    def wait_for(self, frame):
+        """True cuando el viewer mostro `frame`; False si no aviso en SETTLE_TIMEOUT."""
+        limit = time.perf_counter() + SETTLE_TIMEOUT
+        while frame not in self._frames:
+            if time.perf_counter() >= limit:
+                return False
+            pump_events()
+            QtCore.QThread.msleep(1)
+        return True
+
+
 def capture_viewer_snapshot(viewer, sequence, zoom_to_fill, logger=None):
     """
     Imagen del viewer en el cuadro del playhead, sin BurnIn y con zoom to fill.
@@ -195,9 +240,11 @@ def capture_viewer_snapshot(viewer, sequence, zoom_to_fill, logger=None):
     def capture_after_track_settles():
         if not zoom_to_fill():
             _log(logger, "No se pudo aplicar zoom to fill; se captura igualmente")
-        _log(logger, f"Esperando {SETTLE_TIMEOUT} s con el track BurnIn apagado")
         pump_events()
-        time.sleep(SETTLE_TIMEOUT)
+        started = time.perf_counter()
+        answered = shown.wait_for(frame)
+        _log(logger, "Espera con el track BurnIn apagado: %.3f s%s" % (
+            time.perf_counter() - started, "" if answered else ", sin aviso del viewer"))
         pump_events()
         return viewer.image()
 
@@ -205,12 +252,13 @@ def capture_viewer_snapshot(viewer, sequence, zoom_to_fill, logger=None):
     try:
         if speed:
             _hold_playhead(viewer, frame, logger)
-        return capture_viewer_image_without_burnin(
-            sequence,
-            capture_after_track_settles,
-            process_events=pump_events,
-            logger=logger,
-        )
+        with _ShownFrames(viewer, logger) as shown:
+            return capture_viewer_image_without_burnin(
+                sequence,
+                capture_after_track_settles,
+                process_events=shown.refresh,
+                logger=logger,
+            )
     finally:
         if speed:
             _resume(viewer, speed, logger)

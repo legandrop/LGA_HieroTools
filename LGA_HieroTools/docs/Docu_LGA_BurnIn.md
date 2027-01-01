@@ -474,6 +474,17 @@ el texto de las expresiones (`[python bi_g(...)]` en vez de
 `__import__(...)`): 5 %, dentro del ruido; y2 de los fondos constante:
 Text2 trabaja mas con una caja enorme (414 ms contra 215).
 
+**Prender el track cuesta ~1,1 s en un proyecto grande (1-1-2027).** Medido en
+NKS 17, copia de un proyecto real de 105 clips, al volver a prender `BurnIn`
+despues de capturar un thumbnail. `setEnabled()` son 7-8 ms y el repintado de
+la ventana ~20; el resto es un solo evento `MetaCall` encolado, en el que Nuke
+rearma el viewer. Con el efecto apagado son ~0,22 s, lo mismo que apagar el
+track: ese es el piso de Nuke. Los otros ~0,9 s los causa este gizmo: 12.644
+evaluaciones de sus expresiones por cada vez. Con respuestas guardadas en vez
+de nuestras funciones baja solo de 1.254 a 1.170 ms: el cuerpo de las funciones
+no es lo que pesa, y falta separar que parte de evaluarlas si. No es de la captura:
+queda en Pendientes, «Traba al prender o apagar un track».
+
 **El campo cspace no recorre el bin (v1.18, 22-12-2026).** Para saber el
 colorspace hay que encontrar el clip del bin por nombre, y hasta v1.17
 `_clip_colorspace` lo buscaba con `hiero.core.findItemsInProject(proj, "Clips")`
