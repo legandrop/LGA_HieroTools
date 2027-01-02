@@ -220,8 +220,8 @@ dibujo solo consulta.
   Nuke apagado: no es algo que hizo el usuario. El setup de un efecto nuevo no:
   es parte de agregarlo, y apagarlo ahi podria cortar ese paso.
 - **Al cerrar un proyecto** se borran sus tablas de la memoria.
-- **Colorspace**: Nuke no avisa. Cada 3 s, sin reproducir, se miran solo los
-  clips bajo el playhead.
+- **Lo que Nuke no avisa**: renombrar un track y cambiar el colorspace. Cada 3 s,
+  sin reproducir, se miran los nombres de los tracks y los clips bajo el playhead.
 - **Respaldo**: el vigia de 500 ms de la mascara toma lo que haya quedado
   pendiente.
 - **Proyecto recien abierto**: lo que se dibujo antes de tener su
@@ -402,7 +402,8 @@ el render del propio NKS (los Text2, la lectura del media, la GPU). Si
 
 - Un burn-in por vez en la ventana: edita el primer efecto LGA_BurnIn que
   encuentra en la secuencia activa (boton Refresh para re-buscar).
-- Un cambio de colorspace tarda hasta 3 s en verse, y no se ve mientras reproduce.
+- Un cambio de colorspace o del nombre de un track tarda hasta 3 s en verse, y no
+  se ve mientras reproduce.
 - Comparacion de resolucion solo para plates (EXR por default).
 - **Fuentes del pack**: sin `LGA BurnIn Back` los fondos no se dibujan y sin
   `LGA BurnIn Text` los campos salen corridos. Nuke las lee al arrancar: tras
@@ -452,7 +453,7 @@ duena (el pivote se fuerza con el formato del Read).
 |---|---|---|
 | `LGA_HieroTools/LGA_NKS_BurnIn.py` | registro (startup) | `_register`, `_on_knob_changed`, `_es_derivado`, `_start_mask_watcher`, `_mask_tick`, `_has_open_viewer`, `_seq_project_open`, `_seq_stable_key`, `_viewer_matches_sequence`, `_burnins_of`, `_perf_tick`, `_sync_tables`, `_tables_tick`, `_on_edit_event`, `_on_view_event`, `_on_project_closed` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Layout.py` | `import LGA_NKS_BurnIn_Layout` | `line_height` (`CAP_HEIGHT_FS`, `TEXT_DY_FS`), `parse`, `dump`, `active`, `default_state`, `fresh_arrangement`, `move_to`, `move_next_to`, `slot_of`, `visible_fields`, `stack_state`, `set_stack`, `is_default`, `compute`, `mask_inset`, `side_pivot`, `line_height` |
-| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.py` | `import LGA_NKS_BurnIn_Fast` | `aplica`, `config`, `grilla`, `registra`, `look_de`, `tablas`, `tabla_de`, `clave`, `lee_tablas`, `cambio_colorspace`, `suelta_cerrados`, `novedades`, `error_del_motor`, `asegura_tcl` |
+| `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.py` | `import LGA_NKS_BurnIn_Fast` | `aplica`, `config`, `grilla`, `registra`, `look_de`, `tablas`, `tabla_de`, `clave`, `lee_tablas`, `cambio_sin_aviso`, `suelta_cerrados`, `novedades`, `error_del_motor`, `asegura_tcl` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Fast.tcl` | lo registra `asegura_tcl` | `lga_bi`, `lga_bi_calc`, `lga_bi_texto`, `lga_bi_campo`, `lga_bi_tabla`, `lga_bi_revisa`, `lga_bi_ok`, `lga_bi_med`, `lga_bi_mv`, `lga_bi_fill`, `lga_bi_banda` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Logic.py` | `import LGA_NKS_BurnIn_Logic` | `bi_ok` (puntos rojos del panel), `get_config`, `invalidate_cache`, `_res_targets` / `_res_matches`, `_plate_tc_frames`, `layout_text`, `viewer_frame`, `perf_log`, `perf_mark`, `perf_last`, `perf_flush`, `perf_header` |
 | `LGA_HieroTools/LGA_NKS_BurnIn_py/LGA_NKS_BurnIn_Effect.py` | `import LGA_NKS_BurnIn_Effect` | `setup`, `schedule_update`, `update_now`, `is_busy`, `apply`, `viewer_mask_aspect`, `apply_mask`, `_timeline_format`, `_input_format`, `_apply_script`, `_on_input_change`, `_report_errors`, `on_setup` |

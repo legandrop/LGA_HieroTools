@@ -543,10 +543,10 @@ class Changes(Base):
         self.assertEqual(((a.reads, b.reads), (ga.writes(), gb.writes())), (reads, writes))
         # Un cambio en A no toca a B.
         self.sync(ga, a)
-        self.assertFalse(self.fast.cambio_colorspace(50))
+        self.assertFalse(self.fast.cambio_sin_aviso(50))
         clip_a.cs = "Linear"
-        self.assertFalse(self.fast.cambio_colorspace(150), "ese clip no esta bajo el playhead")
-        self.assertTrue(self.fast.cambio_colorspace(50))
+        self.assertFalse(self.fast.cambio_sin_aviso(150), "ese clip no esta bajo el playhead")
+        self.assertTrue(self.fast.cambio_sin_aviso(50))
         pm = ga["bi_pm"].v
         self.assertTrue(self.sync(ga, a))
         self.assertFalse(self.sync(gb, b))
@@ -568,6 +568,10 @@ class Changes(Base):
         self.assertEqual(red, ["01:00:00:10"])
         far.a = 205
         self.assertEqual(self.fast.tablas(seq)[1], (), "mover un clip no cambia la tabla")
+        self.assertFalse(self.fast.cambio_sin_aviso(50))
+        comp.n = "_c_"
+        self.assertTrue(self.fast.cambio_sin_aviso(50), "Nuke no avisa que se renombro un track")
+        comp.n = "_comp_"
         quiet = {
             "mover un clip": lambda: setattr(far, "a", 210),
             "mover el que se ve": lambda: setattr(mine, "z", 120),
@@ -696,7 +700,7 @@ class Changes(Base):
             self.fast.suelta_cerrados()
             self.assertEqual((self.tcl("array size ::lga_bt"), len(self.tcl("info vars ::lga_bcs_*").split())), ("1", 1))
             self.assertEqual(self.fast._state["clips"][1], [])
-            self.assertTrue(self.fast.cambio_colorspace(50), "vuelve a leer")
+            self.assertTrue(self.fast.cambio_sin_aviso(50), "vuelve a leer")
             opened.append("C:/b.hrox")  # reabierto: conserva el nombre y no se escribe nada
             self.assertFalse(self.sync(gb, b))
             self.assertIn("ACES", self.shown(gb)[0])

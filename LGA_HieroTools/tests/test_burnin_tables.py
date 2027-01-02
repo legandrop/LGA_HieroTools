@@ -101,7 +101,7 @@ class Tables(unittest.TestCase):
             "LGA_NKS_BurnIn_Effect": types.SimpleNamespace(update_now=update_now, _seq_format=lambda s: s.size, is_busy=lambda: self.busy,
                                                            schedule_update=self.updates.append),
             "LGA_NKS_BurnIn_Fast": types.SimpleNamespace(tablas=tablas, clave=lambda s: s.g, PARTES=("cs", "tk", "pl"),
-                                                         tabla_de=lambda n: n.saved, cambio_colorspace=lambda f: self.color,
+                                                         tabla_de=lambda n: n.saved, cambio_sin_aviso=lambda f: self.color,
                                                          suelta_cerrados=lambda: self.reads.append("suelta")),
             "LGA_NKS_BurnIn_Layout": types.SimpleNamespace(FIELDS=()),
             "LGA_NKS_BurnIn_Logic": types.SimpleNamespace(_log=self.fail),

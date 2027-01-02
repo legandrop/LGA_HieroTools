@@ -41,8 +41,8 @@ BASE_FS = 0.2
 # Partes de una tabla: colorspace, track y TC de aPlate.
 PARTES = ("cs", "tk", "pl")
 # tablas: {secuencia: nombre de su tabla}; datos: {tabla: sus partes}; activa: la ultima secuencia pedida;
-# clips: (secuencia, sus clips, colorspaces).
-_state = {"tcl": False, "tablas": {}, "datos": {}, "activa": "", "clips": ("", [], {}), "n": 0}
+# clips: (secuencia, sus clips, colorspaces, sus tracks con el nombre leido).
+_state = {"tcl": False, "tablas": {}, "datos": {}, "activa": "", "clips": ("", [], {}, []), "n": 0}
 _PM = re.compile(r"[0-9a-f]{10}\.([0-9a-f]{10})")
 
 
@@ -243,11 +243,12 @@ def _cspace(clip):
 
 
 def lee_tablas(seq):
-    """((colorspace, tracks, aplate), clips) de la secuencia. De arriba hacia abajo, con los tracks apagados incluidos.
+    """((colorspace, tracks, aplate), clips, [(track, nombre)]) de la secuencia. De arriba hacia abajo, con los tracks apagados incluidos.
     Un clip que esta en un solo track va sin posiciones: moverlo no cambia nada."""
-    cs, tk, pl, clips = {}, {}, {}, []
+    cs, tk, pl, clips, tracks = {}, {}, {}, [], []
     for t in reversed(list(seq.videoTracks())):
         nombre = t.name()
+        tracks.append((t, nombre))
         ref = nombre.lower() == "aplate"
         for it in t.items():
             try:
@@ -271,7 +272,7 @@ def lee_tablas(seq):
     for clip, v in tk.items():
         if len({e[0] for e in v}) == 1:
             tk[clip] = [(v[0][0], "", "")]
-    return (cs, tk, pl), clips
+    return (cs, tk, pl), clips, tracks
 
 
 def _abierto(k):
@@ -310,8 +311,8 @@ def tablas(seq, releer=True, pedida=""):
     vieja = _state["datos"].get(nombre)
     if vieja and not releer:
         return nombre, ()
-    datos, clips = lee_tablas(seq)
-    _state["clips"] = (k, clips, datos[0])
+    datos, clips, tracks = lee_tablas(seq)
+    _state["clips"] = (k, clips, datos[0], tracks)
     cambio = tuple(p for i, p in enumerate(PARTES) if vieja is None or vieja[i] != datos[i])
     if cambio:
         textos = (
@@ -330,7 +331,7 @@ def tablas(seq, releer=True, pedida=""):
 
 def suelta_cerrados():
     """Al cerrar un proyecto: no quedan en memoria ni sus clips ni sus tablas."""
-    _state["clips"] = ("", [], {})
+    _state["clips"] = ("", [], {}, [])
     for k, nombre in list(_state["tablas"].items()):
         if _abierto(k):
             continue
@@ -342,15 +343,17 @@ def suelta_cerrados():
                      "; array unset ::lga_bt %s; array unset ::lga_bf %s,*" % (nombre, nombre))
 
 
-def cambio_colorspace(frame):
-    """True si algun clip bajo ese frame cambio de colorspace (Nuke no avisa) o si no estan a mano los clips de la
-    secuencia activa. Mira solo los clips de ese frame."""
+def cambio_sin_aviso(frame):
+    """True si paso algo que Nuke no avisa: un track con otro nombre o un clip bajo ese frame con otro colorspace; o si
+    no estan a mano los clips de la secuencia activa. Pregunta a los objetos guardados: recorrer la secuencia crearia
+    envoltorios nuevos cada vez (Docu_Fuga_Handles.md)."""
     if not _state["activa"] or frame is None:
         return False
-    duena, clips, cs = _state["clips"]
+    duena, clips, cs, tracks = _state["clips"]
     if duena != _state["activa"]:
         return True
-    return any(a <= frame <= z and _cspace(src) != cs.get(clip) for a, z, clip, src in clips)
+    return any(t.name() != nombre for t, nombre in tracks) or any(
+        a <= frame <= z and _cspace(src) != cs.get(clip) for a, z, clip, src in clips)
 
 
 def _cuenta():

@@ -401,10 +401,11 @@ def _mask_tick():
 # espera a que pare. El motor anota que respuestas de la tabla uso cada cuadro: un
 # efecto se vuelve a dibujar solo si alguna de esas respuestas ahora es otra.
 # El vigia de 500 ms es el respaldo: agarra un cambio de secuencia que no haya
-# avisado, lo que quedo pendiente y el colorspace, que no tiene evento fiable.
+# avisado, lo que quedo pendiente, y el nombre de los tracks y el colorspace:
+# renombrar un track no manda kSequenceEdited (medido en NKS 17).
 
 _EDIT_MS = 300
-_COLOR_EVERY = 6  # ticks del vigia entre miradas al colorspace (3 s)
+_COLOR_EVERY = 6  # ticks del vigia entre miradas a tracks y colorspace (3 s)
 _EDIT_EVENTS = (
     "kSequenceEdited", "kSequenceFormatChanged", "kVersionChanged",
     "kClipKnobChanged", "kAfterProjectLoad", "kAfterProjectSave",
@@ -483,10 +484,10 @@ def _tables_tick(viewer, seq):
         try:
             import LGA_NKS_BurnIn_Fast as bi_fast
 
-            if bi_fast.cambio_colorspace(viewer.time()):
+            if bi_fast.cambio_sin_aviso(viewer.time()):
                 _state["tables_dirty"] = True
         except Exception as exc:
-            _log("ERROR mirando el colorspace: {}".format(exc))
+            _log("ERROR mirando tracks y colorspace: {}".format(exc))
     timer = _state.get("tables_timer")
     if timer is None or not timer.isActive():
         _sync_tables()
