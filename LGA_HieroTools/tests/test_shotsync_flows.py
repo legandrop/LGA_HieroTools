@@ -37,9 +37,11 @@ _RESTORE_MODULES = {}
 class _FakeSignal:
     def __init__(self, *types_sig):
         self._callbacks = []
+        self.how = []
 
-    def connect(self, cb):
+    def connect(self, cb, *how):
         self._callbacks.append(cb)
+        self.how.append(how)
 
     def emit(self, *args):
         for cb in list(self._callbacks):

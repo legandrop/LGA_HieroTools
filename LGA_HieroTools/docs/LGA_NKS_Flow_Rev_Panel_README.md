@@ -40,6 +40,20 @@ nueva.
    Panel ni a `processEvents()` (`_ensure_pull_result_sequence_active()`, v3.89): ese
    `processEvents()` vaciaba trabajo pendiente de NKS y un click llegaba a trabar 2 s.
 
+   **El click en una fila tiene que costar poco (v4.08).** Lo que no hay que deshacer:
+   - Se selecciona una sola vez, el clip final (`EditRef` si hay). Cada `setSelection()` repinta el timeline.
+   - `_zoom_timeline_to_fit()` llama al slot `zoomToFit` del widget `timelineView`. La acción del menú
+     está apagada si NKS no es la ventana activa, y activar NKS para devolverle el foco al Pull cuesta
+     unos 50 ms de repintado. Si el slot no existe, se usa el camino viejo. Si otra app tapa a NKS
+     (`_covered_by_other_app()`) se activa igual, para traerla adelante. Ojo: el `window()` de un
+     timeline es su panel, no la ventana de NKS.
+   - Con **Shot Info** apagado NKS sí se activa, como siempre: el foco queda en el timeline.
+   - `navigate_to_table_row()` sólo anota la fila. Si hay más clicks esperando (`_mouse_clicks_waiting()`)
+     entran primero, y se navega una vez, a la última. Un click durante un cambio de timeline
+     espera a que termine también la navegación que lo pidió (`_navigating`); si no, ésa lo pisa.
+   - Fila de otro timeline: el cambio restaura el playhead guardado y lo reintenta 150 ms después.
+     `cancel_view_retry()` corta ese reintento; si no, el playhead se iba del shot elegido.
+
    **Lo que congela a NKS (medido el 2026-12-11, v3.85).** El Pull corre entero
    en el hilo principal porque casi todo es API de Hiero. En un timeline de 180
    shots tardaba ~11,6 s hasta abrir la ventana, repartidos así (log del Pull,

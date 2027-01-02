@@ -56,6 +56,23 @@ class PlayheadTest(base.Case):
         with self.assertRaises(Corte):
             switch._switch_to_sequence_impl("105", self.project)
 
+    def test_the_late_retry_can_be_cancelled(self):
+        switch = self.load("switch_bajo_test", base.SWITCH)
+        queue, applied = [], []
+        switch.QtCore = base.types.SimpleNamespace(QTimer=base.types.SimpleNamespace(
+            singleShot=lambda _ms, call: queue.append(call)))
+        switch._restore_memory_view = lambda seq, retry: applied.append((seq, retry))
+        switch._schedule_view_retry("101")
+        switch._schedule_view_retry("105")
+        switch._schedule_view_retry("106")
+        queue[2]()
+        self.assertEqual(applied, [("106", True)])
+        switch._schedule_view_retry("107")
+        switch.cancel_view_retry()
+        for call in queue:
+            call()
+        self.assertEqual(applied, [("106", True)])
+
     def test_inherits_the_real_frame(self):
         self.run_switch(has_view=False)
         self.assertEqual(self.restored, [1234])

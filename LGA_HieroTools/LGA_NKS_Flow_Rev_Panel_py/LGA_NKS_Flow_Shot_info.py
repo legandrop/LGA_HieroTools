@@ -1,11 +1,14 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Shot_info v2.11 | Lega
+  LGA_NKS_Flow_Shot_info v2.12 | Lega
 
   Imprime informacion del shot y las versiones de la task seleccionada
   (comp, roto o cleanup) en el playhead.
 
+  v2.12: Las imagenes se leen en otro hilo y quedan en memoria. Las versiones que no
+         entran en la ventana se arman despues, de a poco. Leer el shot ya no procesa
+         eventos en el medio.
   v2.11: No repite carpetas en sys.path en cada click.
   v2.10: La app sale del clip que se muestra y no del timeline (HieroOperations.load).
   v2.09: En client lee la app que tiene el proyecto del timeline, y los
@@ -116,10 +119,12 @@ import json
 import sys
 import sqlite3
 import subprocess
+import gc
 import platform
 import logging
 import queue
 import time
+from collections import OrderedDict
 from datetime import datetime, timezone
 from logging.handlers import QueueHandler, QueueListener
 from pathlib import Path
@@ -145,6 +150,7 @@ from LGA_NKS_Shared.LGA_NKS_ProjectBackend import (
     resolve_clips_backend,
 )
 from LGA_NKS_Shared.LGA_NKS_ContextSwitch import subscribe_backend_change
+from LGA_NKS_Shared.LGA_NKS_GcPause import pause_gc
 from LGA_NKS_Shared.LGA_NKS_MessageBox import show_warning
 from LGA_NKS_Shared.LGA_NKS_Flow_Users_Config import load_flow_users
 from LGA_NKS_Shared.LGA_NKS_TaskAssignmentHistory import (
@@ -216,7 +222,6 @@ def save_keep_on_top(value):
         debug_print(f"No se pudo guardar keep_on_top: {e}")
 
 # Usar directamente las clases del adapter (ya manejan compatibilidad PySide2/6)
-QCoreApplication = QApplication  # Para compatibilidad
 Qt = QtCore.Qt
 QSize = QtCore.QSize
 Signal = QtCore.Signal
@@ -270,14 +275,17 @@ def setup_debug_logging(script_name="FlowShotInfo"):
 
     os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
 
+    logger_name = f"{script_name.lower()}_logger"
+    logger = logging.getLogger(logger_name)
+    # Antes de vaciar el archivo: el escritor anterior todavia puede tener lineas.
+    _stop_previous_listener(logger, debug_log_listener)
+
     try:
         with open(log_file_path, "w", encoding="utf-8") as handle:
             handle.write(f"Fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
     except Exception:
         pass
 
-    logger_name = f"{script_name.lower()}_logger"
-    logger = logging.getLogger(logger_name)
     logger.setLevel(logging.DEBUG)
     logger.propagate = False
 
@@ -293,8 +301,6 @@ def setup_debug_logging(script_name="FlowShotInfo"):
     queue_handler = QueueHandler(log_queue)
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
-
-    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
@@ -720,6 +726,15 @@ def _refresh_user_colors(_backend=None):
 subscribe_backend_change(_refresh_user_colors, key="shot_info_user_colors")
 
 
+def start_session():
+    """Deja el modulo como recien cargado: log de cero, colores al dia y sin ventana."""
+    global debug_logger, script_start_time, window
+    debug_logger = setup_debug_logging(script_name="FlowShotInfo")
+    script_start_time = None
+    window = None
+    _refresh_user_colors()
+
+
 def _get_user_readable_color(user_name):
     """Color legible para fondo oscuro (sin atenuar). Port de getAssigneeReadableTextColor."""
     if not user_name:
@@ -1020,6 +1035,108 @@ class ThumbnailContainerWidget(QWidget):
         layout.addWidget(self.frame_label, alignment=Qt.AlignCenter)
 
 
+_THUMBNAIL_WIDTH = 150
+# Thumbnails ya achicados, por (ruta, fecha, tamano del archivo): si el adjunto
+# se vuelve a bajar, la clave cambia. Cada uno pesa unos 50 KB.
+_THUMBNAIL_CACHE = OrderedDict()
+_THUMBNAIL_CACHE_MAX = 300
+# Un QRunnable sin autoDelete no se puede soltar mientras corre.
+_LIVE_LOADERS = []
+
+
+def _thumbnail_key(path):
+    try:
+        info = os.stat(path)
+        return (path, info.st_mtime_ns, info.st_size)
+    except OSError:
+        return (path, 0, 0)
+
+
+def _remember_thumbnail(key, pixmap):
+    _THUMBNAIL_CACHE[key] = pixmap
+    _THUMBNAIL_CACHE.move_to_end(key)
+    while len(_THUMBNAIL_CACHE) > _THUMBNAIL_CACHE_MAX:
+        _THUMBNAIL_CACHE.popitem(last=False)
+
+
+def _read_thumbnail(path):
+    """QImage achicada, apta para otro hilo. Los mismos pasos que hacia QPixmap."""
+    image = QtGui.QImage(path)
+    if image.isNull():
+        return image
+    image = image.convertToFormat(
+        QtGui.QImage.Format_ARGB32_Premultiplied
+        if image.hasAlphaChannel()
+        else QtGui.QImage.Format_RGB32
+    )
+    return image.scaledToWidth(_THUMBNAIL_WIDTH, Qt.SmoothTransformation)
+
+
+def _expected_thumbnail_size(path):
+    """Tamano que va a tener el thumbnail, leyendo solo el encabezado; None si no se sabe."""
+    size = QtGui.QImageReader(path).size()
+    if not size.isValid() or size.width() <= 0:
+        return None
+    return QSize(
+        _THUMBNAIL_WIDTH, int(size.height() * (_THUMBNAIL_WIDTH / size.width()) + 0.5)
+    )
+
+
+class ThumbnailLoaderSignals(QObject):
+    """Vive en el hilo principal. Mientras trabaja el otro hilo el recolector esta en
+    pausa: si corriera alla, destruiria widgets fuera del hilo principal."""
+
+    loaded = Signal(object, object)  # clave, QImage
+    done = Signal()
+
+    def __init__(self):
+        super(ThumbnailLoaderSignals, self).__init__()
+        self.finished = False
+        self._resume_gc = pause_gc()
+        self.done.connect(self.release, Qt.QueuedConnection)
+
+    @Slot()
+    def release(self):
+        self.finished = True
+        gc.collect(0)  # aca, y no en el otro hilo, que todavia esta saliendo de run()
+        self._resume_gc()
+
+
+class ThumbnailLoader(QRunnable):
+    """Lee y achica thumbnails fuera del hilo principal, de a uno y en orden."""
+
+    def __init__(self, keys):
+        super(ThumbnailLoader, self).__init__()
+        self.setAutoDelete(False)
+        self._cancelled = False
+        self.keys = keys
+        self.signals = ThumbnailLoaderSignals()
+
+    def cancel(self):
+        self._cancelled = True
+
+    @Slot()
+    def run(self):
+        try:
+            for key in self.keys:
+                if self._cancelled:
+                    return
+                try:
+                    image = _read_thumbnail(key[0])
+                except Exception:
+                    image = QtGui.QImage()  # recuadro gris, y no se vuelve a pedir
+                if self._cancelled:
+                    return
+                self.signals.loaded.emit(key, image)
+        except RuntimeError:
+            pass  # Nuke se esta cerrando y las senales ya no existen
+        finally:
+            try:
+                self.signals.done.emit()
+            except RuntimeError:
+                pass
+
+
 class ThumbnailButton(QPushButton):
     """QPushButton que muestra un thumbnail de imagen y lo abre al hacer clic.
 
@@ -1036,19 +1153,35 @@ class ThumbnailButton(QPushButton):
         self.setCursor(QCursor(Qt.PointingHandCursor))
         self.setFlat(True)
 
-        pix = QPixmap(image_path)
-        if pix.isNull():
-            pix = QPixmap(150, 80)
-            pix.fill(QColor(UIColor.SURFACE_RAISED))
+        # Si no esta en la memoria, el boton nace con su tamano final y vacio, y
+        # la ventana le trae la imagen de otro hilo (_load_waiting_thumbnails).
+        self.image_key = _thumbnail_key(image_path)
+        self.waiting = False
+        pix = _THUMBNAIL_CACHE.get(self.image_key)
+        size = None if pix is not None else _expected_thumbnail_size(image_path)
+        if size is not None:
+            self.waiting = True
+            self.setFixedSize(size)
         else:
-            pix = pix.scaledToWidth(150, Qt.SmoothTransformation)
-        self.setIcon(QIcon(pix))
-        self.setIconSize(pix.size())
-        self.setFixedSize(pix.size())
+            if pix is None:
+                pix = QPixmap.fromImage(_read_thumbnail(image_path))
+            self.show_pixmap(pix)
         set_custom_tooltip(
             self, _TOOLTIPS["thumbnail"].format(name=os.path.basename(image_path))
         )
         self.clicked.connect(self._open_image)
+
+    def show_pixmap(self, pix):
+        self.waiting = False
+        if pix.isNull():
+            pix = QPixmap(_THUMBNAIL_WIDTH, 80)
+            pix.fill(QColor(UIColor.SURFACE_RAISED))
+        else:
+            _remember_thumbnail(self.image_key, pix)
+        # El tamano fijo va primero: asi el icono no vuelve a pedir layout.
+        self.setFixedSize(pix.size())
+        self.setIcon(QIcon(pix))
+        self.setIconSize(pix.size())
 
     def mousePressEvent(self, event):
         # Shift+Click: forzar refresh de attachments en vez de abrir la imagen.
@@ -1815,8 +1948,8 @@ class HieroOperations:
                 f"shot_code='{shot_code}'",
             )
 
-            # Operaciones intensivas: ceder tiempo de UI
-            QCoreApplication.processEvents()
+            # Sin processEvents(): un click o un cierre de la ventana en el medio
+            # dejaba en pantalla el shot viejo. Leer un shot son pocos ms.
             shot = self.sg_manager.find_shot(project_name, shot_code)
             debug_print(f"Shot found: {shot}")
             if not shot:
@@ -1827,7 +1960,6 @@ class HieroOperations:
                     level="warning",
                 )
 
-            QCoreApplication.processEvents()
             if shot:
                 task = self.sg_manager.find_task(shot, active_task_name)
                 debug_print(f"Task found ({active_task_name}): {task}")
@@ -1875,7 +2007,6 @@ class HieroOperations:
                     "versions": version_info,
                 }
                 results.append(shot_info)
-            QCoreApplication.processEvents()
 
         debug_print("Processing completed.")
         return results
@@ -1892,6 +2023,11 @@ WINDOW_MIN_HEIGHT = 120
 # Margen que se le deja a la pantalla (barra de titulo y bordes) cuando el
 # monitor es mas bajo que el tope.
 WINDOW_SCREEN_MARGIN = 60
+# Un poco menos de lo que ocupa la version mas corta con su separacion (137). Con
+# esto se sabe si el contenido pasa el tope seguro, sin medirlo.
+VERSION_MIN_HEIGHT = 130
+# Cuanto se arma por vuelta de lo que queda debajo del borde, en segundos.
+PENDING_WIDGETS_SLICE = 0.008
 
 
 def _host_screen_geometry():
@@ -1933,6 +2069,12 @@ class GUIWindow(QWidget):
         # trae attachments nuevos desde refresh_note_attachments.py.
         self._thumbnail_widgets_by_note = {}
         self._active_refresh_workers = {}
+        # Botones que esperan su imagen, por clave del archivo. Va por archivo y
+        # no por turno: una imagen que llega tarde nunca cae en otro shot.
+        self._waiting_thumbnails = {}
+        self._thumbnail_turn = 0
+        # Lo que falta armar del shot a la vista (ver _add_pending_widgets).
+        self._pending_widgets = None
         self.initUI()
 
     def initUI(self):
@@ -1948,7 +2090,9 @@ class GUIWindow(QWidget):
         # Scroll area (sin header interno: shot|task van en setWindowTitle)
         self.scroll_area = QScrollArea()
         self.scroll_area.setObjectName("flowNotesScrollArea")
-        self.scroll_area.setWidgetResizable(True)
+        # El tamano del contenido lo pone _resize_content: con widgetResizable Qt
+        # vuelve a medir todo varias veces por cada cambio (45 ms con 45 versiones).
+        self.scroll_area.setWidgetResizable(False)
         self.scroll_area.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
 
         self.scroll_content = QWidget()
@@ -2013,6 +2157,7 @@ class GUIWindow(QWidget):
             obj is getattr(self, "scroll_content", None)
             and event.type() == QtCore.QEvent.LayoutRequest
         ):
+            self._resize_content()
             self._schedule_fit()
         return super(GUIWindow, self).eventFilter(obj, event)
 
@@ -2051,9 +2196,45 @@ class GUIWindow(QWidget):
             needed = self.scroll_content.sizeHint().height()
         return needed
 
+    def _resize_content(self):
+        """Le da al contenido el alto que pide, y por lo menos el de la ventana."""
+        content, viewport = self.scroll_content, self.scroll_area.viewport()
+        width = max(0, viewport.width() - 1)
+        height = max(viewport.height(), content.heightForWidth(width))
+        if content.size() != QSize(width, height):
+            content.resize(width, height)
+
+    def _show_sections(self, sections):
+        """Muestra secciones ya agregadas. Con el layout activo se mediria todo en cada una."""
+        margins = self.scroll_layout.contentsMargins()
+        width = self.scroll_content.width() - margins.left() - margins.right()
+        self.scroll_layout.setEnabled(False)
+        try:
+            for section in sections:
+                # Con su ancho antes de aparecer: angosta, Task history suma su barra un instante.
+                section.resize(width, section.height())
+                section.show()
+        finally:
+            self.scroll_layout.setEnabled(True)
+
+    def _section_height(self, section):
+        """Alto de una seccion recien agregada, todavia sin mostrar."""
+        section.ensurePolished()
+        for child in section.findChildren(QWidget):
+            child.ensurePolished()
+        return max(0, section.layout().heightForWidth(self._wrapping_base_width()))
+
+    def _surely_overflows(self, cap):
+        """True si el contenido pasa el tope seguro, sin medirlo (medir 45 versiones cuesta)."""
+        # Menos 2: la franja de Task history y la descripcion, que son mas bajas.
+        versions = self.scroll_layout.count() - 2
+        return self._pending_widgets is not None or versions * VERSION_MIN_HEIGHT > cap
+
     def _schedule_fit(self):
         if not self._auto_fit or self._fit_pending or not self.isVisible():
             return
+        if self._pending_widgets is not None:
+            return  # ya esta en el tope; se ajusta al entrar lo ultimo
         self._fit_pending = True
         QtCore.QTimer.singleShot(0, self._fit_height)
 
@@ -2068,7 +2249,10 @@ class GUIWindow(QWidget):
             cap = self._auto_height_cap()
             # El pie (Keep on top) va fuera del scroll: se suma a lo que pide
             # el contenido para que el contenido entre sin barra.
-            needed = self._content_height(width) + self.footer.sizeHint().height()
+            if self._surely_overflows(cap):
+                needed = cap + 1
+            else:
+                needed = self._content_height(width) + self.footer.sizeHint().height()
             fits = needed <= cap
             target = max(WINDOW_MIN_HEIGHT, min(needed, cap))
 
@@ -2147,12 +2331,16 @@ class GUIWindow(QWidget):
         # lugar, asi que la ventana se achicaba vacia un instante. Se
         # muestran ya, salvo los que se ocultaron a proposito.
         if self.isVisible():
-            for i in range(self.scroll_layout.count()):
-                child = self.scroll_layout.itemAt(i).widget()
-                if child is not None and not child.testAttribute(
-                    Qt.WA_WState_ExplicitShowHide
-                ):
-                    child.show()
+            children = [
+                self.scroll_layout.itemAt(i).widget()
+                for i in range(self.scroll_layout.count())
+            ]
+            self._show_sections(
+                child
+                for child in children
+                if child is not None
+                and not child.testAttribute(Qt.WA_WState_ExplicitShowHide)
+            )
 
         # El alto se mide con la ventana todavia oculta: cada widget tiene
         # que tener su hoja aplicada (font-size, padding) para que la medida
@@ -2253,6 +2441,8 @@ class GUIWindow(QWidget):
         self._wrapping_labels = []
         self._assignment_spans = []
         self._thumbnail_widgets_by_note = {}
+        self._waiting_thumbnails = {}
+        self._pending_widgets = None
         self.hiero_ops = None
         if globals().get("window") is self:
             globals()["window"] = None
@@ -2267,7 +2457,22 @@ class GUIWindow(QWidget):
         label.setWordWrap(True)
         label.setMinimumWidth(0)
         label.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        # Con el ancho de ahora desde el principio: cambiarlo despues obliga a medirlo de nuevo.
+        label.setMaximumWidth(max(80, self._wrapping_base_width() - extra_width))
         self._wrapping_labels.append((label, extra_width))
+
+    def _wrapping_base_width(self):
+        # QScrollArea::viewport() ya descuenta el scrollbar vertical, pero no los
+        # margenes de los layouts internos ni los indentados de cada label.
+        # Antes del primer show() el viewport todavia no tiene su ancho: vale el de la ventana.
+        area = self.scroll_area.viewport() if self.isVisible() else self
+        scroll_margins = self.scroll_layout.contentsMargins()
+        return (
+            area.width()
+            - scroll_margins.left()
+            - scroll_margins.right()
+            - 4
+        )
 
     def _update_wrapping_widths(self):
         if not hasattr(self, "scroll_area") or not hasattr(self, "scroll_layout"):
@@ -2276,15 +2481,7 @@ class GUIWindow(QWidget):
         if viewport_width <= 0:
             return
 
-        # QScrollArea::viewport() ya descuenta el scrollbar vertical, pero no los
-        # margenes de los layouts internos ni los indentados de cada label.
-        scroll_margins = self.scroll_layout.contentsMargins()
-        base_width = (
-            viewport_width
-            - scroll_margins.left()
-            - scroll_margins.right()
-            - 4
-        )
+        base_width = self._wrapping_base_width()
         self.scroll_content.setFixedWidth(max(0, viewport_width - 1))
 
         for label, extra_width in list(self._wrapping_labels):
@@ -2296,6 +2493,7 @@ class GUIWindow(QWidget):
                 label.setMaximumWidth(max(80, base_width - extra_width))
             except RuntimeError:
                 continue
+        self._resize_content()
 
     def create_task_description_widget(self, description, responsible=None, viewers=None, access_groups=None, unknown_assignees=None):
         """Crea el bloque inicial de descripcion general de la task."""
@@ -2624,6 +2822,8 @@ class GUIWindow(QWidget):
                 path, note_db_id=note_db_id, refresh_callback=self._on_thumbnail_shift_click
             )
             cl.addWidget(btn)
+            if btn.waiting:
+                self._waiting_thumbnails.setdefault(btn.image_key, []).append(btn)
 
             frame_text = (
                 frame_texts[valid_idx] if valid_idx < len(frame_texts) else "Sin Frame Number"
@@ -2638,6 +2838,48 @@ class GUIWindow(QWidget):
             valid_idx += 1
 
         tl.addStretch(1)
+
+    def _load_waiting_thumbnails(self):
+        """Pide las imagenes que faltan. Un lector por vez: al terminar se vuelve a mirar."""
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
+        for name, worker in self._active_refresh_workers.items():
+            if isinstance(name, tuple) and not worker.signals.finished:
+                return
+        keys = list(self._waiting_thumbnails)
+        if not keys:
+            return
+        _LIVE_LOADERS[:] = [loader for loader in _LIVE_LOADERS if not loader.signals.finished]
+        loader = ThumbnailLoader(keys)
+        loader.signals.loaded.connect(self._on_thumbnail_loaded)
+        # Va despues de release(), que se conecto primero.
+        loader.signals.done.connect(self._load_waiting_thumbnails, Qt.QueuedConnection)
+        _LIVE_LOADERS.append(loader)
+        # Mismo registro que el Shift+Click: closeEvent ya los cancela a todos.
+        self._thumbnail_turn += 1
+        self._active_refresh_workers[("thumbnails", self._thumbnail_turn)] = loader
+        try:
+            QThreadPool.globalInstance().start(loader)
+        except Exception:
+            loader.signals.release()
+            raise
+
+    def _cancel_thumbnails(self):
+        for name in [n for n in self._active_refresh_workers if isinstance(n, tuple)]:
+            self._active_refresh_workers.pop(name).cancel()
+        self._waiting_thumbnails = {}
+
+    def _on_thumbnail_loaded(self, key, image):
+        """Slot (hilo principal): le pone la imagen a los botones de ese archivo."""
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
+        buttons = self._waiting_thumbnails.pop(key, None)
+        if not buttons:
+            return
+        pixmap = QPixmap.fromImage(image)
+        for button in buttons:
+            if _is_widget_alive(button):
+                button.show_pixmap(pixmap)
 
     def create_thumbnails_widget(self, attachment_paths, frame_texts=None, note_db_id=None):
         """Layout horizontal de thumbnails con label "Frame N" debajo de cada uno."""
@@ -2753,6 +2995,7 @@ class GUIWindow(QWidget):
 
         try:
             self._populate_thumbnails_widget(thumbs_w, attachment_paths, frame_texts, note_id)
+            self._load_waiting_thumbnails()
             debug_print(success_log)
         except RuntimeError:
             # El widget C++ ya fue destruido (p.ej. se cerro el panel entre el
@@ -2854,11 +3097,52 @@ class GUIWindow(QWidget):
             "Could not refresh attachments.",
         )
 
+    def _result_widgets(self, results):
+        """Las secciones de los resultados, en orden. Cada una se arma al pedirla."""
+        for result in results:
+            yield self.create_task_description_widget(
+                result.get("description", ""),
+                result.get("responsible_assignees", []), result.get("viewers", []),
+                result.get('access_groups', []), result.get('unknown_assignees', []),
+            )
+            for version in result.get("versions", []):
+                yield self.create_version_widget(version)
+
+    def _add_pending_widgets(self, pending):
+        """Agrega de a poco lo que quedo debajo del borde de la ventana."""
+        if (
+            not _is_widget_alive(self)
+            or getattr(self, "_closing", False)
+            or pending is not self._pending_widgets
+        ):
+            return  # se cerro, o ya se pidio otro shot
+        limit = time.perf_counter() + PENDING_WIDGETS_SLICE
+        try:
+            for widget in pending:
+                self.scroll_layout.addWidget(widget)
+                self._show_sections([widget])
+                if time.perf_counter() > limit:
+                    break
+            else:
+                self._pending_widgets = None
+        except Exception as e:
+            # El generador ya no sigue: sin esto la ventana quedaba esperando el resto.
+            debug_print(f"Error armando las versiones que faltaban: {e}", level="error")
+            self._pending_widgets = None
+        self._update_wrapping_widths()
+        self._load_waiting_thumbnails()
+        if self._pending_widgets is not None:
+            QtCore.QTimer.singleShot(0, lambda: self._add_pending_widgets(pending))
+        else:
+            self._schedule_fit()
+
     def display_results(self, results):
         """Muestra los resultados recopilados en el scroll area."""
         debug_print("Displaying results...")
 
         # Limpiar contenido anterior
+        self._cancel_thumbnails()
+        self._pending_widgets = None
         for i in reversed(range(self.scroll_layout.count())):
             child = self.scroll_layout.itemAt(i).widget()
             if child:
@@ -2893,15 +3177,16 @@ class GUIWindow(QWidget):
         if history_band:
             self.scroll_layout.addWidget(history_band)
 
-        for result in results:
-            debug_print(f"Processing result: {result}")
-            self.scroll_layout.addWidget(
-                self.create_task_description_widget(result.get("description", ""),
-                    result.get("responsible_assignees", []), result.get("viewers", []),
-                    result.get('access_groups',[]),result.get('unknown_assignees',[]))
-            )
-            for version in result.get("versions", []):
-                self.scroll_layout.addWidget(self.create_version_widget(version))
+        # Primero lo que llena la ventana, para que el texto salga enseguida y sin
+        # huecos. Lo que queda debajo del borde entra por partes, sin trabar.
+        room = max(self._auto_height_cap(), self.height())
+        pending = self._result_widgets(results)
+        for widget in pending:
+            self.scroll_layout.addWidget(widget)
+            room -= self._section_height(widget)
+            if room < 0:
+                self._pending_widgets = pending
+                break
 
         # setWindowFlags puede recrear la ventana: el titulo va despues.
         self.setWindowFlags(self.windowFlags() | Qt.Window)
@@ -2910,6 +3195,9 @@ class GUIWindow(QWidget):
             first.get("task_type", ""),
         )
         self._open_fitted()
+        self._load_waiting_thumbnails()
+        if self._pending_widgets is not None:
+            QtCore.QTimer.singleShot(0, lambda: self._add_pending_widgets(pending))
         debug_print("Results displayed successfully.")
 
 

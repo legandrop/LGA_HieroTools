@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Projects_Panel_SwitchSequence v2.49 | Lega
+  LGA_NKS_Projects_Panel_SwitchSequence v2.50 | Lega
 
   Hiero / Nuke Studio - Switch V3: HÍBRIDO OPTIMIZADO + LIMPIEZA TOTAL + CROSS-PROJECT
 
@@ -15,6 +15,9 @@ ____________________________________________________________________
   - ✅ CROSS-PROJECT: Cambia entre proyectos automáticamente
 
   ✅ CONFIRMADO: Funciona perfectamente - velocidad 0.63s con cierre equilibrado + cross-project.
+
+  v2.50: cancel_view_retry(): quien cambia de timeline y enseguida mueve el playhead a otro
+         lado cancela el reintento que lo devolvia al cuadro guardado.
 
   v2.49: Un pedido que llega durante otro cambio no entra: corre cuando ese termina, y si
          hubo varios gana el ultimo. El cierre del par original saltea el Contact Sheet.
@@ -1066,6 +1069,30 @@ def apply_project_viewer_mask(seq):
     return bool(aplicada)
 
 
+# Reintento pendiente de la vista guardada (un objeto por cambio de timeline).
+_view_retry = None
+
+
+def cancel_view_retry():
+    """
+    Para quien cambia de timeline y enseguida mueve el playhead a otro lado: sin
+    esto el reintento diferido lo devuelve al cuadro guardado.
+    """
+    global _view_retry
+    _view_retry = None
+
+
+def _schedule_view_retry(seq):
+    global _view_retry
+    token = _view_retry = object()
+
+    def retry():
+        if token is _view_retry:
+            _restore_memory_view(seq, retry=True)
+
+    QtCore.QTimer.singleShot(MEMORY_RESTORE_RETRY_MS, retry)
+
+
 def _restore_memory_view(seq, retry=False):
     """Aplica la vista guardada de `seq`. No hace nada si ya no es la secuencia activa."""
     try:
@@ -1496,9 +1523,7 @@ def _switch_to_sequence_impl(target_sequence_name, target_project=None, force_cl
     if not use_early_memory:
         memory_restored = _restore_memory_view(new_active)
     if memory_restored:
-        QtCore.QTimer.singleShot(
-            MEMORY_RESTORE_RETRY_MS, lambda seq=new_active: _restore_memory_view(seq, retry=True)
-        )
+        _schedule_view_retry(new_active)
 
     # El header va después de la apertura, limpieza y restauración del timeline.
     adjusted_sheets = spreadsheet_columns.refresh(new_active)
