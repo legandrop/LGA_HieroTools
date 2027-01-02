@@ -11,8 +11,8 @@ platforms: [win, mac]
 <!-- Editable while a version is unpublished. NOT append-only. Published versions are frozen. -->
 
 ## Unreleased
-- [improved] Hacer click en una fila de los resultados de `Pull` responde mucho más rápido: el shot y el texto de `Shot Info` aparecen casi al instante, también en shots con muchas versiones. Las imágenes entran enseguida después.
-- [improved] Si hacés click en varias filas seguidas del `Pull`, se atiende sólo la última.
+- [improved] Hacer click en una fila de los resultados de `Pull` responde mucho más rápido: el shot y el texto de `Shot Info` aparecen casi al instante, también en shots con muchas versiones. Las imágenes entran después, sin trabar; en un shot con muchas versiones siguen apareciendo de a poco.
+- [improved] Si hacés click en varias filas seguidas del `Pull`, siempre queda la última.
 - [fixed] Al hacer click en una fila de otro timeline, el playhead podía quedar fuera del shot elegido.
 - [fixed] Cerrar `Locate Shots from Thumbnails`, o salir de Nuke Studio, mientras está buscando ya no deja procesos abiertos en la PC.
 - [fixed] `Import Shot` ya no muestra una resolución inventada para un EXR ilegible cuando la carpeta tiene una en el nombre, como `2048x858`.

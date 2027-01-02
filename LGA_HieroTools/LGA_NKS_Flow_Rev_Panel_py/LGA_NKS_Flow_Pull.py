@@ -8,7 +8,7 @@ ____________________________________________________________________
   Tambien aplica tags con los colores de los estados en xyplorer
 
   v4.08: El click en una fila selecciona una sola vez, no activa NKS si despues el foco
-         vuelve al Pull, y con varios clicks seguidos se atiende solo el ultimo. En la
+         vuelve al Pull, y con varios clicks seguidos siempre queda el ultimo. En la
          fila de otro timeline el playhead queda en el shot, no en el cuadro guardado.
   v4.07: Sin un timeline de un proyecto abierto avisa y no escribe nada. El undo lo
          abre FPT_Hiero() cuando ya sabe que hay datos para aplicar.
@@ -2670,9 +2670,10 @@ class GUI_Table(QtWidgets.QDialog):
     # Info que falta abrir.
     _clicked_row = None
     _pending_shot_info = None
+    _navigating = False
 
     def navigate_to_table_row(self, row, column=None):
-        """Anota la fila. Con varios clicks seguidos se atiende solo la ultima."""
+        """Anota la fila. Con varios clicks seguidos siempre queda la ultima."""
         scheduled = self._clicked_row is not None
         self._clicked_row = row
         if not scheduled:
@@ -2687,8 +2688,9 @@ class GUI_Table(QtWidgets.QDialog):
             return
         from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress
 
-        if in_progress():
-            # Click hecho durante un cambio de timeline: se atiende cuando termina.
+        if in_progress() or self._navigating:
+            # Click hecho durante un cambio de timeline. Espera tambien a que termine la
+            # navegacion que lo pidio: si entrara en el medio, esa la pisaria al seguir.
             QtCore.QTimer.singleShot(50, self._navigate_to_clicked_row)
             return
         row, self._clicked_row = self._clicked_row, None
@@ -2698,7 +2700,12 @@ class GUI_Table(QtWidgets.QDialog):
         nav_data = self.row_navigation_data[row]
         opens = self._row_opens_shot_info(nav_data)
         # Con Shot Info el foco termina en el Pull: no hace falta pasarlo por NKS.
-        if navigate_to_pull_result(nav_data, keep_focus=opens):
+        self._navigating = True
+        try:
+            navigated = navigate_to_pull_result(nav_data, keep_focus=opens)
+        finally:
+            self._navigating = False
+        if navigated:
             self._pending_shot_info = (nav_data.get("task_name"),) if opens else None
         if self._pending_shot_info is not None:
             # En el ciclo siguiente: el cuadro nuevo se ve antes que el texto, y son

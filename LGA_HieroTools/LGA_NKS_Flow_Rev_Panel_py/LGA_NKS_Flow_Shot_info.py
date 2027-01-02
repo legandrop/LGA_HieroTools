@@ -275,14 +275,17 @@ def setup_debug_logging(script_name="FlowShotInfo"):
 
     os.makedirs(os.path.dirname(log_file_path), exist_ok=True)
 
+    logger_name = f"{script_name.lower()}_logger"
+    logger = logging.getLogger(logger_name)
+    # Antes de vaciar el archivo: el escritor anterior todavia puede tener lineas.
+    _stop_previous_listener(logger, debug_log_listener)
+
     try:
         with open(log_file_path, "w", encoding="utf-8") as handle:
             handle.write(f"Fecha: {time.strftime('%Y-%m-%d %H:%M:%S')}\n")
     except Exception:
         pass
 
-    logger_name = f"{script_name.lower()}_logger"
-    logger = logging.getLogger(logger_name)
     logger.setLevel(logging.DEBUG)
     logger.propagate = False
 
@@ -298,8 +301,6 @@ def setup_debug_logging(script_name="FlowShotInfo"):
     queue_handler = QueueHandler(log_queue)
     queue_handler.setLevel(logging.DEBUG)
     logger.addHandler(queue_handler)
-
-    _stop_previous_listener(logger, debug_log_listener)
 
     debug_log_listener = QueueListener(
         log_queue, file_handler, respect_handler_level=True
@@ -1120,7 +1121,10 @@ class ThumbnailLoader(QRunnable):
             for key in self.keys:
                 if self._cancelled:
                     return
-                image = _read_thumbnail(key[0])
+                try:
+                    image = _read_thumbnail(key[0])
+                except Exception:
+                    image = QtGui.QImage()  # recuadro gris, y no se vuelve a pedir
                 if self._cancelled:
                     return
                 self.signals.loaded.emit(key, image)
@@ -2836,17 +2840,20 @@ class GUIWindow(QWidget):
         tl.addStretch(1)
 
     def _load_waiting_thumbnails(self):
-        """Pide las imagenes de los botones nuevos que todavia nadie pidio."""
-        asked = set()
+        """Pide las imagenes que faltan. Un lector por vez: al terminar se vuelve a mirar."""
+        if not _is_widget_alive(self) or getattr(self, "_closing", False):
+            return
         for name, worker in self._active_refresh_workers.items():
             if isinstance(name, tuple) and not worker.signals.finished:
-                asked.update(worker.keys)
-        keys = [key for key in self._waiting_thumbnails if key not in asked]
+                return
+        keys = list(self._waiting_thumbnails)
         if not keys:
             return
         _LIVE_LOADERS[:] = [loader for loader in _LIVE_LOADERS if not loader.signals.finished]
         loader = ThumbnailLoader(keys)
         loader.signals.loaded.connect(self._on_thumbnail_loaded)
+        # Va despues de release(), que se conecto primero.
+        loader.signals.done.connect(self._load_waiting_thumbnails, Qt.QueuedConnection)
         _LIVE_LOADERS.append(loader)
         # Mismo registro que el Shift+Click: closeEvent ya los cancela a todos.
         self._thumbnail_turn += 1

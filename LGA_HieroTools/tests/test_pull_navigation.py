@@ -2,6 +2,9 @@
 
 import ast
 import contextlib
+import ctypes
+import ctypes.wintypes
+import os
 import types
 import unittest
 from pathlib import Path
@@ -108,6 +111,57 @@ class NavigationTest(unittest.TestCase):
         self.assertEqual(entered, ["entra", "sale"])
         del items[2:]
         self.assertEqual(find(nav), ("el de la fila", seq))
+
+
+class CoveredTest(unittest.TestCase):
+    NKS, PANEL = 100, 101  # el window() de un timeline es un panel adentro de NKS
+
+    def covered(self, *above, platform="win32"):
+        """above: las ventanas que NKS tiene encima, de la mas cercana a la mas alta."""
+        windows = {n: dict(dict(pid=1, visible=True, iconic=False, top=False, cloaked=0,
+                                rect=(50, 50, 150, 150)), **w) for n, w in enumerate(above, 1)}
+        windows[self.NKS] = {"rect": (0, 0, 100, 100)}
+
+        def rect(hwnd, out):
+            out._obj.left, out._obj.top, out._obj.right, out._obj.bottom = windows[hwnd]["rect"]
+
+        def process(hwnd, out):
+            out._obj.value = windows[hwnd]["pid"]
+
+        def cloaked(hwnd, _what, out, _size):
+            out._obj.value = windows[hwnd]["cloaked"]
+
+        def previous(hwnd, _how):
+            after = 1 if hwnd == self.NKS else hwnd + 1
+            return after if hwnd in windows and after in windows else None
+
+        # lambdas: la funcion les pone argtypes y restype
+        user32 = types.SimpleNamespace(
+            GetAncestor=lambda hwnd, _how: self.NKS if hwnd == self.PANEL else hwnd,
+            GetWindow=previous, GetWindowRect=rect, GetWindowThreadProcessId=process,
+            IsWindowVisible=lambda hwnd: windows[hwnd]["visible"],
+            IsIconic=lambda hwnd: windows[hwnd]["iconic"],
+            GetWindowLongW=lambda hwnd, _what: 0x8 if windows[hwnd]["top"] else 0)
+        libraries = {"user32": user32, "dwmapi": types.SimpleNamespace(DwmGetWindowAttribute=cloaked)}
+        real = types.SimpleNamespace(**{
+            name: getattr(ctypes, name)
+            for name in ("wintypes", "POINTER", "c_int", "c_uint", "c_void_p", "byref")})
+        real.WinDLL = libraries.__getitem__
+        look = function("_covered_by_other_app", {
+            "sys": types.SimpleNamespace(platform=platform), "os": os, "ctypes": real,
+            "debug_print": lambda text: self.fail(text)})
+        return look(types.SimpleNamespace(winId=lambda: self.PANEL))
+
+    def test_only_a_common_window_of_another_app_covers_nks(self):
+        self.assertFalse(self.covered())
+        self.assertTrue(self.covered({}))
+        for other in ({"pid": os.getpid()}, {"visible": False}, {"iconic": True}, {"top": True},
+                      {"cloaked": 2}, {"rect": (100, 0, 200, 100)}):
+            self.assertFalse(self.covered(other), other)
+            self.assertTrue(self.covered(other, {}), other)  # sigue mirando mas arriba
+
+    def test_outside_windows_nks_is_activated_as_before(self):
+        self.assertTrue(self.covered(platform="darwin"))
 
 
 if __name__ == "__main__":

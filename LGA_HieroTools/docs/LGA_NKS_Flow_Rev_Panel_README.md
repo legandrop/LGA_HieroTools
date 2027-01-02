@@ -49,7 +49,8 @@ nueva.
      timeline es su panel, no la ventana de NKS.
    - Con **Shot Info** apagado NKS sí se activa, como siempre: el foco queda en el timeline.
    - `navigate_to_table_row()` sólo anota la fila. Si hay más clicks esperando (`_mouse_clicks_waiting()`)
-     entran primero, y se navega una vez, a la última. Un click durante un cambio de timeline espera a que termine.
+     entran primero, y se navega una vez, a la última. Un click durante un cambio de timeline
+     espera a que termine también la navegación que lo pidió (`_navigating`); si no, ésa lo pisa.
    - Fila de otro timeline: el cambio restaura el playhead guardado y lo reintenta 150 ms después.
      `cancel_view_retry()` corta ese reintento; si no, el playhead se iba del shot elegido.
 

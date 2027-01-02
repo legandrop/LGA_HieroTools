@@ -1,4 +1,4 @@
-"""Con clicks seguidos en la tabla del Pull se atiende solo la ultima fila."""
+"""Con clicks seguidos en la tabla del Pull siempre queda la ultima fila."""
 
 import ast
 import types
@@ -9,7 +9,7 @@ from unittest import mock
 PULL = Path(__file__).resolve().parents[1] / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
 TREE = ast.parse(PULL.read_text(encoding="utf-8"))
 METHODS = {"navigate_to_table_row", "_navigate_to_clicked_row", "_open_pending_shot_info"}
-STATE = {"_clicked_row", "_pending_shot_info"}
+STATE = {"_clicked_row", "_pending_shot_info", "_navigating"}
 
 
 def table(scope):
@@ -25,7 +25,7 @@ def table(scope):
 class RowClickTest(unittest.TestCase):
     def setUp(self):
         self.queue, self.went, self.opened = [], [], []
-        self.waiting, self.fails, self.changing = [], set(), []
+        self.waiting, self.fails, self.changing, self.during = [], set(), [], []
         change = types.ModuleType("LGA_NKS_Shared.LGA_NKS_TimelineChange")
         change.in_progress = lambda: bool(self.changing and self.changing.pop())
         patch = mock.patch.dict("sys.modules", {
@@ -35,6 +35,7 @@ class RowClickTest(unittest.TestCase):
 
         def go(nav, keep_focus):
             self.assertEqual(keep_focus, nav["task_name"] != "t5")
+            self.during.pop()() if self.during else None  # navegar procesa eventos
             self.went.append(nav["task_name"])
             return nav["task_name"] not in self.fails
 
@@ -106,6 +107,30 @@ class RowClickTest(unittest.TestCase):
         self.table.navigate_to_table_row(3, 0)
         self.run_queue()
         self.assertEqual((self.went, self.opened), (["t3"], ["t3"]))
+
+    def test_a_click_while_the_previous_one_navigates_goes_after_it(self):
+        # El cambio de timeline ya termino, pero la navegacion que lo pidio sigue.
+        def click_and_process_events():
+            self.table.navigate_to_table_row(3, 0)
+            self.queue.pop(0)()
+            self.assertEqual(self.went, [])
+
+        self.during = [click_and_process_events]
+        self.table.navigate_to_table_row(1, 0)
+        self.run_queue()
+        self.assertEqual((self.went, self.opened), (["t1", "t3"], ["t3"]))
+
+    def test_an_error_navigating_does_not_block_the_next_click(self):
+        def fail():
+            raise RuntimeError("Hiero")
+
+        self.during = [fail]
+        self.table.navigate_to_table_row(1, 0)
+        with self.assertRaises(RuntimeError):
+            self.run_queue()
+        self.table.navigate_to_table_row(2, 0)
+        self.run_queue()
+        self.assertEqual(self.went, ["t2"])
 
     def test_closing_the_window_drops_the_click(self):
         self.table.navigate_to_table_row(0, 0)
