@@ -363,7 +363,8 @@ Medido antes con el prototipo, que tenia un solo bloque (3 Text2), NKS 17:
   anterior solo bajaba de 1.254 a 1.170 ms.
 - **GPU**: con cuatro efectos apilados, para que la diferencia supere al ruido,
   cada uno suma 0,18 ms por cuadro en NKS 17 y 16; el anterior, 0,27 y 0,22. Con
-  un solo bloque sumaba 0,34: por eso lo de arriba va aparte. El costo de
+  un solo bloque gastaba mas que el anterior (en el proyecto real, 3,6 ms por
+  cuadro contra 3,1, seis vueltas): por eso lo de arriba va aparte. El costo de
   separarlo son tres Text2 mas: prender suma 78 ms al piso en NKS 17 (antes 45) y
   51 en NKS 16 (antes 24), y cada cuadro ~1 ms mas de hilo. No se probo en una
   placa mala de verdad (poca memoria, drivers viejos, integrada).

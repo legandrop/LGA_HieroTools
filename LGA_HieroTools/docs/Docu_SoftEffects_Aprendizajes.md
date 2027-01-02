@@ -95,7 +95,7 @@ usa hoy LGA_BurnIn: seis Text2 en vez de 26, y prender el track baja de 1.489 a
 
 - La GPU que gasta depende del alto del bloque de renglones, aunque esten
   vacios. Conviene un Text2 para lo de arriba y otro para lo de abajo, no uno
-  del alto del cuadro: 0,18 ms por efecto en vez de 0,34.
+  del alto del cuadro (numeros en `Docu_LGA_BurnIn.md`, «Rendimiento»).
 - Nuke redondea cada avance y cada kerning a pixeles enteros del tamano de
   letra: hay que hacer la cuenta con el mismo redondeo.
 - Con la linea de base en una fraccion de pixel cada letra se redondea por su
