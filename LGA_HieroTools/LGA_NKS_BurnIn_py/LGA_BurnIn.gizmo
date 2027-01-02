@@ -213,7 +213,7 @@ Gizmo {
  addUserKnob {1 bi_custom2_text l "text" +INVISIBLE}
  bi_custom2_text ""
  addUserKnob {22 bi_open_panel l "Open Burn-in Panel" t "Abre el panel de Burn-ins" T "__import__('LGA_NKS_BurnIn_Panel').show_panel()" +STARTLINE}
- help "LGA BurnIn: un solo soft effect con la metadata del clip visible sobre paneles redondeados que abrazan al texto (tres Text2 con fuentes propias, sin BlinkScript ni python al dibujar). resolution y fps se pintan de rojo si no coinciden con el objetivo del proyecto. Open Burn-in Panel abre el editor."
+ help "LGA BurnIn: un solo soft effect con la metadata del clip visible sobre paneles redondeados que abrazan al texto (Text2 con fuentes propias, sin BlinkScript ni python al dibujar). resolution y fps se pintan de rojo si no coinciden con el objetivo del proyecto. Open Burn-in Panel abre el editor."
 }
  Input {
   inputs 0
@@ -247,7 +247,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -280,7 +280,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -314,7 +314,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -340,6 +340,110 @@ e.setup(nuke.thisNode())
   font_width_toolbar 100
   font_height_toolbar 100
   opacity 0.79
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 10 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
+  old_message {{32}
+    }
+  old_expression_markers {{0 0}
+    }
+  box {0 0 11520 2160}
+  xjustify left
+  yjustify bottom
+  cliptype bbox
+  transforms {{0 2}
+    }
+  font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
+  leading 0
+  cursor_position 1
+  global_font_scale 0.92
+  scale {1 1}
+  cursor_initialised true
+  autofit_bbox false
+  initial_cursor_position {{0 1556}
+    }
+  group_animations {{0} imported: 0 selected: 0 items: "root transform/"}
+  animation_layers {{1 11 1024 778 0 0 1 1 0 0 0 0}
+    }
+  color {0 0 0 1}
+  disable true
+  name BI_Back_T
+  xpos 0
+  ypos 220
+ }
+ Text2 {
+  font_size_toolbar 100
+  font_width_toolbar 100
+  font_height_toolbar 100
+  opacity 1
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 9 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
+  old_message {{32}
+    }
+  old_expression_markers {{0 0}
+    }
+  box {0 0 11520 2160}
+  xjustify left
+  yjustify bottom
+  cliptype bbox
+  transforms {{0 2}
+    }
+  font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
+  leading 0
+  cursor_position 1
+  global_font_scale 0.5
+  scale {1 1}
+  cursor_initialised true
+  autofit_bbox false
+  initial_cursor_position {{0 1556}
+    }
+  group_animations {{0} imported: 0 selected: 0 items: "root transform/"}
+  animation_layers {{1 11 1024 778 0 0 1 1 0 0 0 0}
+    }
+  color {1 1 1 1}
+  shadow_opacity 0.85
+  disable true
+  name BI_Text_T
+  xpos 0
+  ypos 260
+ }
+ Text2 {
+  font_size_toolbar 100
+  font_width_toolbar 100
+  font_height_toolbar 100
+  opacity 1
+  message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 11 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
+  old_message {{32}
+    }
+  old_expression_markers {{0 0}
+    }
+  box {0 0 11520 2160}
+  xjustify left
+  yjustify bottom
+  cliptype bbox
+  transforms {{0 2}
+    }
+  font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
+  leading 0
+  cursor_position 1
+  global_font_scale 0.5
+  scale {1 1}
+  cursor_initialised true
+  autofit_bbox false
+  initial_cursor_position {{0 1556}
+    }
+  group_animations {{0} imported: 0 selected: 0 items: "root transform/"}
+  animation_layers {{1 11 1024 778 0 0 1 1 0 0 0 0}
+    }
+  color {1 0 0 1}
+  shadow_opacity 0.85
+  disable true
+  name BI_Red_T
+  xpos 0
+  ypos 300
+ }
+ Text2 {
+  font_size_toolbar 100
+  font_width_toolbar 100
+  font_height_toolbar 100
+  opacity 0.79
   message "\[if \{\[llength \[info commands lga_bi]]\} \{lga_bi 4 \[value parent.bi_pm] \[value parent.bi_rev]\} else \{format \{ \}\}]"
   old_message {{32}
     }
@@ -348,7 +452,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -367,7 +471,7 @@ e.setup(nuke.thisNode())
   disable true
   name BI_Back_L
   xpos 0
-  ypos 220
+  ypos 340
  }
  Text2 {
   font_size_toolbar 100
@@ -382,7 +486,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -402,7 +506,7 @@ e.setup(nuke.thisNode())
   disable true
   name BI_Text_L
   xpos 0
-  ypos 260
+  ypos 380
  }
  Text2 {
   font_size_toolbar 100
@@ -417,7 +521,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -437,7 +541,7 @@ e.setup(nuke.thisNode())
   disable true
   name BI_Red_L
   xpos 0
-  ypos 300
+  ypos 420
  }
  Text2 {
   font_size_toolbar 100
@@ -452,7 +556,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -471,7 +575,7 @@ e.setup(nuke.thisNode())
   disable true
   name BI_Back_R
   xpos 0
-  ypos 340
+  ypos 460
  }
  Text2 {
   font_size_toolbar 100
@@ -486,7 +590,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -506,7 +610,7 @@ e.setup(nuke.thisNode())
   disable true
   name BI_Text_R
   xpos 0
-  ypos 380
+  ypos 500
  }
  Text2 {
   font_size_toolbar 100
@@ -521,7 +625,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype none
+  cliptype bbox
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -541,11 +645,11 @@ e.setup(nuke.thisNode())
   disable true
   name BI_Red_R
   xpos 0
-  ypos 420
+  ypos 540
  }
  Output {
   name Output1
   xpos 0
-  ypos 600
+  ypos 620
  }
 end_group

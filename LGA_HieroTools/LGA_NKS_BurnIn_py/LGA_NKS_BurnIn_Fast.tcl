@@ -1,7 +1,7 @@
 # LGA_NKS_BurnIn_Fast.tcl v1.00 | Lega
 # Motor de LGA BurnIn en TCL 8.4, el de Nuke (sin lassign ni apply). Lo registra LGA_NKS_BurnIn_Fast.py, una vez por sesion.
 # Los mensajes de los Text2 son [lga_bi <capa> <config.tabla> <rev>]: la primera capa que Nuke evalua en un cuadro
-# arma las nueve y las demas leen el resultado. Medidas en unidades de la fuente (2048 = 1 em).
+# arma las doce y las demas leen el resultado. Medidas en unidades de la fuente (2048 = 1 em).
 
 proc lga_bi {lay id {rev 0}} {
     global lga_bm lga_bk
@@ -332,7 +332,14 @@ proc lga_bi_calc {id} {
         }
         lappend out [lindex $lienzosal 1] [lindex $lienzosal 2] [lindex $lienzosal 3]
     }
-    if {$c(modo) == 1} { lset out 1 [lga_bi_banda $cv viv $ladoL $ladoR] }
+    if {$c(modo) == 1} {
+        if {$c(partido)} {
+            set arriba $viv(t); set viv(t) 0
+            lset out 1 [lga_bi_banda $cv 0 viv 0 0]
+            set viv(t) $arriba; set viv(b) 0
+            lset out 10 [lga_bi_banda $cv 3 viv 0 0]
+        } else { lset out 1 [lga_bi_banda $cv 0 viv $ladoL $ladoR] }
+    }
     return $out
 }
 
@@ -344,10 +351,10 @@ proc lga_bi_barra {s ov x0 an g gw} {
     return "$o[lga_bi_mv $s [expr {$an - $w - $x}]]$g[lga_bi_mv $s [expr {-($x0 + $an)}]]"
 }
 
-# modo Band: las franjas de los cuatro bordes en un solo mensaje (una sola forma, sin opacidad doble)
-proc lga_bi_banda {cv vivn ladoL ladoR} {
+# modo Band: las franjas de un bloque en un solo mensaje (una sola forma, sin opacidad doble en las esquinas)
+proc lga_bi_banda {cv bloque vivn ladoL ladoR} {
     upvar #0 $cv c; upvar $vivn viv
-    foreach {n k} [lindex $c(lienzos) 0] break
+    foreach {n k} [lindex $c(lienzos) $bloque] break
     set h $c(h); set s $c(hb); set ov $c(ov); set m $c(m); set iy $c(iy); set W [expr {int($c(W))}]
     set an [expr {$W + 12}]; set x0 -6
     set fila "[lga_bi_mv $s [expr {$x0 + $ov}]][lga_bi_fill $s [expr {$an - $ov}]][lga_bi_mv $s [expr {-($x0 + $an)}]]"

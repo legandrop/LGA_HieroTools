@@ -152,17 +152,21 @@ adentro para quedar en el area visible. Cuenta tambien la mascara al 50%
 ## Arquitectura del gizmo
 
 ```
-Input -> Dot -> BI_Back -> BI_Text -> BI_Red -> (lo mismo _L y _R, solo con costados girados) -> Output
+Input -> Dot -> BI_Back -> BI_Text -> BI_Red -> (lo mismo _T, lo de arriba; _L y _R, solo con costados girados) -> Output
 ```
 
-- **Un mensaje por Text2.** Cada Text2 cubre el cuadro entero y su mensaje es
-  un texto de varios renglones. Glifos propios sin dibujo mueven la pluma
+- **Un mensaje por Text2**, de varios renglones. Glifos propios sin dibujo mueven la pluma
   hacia adelante o hacia atras, asi un mensaje pone varios campos en cualquier
   lugar. Un costado girado necesita sus propios Text2 porque el angulo es de
   todo el nodo; sin costados girados esos seis estan apagados.
+- **Lo de arriba y lo de abajo, en Text2 separados.** La GPU que gasta un Text2
+  depende del alto de su bloque de renglones, aunque esten vacios: con todo en
+  uno, el bloque cubria el cuadro entero. Cada bloque tiene ademas su
+  interlineado exacto. Con campos derechos en los costados, o con franjas ahi,
+  sigue siendo un solo bloque con una grilla comun (`partido` = 0).
 - **Motor TCL** (`LGA_NKS_BurnIn_Fast.tcl`, para el TCL 8.4 de Nuke): el
   mensaje es `[lga_bi <capa> <config.tabla> <rev>]`. La primera capa que Nuke
-  evalua en un cuadro arma las nueve; las demas leen el resultado. La clave es
+  evalua en un cuadro arma las doce; las demas leen el resultado. La clave es
   config, tabla, `bi_rev`, `[frame]`, `input/filename` e `input/frame`: en un
   corte no puede salir el dato del cuadro anterior. Si falta el motor el
   mensaje es un espacio, no un error de TCL sobre la imagen.

@@ -34,7 +34,9 @@ TEXT_FAMILY = "LGA BurnIn Text"
 BACK_FAMILY = "LGA BurnIn Back"
 STYLES = ("Regular", "SemiBold", "Bold")
 LAYERS = ("Back", "Text", "Red")
-LIENZOS = ("", "_L", "_R")
+# Bloques de renglones, cada uno con sus tres Text2: el principal, los dos costados girados y el de arriba. La GPU que gasta
+# un Text2 depende del area de su bloque: lo de arriba va aparte para no cubrir el cuadro entero.
+LIENZOS = ("", "_L", "_R", "_T")
 # La caja del texto baja esto (en tamanos de letra) para que la linea de base caiga donde va (calibrado en el visor).
 BASE_FS = 0.2
 
@@ -159,30 +161,41 @@ def config(arr, W, H, look):
         varias = varias or len(lineas) > 1
         main.append((vk, hk, anclas[hk], borde, lineas))
     denso = mode == 1 and any(arr["slots"][s] for s in lados)
-    bordes = {x[0] for x in main}
-    if varias and not denso and len(bordes) == 1 and not lateral:
-        # Todo cuelga de un solo borde: el interlineado es el exacto, sin repartir el alto del cuadro.
-        n, k, paso = max(len(x[4]) for x in main) - 1, 1, p
-        if "t" in bordes:
-            base = float(round(base + D - n * p))
+    nada = (tl(["1", "1", tl([])]), dict(on=False, n=1, paso=p, base=base, blob=None))
+    bloques = []
+    if main and not denso and not lateral:
+        # Lo de abajo y lo de arriba, cada uno en su bloque y con el interlineado exacto. En Band, medio paso por renglon
+        # para que la franja no deje huecos.
+        k = 2 if mode == 1 else 1
+        for borde in "bt":
+            slots = [x for x in main if x[3] == borde]
+            if slots:
+                n = (max(len(x[4]) for x in slots) - 1) * k
+                y = base if borde == "b" else float(round(base + D - n * p / k))
+                bloques.append((tl([str(n), str(k), tl(_slot(*x) for x in slots)]), dict(on=True, n=n, paso=p / k, base=y, blob=None)))
     else:
+        # Con campos derechos en los costados, o franjas en los costados, es un solo bloque con una grilla comun.
         n, k = grilla(D, p, varias, denso, h, lateral)
-        paso = D / n
-    lienzos = [tl([str(n), str(k), tl(_slot(*x) for x in main)])]
-    geo = [dict(on=bool(main) or mode == 1, n=n, paso=paso, base=base, blob=None)]
+        bloques.append((tl([str(n), str(k), tl(_slot(*x) for x in main)]),
+                        dict(on=bool(main) or mode == 1, n=n, paso=D / n, base=base, blob=None)))
+    partido = len(bloques) == 2
+    lienzos, geo = [bloques[0][0]], [bloques[0][1]]
     for s, rot in (("ml", 90.0), ("mr", 270.0)):
         lin = lados[s] or []
         N = max(1, len(lin) - 1)
         lienzos.append(tl([str(N), "1", tl([_slot("t", "c", W / 2.0, s[1], lin)] if lin else [])]))
         piv = bi_layout.side_pivot(s[1], W, H, h, ix)
         geo.append(dict(on=bool(lin), n=N, paso=p, base=float(round(H / 2.0 - h / 2.0 - N * p)), blob=(piv[0], piv[1], rot)))
+    arriba = bloques[1] if partido else nada
+    lienzos.append(arriba[0])
+    geo.append(arriba[1])
     rad = max(0.0, min(float(look["radius"]), h / 2.0))
     hb = int(round(h))
     c = {
         "fs": str(int(fs)), "hb": str(hb), "ov": str(int(math.ceil(61 * hb / 2048.0))),
         "h": _num(h), "pad": _num(pad), "g": _num(g), "vg": _num(vg), "p": _num(p), "m": _num(m),
         "W": _num(W), "ix": _num(ix), "iy": _num(iy),
-        "st": str(STYLES.index(look["style"])), "modo": str(mode), "girado": str(int(girado)),
+        "st": str(STYLES.index(look["style"])), "modo": str(mode), "girado": str(int(girado)), "partido": str(int(partido)),
         "cap": str(min(100, int(round(rad * 200.0 / h)))),
         "lf": tq("Frame: " if look["labels"] else ""),
         "lt": tq("TC: " if look["labels"] else ""),
@@ -516,7 +529,7 @@ def aplica(g, fmt, tabla=None, forzar=False, partes=()):
         for capa in LAYERS:
             n = g.node("BI_" + capa + suf)
             back = capa == "Back"
-            on = q["on"] and not (back and (look["mode"] == 2 or (look["mode"] == 1 and j)))
+            on = q["on"] and not (back and (look["mode"] == 2 or (look["mode"] == 1 and q["blob"])))
             pasos = [_pon(n, "disable", not on)]
             if on:
                 tam = d["h"] if back else d["fs"]

@@ -99,7 +99,7 @@ def gizmo(**knobs):
         disable=False, global_font_scale=0.5, leading=0.0, box=(0.0, 0.0, 1.0, 1.0), font=("x", "y"), opacity=1.0,
         color=[1.0] * 4, enable_shadows=False, shadow_distance=0.0, shadow_softness=0.0, group_animations="",
         animation_layers="{1 11 1024 778 0 0 1 1 0 0 0 0}").items()})
-        for capa in ("Back", "Text", "Red") for lado in ("", "_L", "_R")}
+        for capa in ("Back", "Text", "Red") for lado in ("", "_L", "_R", "_T")}
     g.inner["Input1"] = Node()
     g.inner["Input1"].metadata = lambda k=None: {} if k is None else None
     for n in g.inner.values():
@@ -150,7 +150,7 @@ class Seq:
 
 GIZMO = (PACK / "LGA_BurnIn.gizmo").read_text(encoding="utf-8")
 # {capa: expresion del mensaje}, sin el escapado del archivo de Nuke
-MESSAGES = {int(re.search(r"lga_bi (\d)", m).group(1)): re.sub(r"\\(.)", r"\1", m)
+MESSAGES = {int(re.search(r"lga_bi (\d+)", m).group(1)): re.sub(r"\\(.)", r"\1", m)
             for m in re.findall(r'^  message "(.*)"$', GIZMO, re.M)}
 
 META = {"hiero/clip": "PROJA_010_0010_comp_v001", "input/filename": "C:/x/PROJA_010_0010_comp_v001_1051.exr",
@@ -199,7 +199,7 @@ class Base(unittest.TestCase):
         m = dict(META, **{k.replace("__", "/"): v for k, v in over.items()})
         self.tcl("array unset ::_m; array set ::_m {%s}; set ::_frame %d" % (
             " ".join("%s %s" % (self.fast.tq(k), self.fast.tq(v)) for k, v in m.items() if v is not None), frame))
-        return [[t[1] for t in self.pen(self.message(g, layer), "SemiBold", size)] for layer in (0, 2)]
+        return [self.inks(g, layer, size) for layer in (0, 2)]
 
     def errors(self):
         return [m for m in self.log if m.startswith("ERROR")]
@@ -215,6 +215,10 @@ class Base(unittest.TestCase):
         self.tcl("proc value {k} { return $::_v($k) }; array set ::_v {parent.bi_pm %s parent.bi_rev %s}" % (
             self.fast.tq(g["bi_pm"].v), g["bi_rev"].v))
         return self.tcl("subst {%s}" % MESSAGES[layer]) or ""
+
+    def inks(self, g, layer, size=50):
+        """Textos de una capa: primero el bloque de arriba y despues el principal."""
+        return [t[1] for j in (9, 0) for t in self.pen(self.message(g, j + layer), "SemiBold", size)]
 
     def pen(self, message, style, size):
         """[(renglon, texto, x de la tinta, ancho de la tinta)] de un mensaje, como lo ubica Text2."""
@@ -277,7 +281,7 @@ class Draw(Base):
             self.meta()
             rects, fs = self.rects(g, fmt, texts)
             found = {}
-            for j, side in enumerate(("", "_L", "_R")):
+            for j, side in enumerate(("", "_L", "_R", "_T")):
                 node = g.inner["BI_Text" + side]
                 if node["disable"].v:
                     continue
@@ -291,11 +295,11 @@ class Draw(Base):
                 x, y, w = found[texts[field]]
                 where = (preset, mode, size, weight, fmt, mask, field)
                 self.assertAlmostEqual(x, rect[0] + g["bi_text_pad"].v, delta=2.0 + len(texts[field]) * 0.5, msg=where)
-                # Los bordes caen exactos. Con campos arriba y abajo (o a los costados) comparten un interlineado, que
-                # puede diferir hasta 1,5 % del ideal por linea; con un solo borde en uso es el exacto.
-                used = [s for s in L.SLOTS if arr["slots"][s] and not (s in ("ml", "mr") and arr["sides"] == "rotated")]
-                lines = max([len(arr["slots"][s]) for s in used] or [1])
-                shared = len({s[0] for s in used}) > 1
+                # Lo de arriba y lo de abajo van en bloques separados, con el interlineado exacto. Con campos derechos en los
+                # costados, o franjas ahi, comparten una grilla que puede diferir hasta 1,5 % del ideal por linea.
+                sides = [s for s in ("ml", "mr") if arr["slots"][s]]
+                shared = sides and (arr["sides"] != "rotated" or mode == 1)
+                lines = max([len(arr["slots"][s]) for s in L.SLOTS if arr["slots"][s]] or [1])
                 drift = 0.015 * (lines - 1) * L.line_height(fs, 28.0) * 1.1 if shared else 0.0
                 self.assertAlmostEqual(y, rect[1], delta=1.5 + drift, msg=where)
 
@@ -307,7 +311,7 @@ class Draw(Base):
 
         def red(frame=50, **over):
             self.meta(frame, **over)
-            return sorted(t[1] for t in self.pen(self.message(g, 2), "SemiBold", 50))
+            return sorted(self.inks(g, 2))
 
         self.assertEqual(red(), [])
         self.assertEqual(red(input__width=1920, input__height=1080), ["1920x1080"])
@@ -332,7 +336,7 @@ class Draw(Base):
 
         def texts(layer, **over):
             self.meta(**over)
-            return {t[1] for t in self.pen(self.message(g, layer), "SemiBold", 50)}
+            return set(self.inks(g, layer))
 
         self.assertEqual(texts(2), {"01:00:00:10"}, "la tabla esta: el TC no coincide")
         full = texts(0) | texts(2)
@@ -355,7 +359,7 @@ class Draw(Base):
         g = gizmo(bi_layout=self.layout.dump(state), bi_labels=True, bi_pm="0123456789.0123456789")
         self.fast.aplica(g, (3840, 2160))
         self.meta(hiero__track="_comp_")
-        self.assertIn("Track: _comp_", [t[1] for t in self.pen(self.message(g, 0), "SemiBold", 50)])
+        self.assertIn("Track: _comp_", self.inks(g, 0))
         self.assertIsNone(self.tcl("set ::lga_bm(err)"))
 
     def test_python_is_not_called_while_drawing(self):
@@ -365,12 +369,12 @@ class Draw(Base):
         giz = (PACK / "LGA_BurnIn.gizmo").read_text(encoding="utf-8")
         self.assertNotIn("[python", code)
         self.assertNotIn("python", giz.split(" Text2 {", 1)[1])
-        self.assertEqual(giz.count(" Text2 {"), 9)
+        self.assertEqual(giz.count(" Text2 {"), 12)
         self.assertNotIn("BlinkScript {", giz)
         self.assertLess(max(map(ord, code)), 0x10000)
         built = int(self.tcl("set ::lga_bm(n)"))
         self.meta()
-        for layer in range(9):
+        for layer in range(12):
             self.message(g, layer)
         self.assertEqual(int(self.tcl("set ::lga_bm(n)")), built + 1, "un solo armado por cuadro")
 
@@ -384,19 +388,19 @@ class Draw(Base):
             g = gizmo(bi_layout=self.layout.dump(state), bi_custom1_text=typed)
             self.fast.aplica(g, (3840, 2160))
             self.meta()
-            self.assertIn(shown, [t[1] for t in self.pen(self.message(g, 0), "SemiBold", 50)])
+            self.assertIn(shown, self.inks(g, 0))
 
     def test_band_covers_the_edges_with_glyphs_tcl_can_write(self):
         g = gizmo(bi_bg_mode=1)
         self.fast.aplica(g, (3840, 2160))
         self.meta()
-        used = {ord(c) for c in self.message(g, 1)} - {10, 32}
-        rows = self.message(g, 1).split("\n")
-        down, up = ([any(a <= ord(c) < a + 0x400 for c in row) for row in rows] for a in (0xE400, 0xE800))
-        self.assertTrue(up[0] and down[-1], "la barra de arriba y la de abajo llegan al borde")
-        self.assertTrue(any(down[:len(rows) // 2]) and any(up[len(rows) // 2:]))
+        top, bottom = (self.message(g, j).split("\n") for j in (10, 1))
+        used = {ord(c) for row in top + bottom for c in row} - {32}
+        has = lambda row, a: any(a <= ord(c) < a + 0x400 for c in row)  # 0xE400 crece hacia abajo, 0xE800 hacia arriba
+        self.assertTrue(has(top[0], 0xE800) and has(bottom[-1], 0xE400), "la barra de arriba y la de abajo llegan al borde")
+        self.assertTrue(any(has(r, 0xE400) for r in top) and any(has(r, 0xE800) for r in bottom))
         wide = math.floor(8192 * 92 / 2048.0 + 0.5)
-        for row in (rows[0], rows[-1]):
+        for row in (top[0], bottom[-1]):
             self.assertGreaterEqual(sum(ord(c) >= 0xE400 for c in row) * wide, 3840 + 12)
         self.assertLessEqual(used, cmap(FONTS / "LGA_BurnIn_Back.ttf"))
 
@@ -411,10 +415,10 @@ class Changes(Base):
         rev = g["bi_rev"].v
         g["bi_bg_opacity"].v = 0.5
         self.assertTrue(self.fast.aplica(g, (3840, 2160)))
-        self.assertEqual((g.writes(), g["bi_rev"].v), (before + 2, rev + 1), "la opacidad y un solo aviso")
+        self.assertEqual((g.writes(), g["bi_rev"].v), (before + 3, rev + 1), "la opacidad de los dos bloques y un solo aviso")
         g["bi_labels"].v = True
         self.assertTrue(self.fast.aplica(g, (3840, 2160)))
-        self.assertEqual((g.writes(), g["bi_rev"].v), (before + 3, rev + 1), "bi_pm ya avisa")
+        self.assertEqual((g.writes(), g["bi_rev"].v), (before + 4, rev + 1), "bi_pm ya avisa")
         self.assertTrue(self.fast.aplica(g, (3840, 2160), forzar=True))
         self.assertEqual(g["bi_rev"].v, rev + 2)
         self.assertTrue(self.fast.aplica(g, (1920, 1080)))
@@ -495,7 +499,7 @@ class Changes(Base):
             new = dict(m, **{k.replace("__", "/"): v for k, v in over.items()})
             self.tcl("array set ::_m {%s}; set ::_frame %d" % (
                 " ".join("%s %s" % (self.fast.tq(k), self.fast.tq(v)) for k, v in new.items()), frame))
-            return " ".join(t[1] for layer in (0, 2) for t in self.pen(self.message(g, layer), "SemiBold", 50))
+            return " ".join(self.inks(g, 0) + self.inks(g, 2))
 
         for frame, one in ((50, {"input__filename": "C:/x/otro.exr"}), (50, {"input__frame": 7}), (51, {})):
             with self.subTest(frame=frame, **one):
