@@ -247,7 +247,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -280,7 +280,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -314,7 +314,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -348,7 +348,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -382,7 +382,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -417,7 +417,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -452,7 +452,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -486,7 +486,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -521,7 +521,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -556,7 +556,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Back : Regular : LGA_BurnIn_Back.ttf : 0 }}
@@ -590,7 +590,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}
@@ -625,7 +625,7 @@ e.setup(nuke.thisNode())
   box {0 0 11520 2160}
   xjustify left
   yjustify bottom
-  cliptype bbox
+  cliptype union
   transforms {{0 2}
     }
   font {{ LGA BurnIn Text : SemiBold : LGA_BurnIn_Text-600.ttf : 0 }}

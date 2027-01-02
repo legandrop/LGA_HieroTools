@@ -165,6 +165,12 @@ Input -> Dot -> BI_Back -> BI_Text -> BI_Red -> (lo mismo _T, lo de arriba; _L y
   uno, el bloque cubria el cuadro entero. Cada bloque tiene ademas su
   interlineado exacto. Con campos derechos en los costados, o con franjas ahi,
   sigue siendo un solo bloque con una grilla comun (`partido` = 0).
+- **`cliptype union` en los doce Text2** (area de la entrada mas formato).
+  Medido en NKS 17 y 16 con una entrada mas chica, igual y mas grande que el
+  formato: `bbox` borra todos los campos si la entrada es mas chica (un comp
+  recortado); `format` recorta la imagen que es mas grande; `none` (gizmo
+  anterior y nativo) dibuja bien pero agranda 11 px el area de datos. `union`
+  no tiene ninguno de los tres problemas y cuesta lo mismo que `none`.
 - **Motor TCL** (`LGA_NKS_BurnIn_Fast.tcl`, para el TCL 8.4 de Nuke): el
   mensaje es `[lga_bi <capa> <config.tabla> <rev>]`. La primera capa que Nuke
   evalua en un cuadro arma las doce; las demas leen el resultado. La clave es
@@ -452,8 +458,6 @@ el render del propio NKS (los Text2, la lectura del media, la GPU). Si
 
 ## Pendientes
 
-- **Data window del export**: un EXR sale 11 px mas ancho que el formato (el
-  gizmo anterior se pasaba 1). La imagen dentro del formato es la misma.
 - **Usuario con RTX 3080 al que todo le anda lento** (ver «Diagnostico en
   otra maquina»): pasarle esta version y pedirle el log.
 - Aplicar defaults de config a instancias nuevas (hoy los defaults viven en

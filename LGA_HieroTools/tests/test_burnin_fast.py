@@ -325,7 +325,8 @@ class Draw(Base):
         # La capa roja pinta de rojo, con el nivel y la opacidad del color elegido.
         g["bi_color"].v = [0.8, 0.7, 0.6, 1.0]
         self.fast.aplica(g, (3840, 2160))
-        self.assertEqual(tuple(g.inner["BI_Red"]["color"].v), (0.8, 0.0, 0.0, 1.0))
+        for red_node in ("BI_Red", "BI_Red_T"):
+            self.assertEqual(tuple(g.inner[red_node]["color"].v), (0.8, 0.0, 0.0, 1.0))
         self.assertEqual(list(g.inner["BI_Text"]["color"].v), [0.8, 0.7, 0.6, 1.0])
 
     def test_one_bad_value_only_empties_its_field(self):
@@ -371,6 +372,13 @@ class Draw(Base):
         self.assertNotIn("python", giz.split(" Text2 {", 1)[1])
         self.assertEqual(giz.count(" Text2 {"), 12)
         self.assertNotIn("BlinkScript {", giz)
+        nodes = {re.search(r"^  name (\S+)", n, re.M).group(1): n for n in giz.split(" Text2 {")[1:]}
+        layers = {"BI_" + capa + suf: 3 * j + i for j, suf in enumerate(self.fast.LIENZOS)
+                  for i, capa in enumerate(("Text", "Back", "Red"))}
+        self.assertEqual({n: int(re.search(r"lga_bi (\d+)", t).group(1)) for n, t in nodes.items()}, layers)
+        self.assertEqual(set(gizmo().inner) - {"Input1"}, set(layers), "los nodos de la prueba son los del archivo")
+        # bbox borra todo lo que cae fuera de la entrada; format recorta la imagen mas grande que el formato.
+        self.assertEqual({re.search(r"^  cliptype (\S+)", t, re.M).group(1) for t in nodes.values()}, {"union"})
         self.assertLess(max(map(ord, code)), 0x10000)
         built = int(self.tcl("set ::lga_bm(n)"))
         self.meta()
@@ -403,6 +411,30 @@ class Draw(Base):
         for row in (top[0], bottom[-1]):
             self.assertGreaterEqual(sum(ord(c) >= 0xE400 for c in row) * wide, 3840 + 12)
         self.assertLessEqual(used, cmap(FONTS / "LGA_BurnIn_Back.ttf"))
+
+    def test_band_draws_each_bar_once_in_its_own_block(self):
+        for up, down in ((3, 1), (1, 3), (2, 2)):  # renglones de arriba y de abajo
+            state = self.layout.default_state()
+            arr = self.layout.active(state)
+            fields = ["clip", "tc", "frame", "fps"]
+            for f in self.layout.visible_fields(arr):
+                if f not in fields:
+                    self.layout.move_to(arr, f, "off")
+            for i, f in enumerate(fields):
+                self.layout.move_to(arr, f, "tl" if i < up else "bl")
+            g = gizmo(bi_bg_mode=1, bi_layout=self.layout.dump(state))
+            self.fast.aplica(g, (3840, 2160))
+            self.meta()
+            for suf, text, back, lines in (("_T", 9, 10, up), ("", 0, 1, down)):
+                with self.subTest(up=up, down=down, block=suf or "abajo"):
+                    rows = self.message(g, back).split("\n")
+                    self.assertEqual(len(rows), 2 * lines - 1, "medio paso por renglon")
+                    self.assertEqual(len(self.message(g, text).split("\n")), len(rows), "la misma grilla que su texto")
+                    edges = [i for i, row in enumerate(rows) for a in (0xE400, 0xE800) if any(a <= ord(c) < a + 0x400 for c in row)]
+                    self.assertEqual(edges, [0, len(rows) - 1], "los dos bordes de su franja, una vez cada uno")
+                    node = g.inner["BI_Back" + suf]
+                    self.assertFalse(node["disable"].v)
+                    self.assertLess(node["leading"].v, 0.0, "los renglones del fondo se tocan")
 
 
 class Changes(Base):
