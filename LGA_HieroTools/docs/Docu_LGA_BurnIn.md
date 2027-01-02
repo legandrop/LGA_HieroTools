@@ -203,8 +203,8 @@ dibujo solo consulta.
   edicion, `lga_bi_revisa` hace las mismas preguntas a la tabla nueva y solo si
   alguna respuesta es otra se escribe `bi_rev`. Mover, agregar o borrar clips,
   cambiar versiones (un Pull) o tocar plates en otra parte no escribe nada.
-  Cuando algo si cambia se escribe un solo knob, que vale para todo el efecto;
-  falta medir en Nuke cuantos cuadros vuelve a dibujar.
+  Cuando algo si cambia se escribe un solo knob y NKS vuelve a dibujar los
+  cuadros guardados: renombrar el track a la vista traba 59 ms en NKS 17.
 - **Costo**, con 340 clips y 340 plates, fuera de Nuke: 2 ms si la edicion no
   cambia la tabla; con los 6.800 cuadros ya dibujados, 11 ms un cambio de
   version y 28 agregar un plate.
@@ -221,7 +221,8 @@ dibujo solo consulta.
   es parte de agregarlo, y apagarlo ahi podria cortar ese paso.
 - **Al cerrar un proyecto** se borran sus tablas de la memoria.
 - **Lo que Nuke no avisa**: renombrar un track y cambiar el colorspace. Cada 3 s,
-  sin reproducir, se miran los nombres de los tracks y los clips bajo el playhead.
+  sin reproducir, se miran los nombres de los tracks y los clips bajo el playhead:
+  0,05 ms por vez con 338 clips y 20 tracks (medido).
 - **Respaldo**: el vigia de 500 ms de la mascara toma lo que haya quedado
   pendiente.
 - **Proyecto recien abierto**: lo que se dibujo antes de tener su
@@ -232,7 +233,9 @@ dibujo solo consulta.
 Nuke Studio exporta un script con el efecto y lo renderiza en otro proceso, que
 no carga el pack. Hereda el entorno: `_share_class` le pasa la clase por
 `NUKE_PATH` y el arranque del pack, las fuentes por `NUKE_FONT_PATH`. Sin la
-clase el render falla entero (`LGA_BurnIn: Unknown command`).
+clase el render falla entero (`LGA_BurnIn: Unknown command`), con el track
+prendido: uno apagado no viaja. Probado en NKS 17 y 16 con los dos caminos del
+exportador, proceso local y frame server, en UHD y HD.
 
 - **Formato**: el de la imagen de entrada. Se aplica al cargar el script, al
   conectar la entrada y antes de cada render. Si despues cambia el formato de
@@ -327,18 +330,23 @@ y al cambiar el mtime del JSON.
 ## Rendimiento (1-1-2027)
 
 Copia de un proyecto real de 105 clips, EXR 4K, visor del timeline, variantes
-alternadas, medianas en ms. Medido con el prototipo de esta estructura; la
-version integrada falta medirla (ver Pendientes).
+alternadas, medianas en ms. «Prender» es la traba hasta que NKS contesta.
 
 | Caso | Sin efecto | Este | El anterior (26 Text2) | BurnIn nativo |
 |---|---|---|---|---|
-| Prender el track, NKS 17 | 262 | 292 | 1.204 | 452 |
-| Idem, 2 procesadores logicos | 313 | 337 | 1.516 | 487 |
-| Idem, GPU al 100 % | 279 | 331 | 1.404 | 457 |
-| Idem, NKS 16 | 271 | 291 | 880 | 378 |
-| Reproducir, hilo principal por cuadro, NKS 17 | 10,2 | 12,3 | 24,9 | 13,2 |
-| Idem, NKS 16 | 9,9 | 12,0 | 20,3 | 12,8 |
-| Agregar el efecto, NKS 17 | 365 | 414 | 9.269 | 719 |
+| Prender el track, NKS 17 | 286 | 331 | 1.490 | 486 |
+| Idem, NKS 16 | 276 | 300 | 861 | 357 |
+| Reproducir, hilo principal por cuadro, NKS 17 | 9,9 | 12,3 | 25,2 | 13,5 |
+| Idem, NKS 16 | 9,5 | 12,0 | 20,5 | 12,6 |
+| Editar otro clip, material sintetico, NKS 17 | 124 | 132 | 152 | |
+
+Medido antes con el prototipo de esta misma estructura, NKS 17:
+
+| Caso | Sin efecto | Este | El anterior | BurnIn nativo |
+|---|---|---|---|---|
+| Prender, 2 procesadores logicos | 313 | 337 | 1.516 | 487 |
+| Prender, GPU al 100 % | 279 | 331 | 1.404 | 457 |
+| Agregar el efecto | 365 | 414 | 9.269 | 719 |
 | Llamadas a python al prender | 0 | 0 | 12.644 | 0 |
 
 - **Que pesaba**: la cantidad de nodos y de expresiones, no el cuerpo de las
@@ -430,9 +438,8 @@ el render del propio NKS (los Text2, la lectura del media, la GPU). Si
 
 ## Pendientes
 
-- **Version integrada en Nuke**: medirla y mirarla en el visor de NKS 17 y 16
-  (Left list cambio de interlineado despues del prototipo), mas export, panel,
-  mascara, deshacer, dos efectos en un timeline y dos proyectos abiertos.
+- **Data window del export**: un EXR sale 11 px mas ancho que el formato (el
+  gizmo anterior se pasaba 1). La imagen dentro del formato es la misma.
 - **Usuario con RTX 3080 al que todo le anda lento** (ver «Diagnostico en
   otra maquina»): pasarle esta version y pedirle el log.
 - Aplicar defaults de config a instancias nuevas (hoy los defaults viven en
