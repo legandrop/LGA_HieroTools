@@ -1,5 +1,6 @@
 """Cuando lee LGA BurnIn las tablas del timeline: eventos agrupados, nada reproduciendo, nada si no cambio. Sin Nuke."""
 import importlib.util
+import os
 import sys
 import types
 import unittest
@@ -261,10 +262,14 @@ class Tables(unittest.TestCase):
     def test_register_connects_the_effect_with_the_tables(self):
         fakes = {n: mock.MagicMock() for n in ("nuke", "hiero", "hiero.ui", "hiero.core", "LGA_NKS_BurnIn_Logic",
                                                "LGA_NKS_Shared.LGA_QtAdapter_HieroTools")}
-        with mock.patch.dict(sys.modules, fakes), mock.patch.object(sys, "path", list(sys.path)):
+        with mock.patch.dict(sys.modules, fakes), mock.patch.object(sys, "path", list(sys.path)), \
+                mock.patch.dict(os.environ, NUKE_PATH="C:/otro"):
             self.m._register()
+            self.m._register()
+            paths = os.environ["NUKE_PATH"].split(os.pathsep)
+        self.assertEqual(paths, ["C:/otro", (ROOT / "LGA_NKS_BurnIn_py").as_posix()], "el Nuke del export la hereda")
         self.assertIs(sys.modules["LGA_NKS_BurnIn_Effect"].on_setup, self.m._on_edit_event)
-        fakes["nuke"].addKnobChanged.assert_called_once_with(self.m._on_knob_changed, nodeClass="LGA_BurnIn")
+        fakes["nuke"].addKnobChanged.assert_called_with(self.m._on_knob_changed, nodeClass="LGA_BurnIn")
 
     def test_undo_of_the_message_checks_everything_again(self):
         self.settle()

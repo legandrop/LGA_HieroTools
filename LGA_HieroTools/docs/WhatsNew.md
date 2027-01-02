@@ -13,6 +13,7 @@ platforms: [win, mac]
 ## Unreleased
 - [improved] `LGA BurnIn` ya no traba Nuke Studio: prender su track es casi inmediato y reproducir con él cuesta casi lo mismo que sin él.
 - [fixed] El color de texto de `LGA BurnIn` vale para todos los campos. Antes TC, resolución y fps salían siempre blancos.
+- [fixed] Exportar desde Nuke Studio un timeline con `LGA BurnIn` ya no falla.
 - [fixed] Cerrar `Locate Shots from Thumbnails`, o salir de Nuke Studio, mientras está buscando ya no deja procesos abiertos en la PC.
 - [fixed] `Import Shot` ya no muestra una resolución inventada para un EXR ilegible cuando la carpeta tiene una en el nombre, como `2048x858`.
 - [improved] `Thumbnail`, `Slate Frame` y `Create Shot` capturan hasta medio segundo más rápido cuando el track `BurnIn` está prendido.

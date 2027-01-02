@@ -17,6 +17,7 @@ ____________________________________________________________________
          cambia, no mientras se dibuja. Los eventos seguidos se juntan en una
          lectura, reproduciendo espera a que pare, y solo se vuelve a dibujar
          si algo cambio. Colores y opacidades tambien piden actualizacion.
+         _share_class(): el Nuke que renderiza un export conoce LGA_BurnIn.
   v1.16: El viewer que guarda el vigia nunca es el Contact Sheet. Si la referencia se
          invalida enseguida aunque haya un viewer, la busqueda tambien tiene pausa.
   v1.15: Con el viewer cerrado a mano y el timeline abierto, el vigia de mascara
@@ -555,6 +556,15 @@ def _start_mask_watcher():
     _state["mask_timer"] = timer
 
 
+def _share_class(package_dir):
+    """El export renderiza en otro Nuke, que no carga el pack pero hereda el entorno: sin esto no conoce la clase
+    LGA_BurnIn y falla entero (medido). Las fuentes viajan igual, por NUKE_FONT_PATH."""
+    folder = os.path.abspath(package_dir).replace("\\", "/")
+    paths = [p for p in os.environ.get("NUKE_PATH", "").split(os.pathsep) if p]
+    if folder not in paths:
+        os.environ["NUKE_PATH"] = os.pathsep.join(paths + [folder])
+
+
 def _register():
     import nuke
     from hiero.ui import registerAction
@@ -568,6 +578,7 @@ def _register():
     if package_dir not in sys.path:
         sys.path.insert(0, package_dir)
     nuke.pluginAddPath(package_dir)
+    _share_class(package_dir)
 
     import LGA_NKS_BurnIn_Effect as bi_effect
     import LGA_NKS_BurnIn_Logic as bi_logic

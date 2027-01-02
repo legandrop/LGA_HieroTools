@@ -229,7 +229,10 @@ dibujo solo consulta.
 
 ## Fuera de Hiero (export, NukeX)
 
-Nuke Studio exporta un script con el efecto y lo renderiza en otro proceso.
+Nuke Studio exporta un script con el efecto y lo renderiza en otro proceso, que
+no carga el pack. Hereda el entorno: `_share_class` le pasa la clase por
+`NUKE_PATH` y el arranque del pack, las fuentes por `NUKE_FONT_PATH`. Sin la
+clase el render falla entero (`LGA_BurnIn: Unknown command`).
 
 - **Formato**: el de la imagen de entrada. Se aplica al cargar el script, al
   conectar la entrada y antes de cada render. Si despues cambia el formato de
