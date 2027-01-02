@@ -217,7 +217,7 @@ dibujo solo consulta.
   Volver a un look anterior (mostrar un campo, sacar la mascara) hace la misma
   revision: NKS puede tener guardados cuadros de antes de una edicion.
   Cuando algo si cambia se escribe un solo knob y NKS vuelve a dibujar los
-  cuadros guardados: renombrar el track a la vista traba 59 ms en NKS 17.
+  cuadros guardados: renombrar el track a la vista traba 50 ms en NKS 17.
 - **Costo**, con 340 clips y 340 plates, fuera de Nuke: 2 ms si la edicion no
   cambia la tabla; con los 6.800 cuadros ya dibujados, 11 ms un cambio de
   version y 28 agregar un plate.
@@ -353,7 +353,7 @@ alternadas, medianas en ms. «Prender» es la traba hasta que NKS contesta.
 | Idem, NKS 16 | 9,6 | 12,5 | 20,4 | 12,7 |
 | Reproducir, GPU por cuadro, NKS 17 | 3,1 | 3,2 | 3,2 | 3,1 |
 | Idem, NKS 16 | 3,0 | 3,1 | 3,2 | 3,1 |
-| Editar otro clip, material sintetico, NKS 17 (medido con un solo bloque) | 124 | 132 | 152 | |
+| Editar otro clip, material sintetico, NKS 17 | 121 | 123 | 139 | |
 
 Medido antes con el prototipo, que tenia un solo bloque (3 Text2), NKS 17:
 
