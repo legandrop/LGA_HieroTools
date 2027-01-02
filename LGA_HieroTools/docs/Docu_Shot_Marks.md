@@ -391,8 +391,13 @@ icono del bin Markers de los Tag Presets de NKS (`icons:TagGreen.png`, etc.):
   tercera las encuentra iguales.
 - **El panel Project se calla mientras tanto** (`project_panel_quiet()`, `LGA_NKS_ProjectPanelQuiet`).
   Con cada tag que entra o sale, el panel reordena toda su lista: en un proyecto de 2.475 clips era la
-  mayor parte del costo. Solo en NKS 17, donde se midio. El ultimo cambio va afuera del `with` y pone
-  el panel al dia. El log dice cuantos modelos se callaron; 0 quiere decir que no actuo.
+  mayor parte del costo. Solo en NKS 16 y 17, donde se midio. El ultimo cambio va afuera del `with` y
+  pone el panel al dia. El log dice cuantos modelos se callaron: 2 en el 17 y 4 en el 16; 0 quiere decir
+  que no actuo.
+- **El 16 no tiene `hiero.ui.getProjectBinView()`**: el panel se busca en `windowManager().windows()` por
+  el nombre `uk.co.thefoundry.project.N`. Ahi tambien aparece el panel Tags, que emite solo `dataChanged`
+  como el otro y se calla igual. Apagar el orden de los proxies (`setDynamicSortFilter`), no pintar el
+  panel u ocultarlo no sirve: de 18 ms por tag quedan 16 o mas, contra 1,2 callando los modelos.
 - Deshacer lo hace Nuke, con el panel atento: tarda unos 15 ms por tag que entra o sale.
 
 Verificado en NKS 16 sobre una copia del proyecto y de la planilla, con cambios hechos a mano en la

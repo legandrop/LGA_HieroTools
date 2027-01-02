@@ -110,6 +110,10 @@ class View(Wrapper):
 
 
 class Window(Wrapper):
+    def __init__(self, target, name=""):
+        Wrapper.__init__(self, target)
+        self.objectName = lambda: name
+
     def findChildren(self, _kind):
         assert not gc.isenabled(), "findChildren() con el recolector prendido"
         return [View(model, self) for model in self._target]
@@ -195,10 +199,16 @@ def without_gc(call, *args):
             gc.enable()
 
 
-def modules(bin_view=None, version=17):
+def modules(bin_view=None, version=17, windows=()):
     """hiero, nuke y lo compartido, falsos; ProjectPanelQuiet es el real."""
+    def listed():
+        assert not gc.isenabled(), "windows() con el recolector prendido"
+        return list(windows)
+
     core = types.SimpleNamespace(Tag=Tag)
-    ui = types.SimpleNamespace(getProjectBinView=lambda: bin_view)
+    # El 16 no tiene getProjectBinView(); el 17 no tiene que mirar las demas ventanas.
+    ui = (types.SimpleNamespace(getProjectBinView=lambda: bin_view) if version == 17 else
+          types.SimpleNamespace(windowManager=lambda: types.SimpleNamespace(windows=listed)))
     qt = types.ModuleType("LGA_NKS_Shared.LGA_QtAdapter_HieroTools")
     qt.QtCore = types.SimpleNamespace(QAbstractProxyModel=ProxyWrapper, QObject=object, QRunnable=object,
                                       Signal=lambda *a: None, Slot=lambda *a: lambda f: f)
@@ -448,8 +458,34 @@ class ApplyPlanTests(unittest.TestCase):
             self.assertEqual(count, 1)
         self.assertEqual([m.blocked for m in self.source], [True, False])
 
+    def nuke_16(self, *windows):
+        return mock.patch.dict(sys.modules, modules(version=16, windows=windows))
+
+    def test_nks16_calla_el_panel_por_su_nombre(self):
+        tags = [Model(name) for name in self.quiet.SOURCE_MODELS]
+        stranger = Model(self.quiet.SOURCE_MODELS[0])
+        windows = [Window([stranger], "uk.co.thefoundry.projectsettings"), Window([stranger], ""),
+                   Window(tags, "uk.co.thefoundry.project.1"),
+                   Window([Proxy("P", self.source[0]), Proxy("P", self.source[1])],
+                          "uk.co.thefoundry.project.2")]
+        with self.nuke_16(*windows):
+            with self.quiet.project_panel_quiet(self.marks._log) as count:
+                self.assertEqual(count, 4)
+                self.assertTrue(all(m.blocked for m in self.source + tags))
+                self.assertFalse(stranger.blocked)
+            self.assertFalse(any(m.blocked for m in self.source + tags))
+            sequence = Sequence(self.source)
+            self.run_plan(sequence, rows())
+            self.assertEqual([m.heard for m in self.source], [1, 1])
+            sequence.fail_at = 5
+            with self.assertRaises(RuntimeError):
+                self.run_plan(sequence, rows(touched=range(12)))
+            self.assertFalse(any(m.blocked for m in self.source))
+
     def test_otra_version_o_sin_panel_no_calla_nada(self):
-        for found in (modules(self.panel, version=16), modules(None)):
+        named = Window(self.source, "uk.co.thefoundry.project.2")
+        for found in (modules(self.panel, version=18, windows=[named]), modules(None),
+                      modules(version=16), modules(version=15, windows=[named])):
             with mock.patch.dict(sys.modules, found):
                 with self.quiet.project_panel_quiet(self.marks._log) as count:
                     self.assertEqual(count, 0)
