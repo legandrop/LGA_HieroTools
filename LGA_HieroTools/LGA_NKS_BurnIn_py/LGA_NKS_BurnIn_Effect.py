@@ -8,7 +8,7 @@ ____________________________________________________________________
   interno). schedule_update() junta los pedidos del panel y del
   knobChanged en una sola actualizacion por ciclo de eventos.
 
-  v1.13: El efecto son tres Text2 con valores literales: update_now() los
+  v1.13: El efecto son seis Text2 con valores literales: update_now() los
          escribe con Fast.aplica(). Salen apply_font, apply_layout,
          apply_rotation y apply_panel_map. El formato se busca primero en
          la secuencia activa, sin recorrer las demas, y fuera de Hiero sale

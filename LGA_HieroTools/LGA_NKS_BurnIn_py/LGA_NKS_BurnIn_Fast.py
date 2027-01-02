@@ -3,9 +3,9 @@ ____________________________________________________________________
 
   LGA_NKS_BurnIn_Fast v1.00 | Lega
 
-  Lo que dibuja LGA BurnIn: tres Text2 (fondos, texto y texto en rojo;
-  los costados girados prenden tres mas por lado) con un solo mensaje
-  cada uno. El mensaje lo arma el motor TCL (LGA_NKS_BurnIn_Fast.tcl) una
+  Lo que dibuja LGA BurnIn: tres Text2 (fondos, texto y texto en rojo)
+  para lo de abajo y tres para lo de arriba; los costados girados
+  prenden tres mas por lado. Cada uno tiene un solo mensaje. El mensaje lo arma el motor TCL (LGA_NKS_BurnIn_Fast.tcl) una
   vez por cuadro, sin llamar a python.
 
   Este modulo corre solo cuando cambia algo: aplica() escribe la

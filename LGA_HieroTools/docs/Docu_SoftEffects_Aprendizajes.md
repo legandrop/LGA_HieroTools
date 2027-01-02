@@ -90,9 +90,12 @@ glifo:
 **Un Text2 puede ubicar muchos textos (1-1-2027).** Con una fuente propia que
 tenga glifos sin dibujo de avance positivo, y pares con kerning negativo para
 retroceder, un solo mensaje pone campos y fondos en cualquier lugar. Es lo que
-usa hoy LGA_BurnIn: tres Text2 en vez de 26, y prender el track baja de 1.204 a
-292 ms. Medido en el visor:
+usa hoy LGA_BurnIn: seis Text2 en vez de 26, y prender el track baja de 1.489 a
+356 ms. Medido en el visor:
 
+- La GPU que gasta depende del alto del bloque de renglones, aunque esten
+  vacios. Conviene un Text2 para lo de arriba y otro para lo de abajo, no uno
+  del alto del cuadro: 0,18 ms por efecto en vez de 0,34.
 - Nuke redondea cada avance y cada kerning a pixeles enteros del tamano de
   letra: hay que hacer la cuenta con el mismo redondeo.
 - Con la linea de base en una fraccion de pixel cada letra se redondea por su

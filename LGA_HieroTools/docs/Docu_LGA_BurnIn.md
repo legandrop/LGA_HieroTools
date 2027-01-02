@@ -1,9 +1,10 @@
 # LGA_BurnIn — soft effect de burn-in con metadata del clip visible
 
-> **Tres Text2 y cero python al dibujar (1 ene 2027).** Uno dibuja todos los
-> fondos, otro todo el texto y otro lo que va en rojo. Reemplaza 26 Text2 y
-> unas 100 expresiones. En un proyecto real, prender el track suma 30 ms al
-> piso de Nuke (antes 942) y cada cuadro 2 ms de hilo principal (antes 15).
+> **Seis Text2 y cero python al dibujar (2 ene 2027).** Uno dibuja los fondos,
+> otro el texto y otro lo que va en rojo; tres para lo de arriba y tres para lo
+> de abajo. Reemplaza 26 Text2 y unas 100 expresiones. En un proyecto real,
+> prender el track suma 78 ms al piso de Nuke (antes 1.211) y cada cuadro 3 ms
+> de hilo principal (antes 15), en NKS 17.
 > No usa BlinkScript. Ver «Arquitectura del gizmo» y «Rendimiento».
 
 > Estado (12 nov 2026): **panel Burn-ins con mapa**, el diseno del menu
@@ -333,20 +334,22 @@ el Script Editor con `__import__('LGA_NKS_BurnIn_Panel').show_panel()`.
 Cache por proyecto en la logica; se invalida en load/save/close de proyecto
 y al cambiar el mtime del JSON.
 
-## Rendimiento (1-1-2027)
+## Rendimiento (2-1-2027)
 
 Copia de un proyecto real de 105 clips, EXR 4K, visor del timeline, variantes
 alternadas, medianas en ms. «Prender» es la traba hasta que NKS contesta.
 
 | Caso | Sin efecto | Este | El anterior (26 Text2) | BurnIn nativo |
 |---|---|---|---|---|
-| Prender el track, NKS 17 | 286 | 331 | 1.490 | 486 |
-| Idem, NKS 16 | 276 | 300 | 861 | 357 |
-| Reproducir, hilo principal por cuadro, NKS 17 | 9,9 | 12,3 | 25,2 | 13,5 |
-| Idem, NKS 16 | 9,5 | 12,0 | 20,5 | 12,6 |
-| Editar otro clip, material sintetico, NKS 17 | 124 | 132 | 152 | |
+| Prender el track, NKS 17 | 278 | 356 | 1.489 | 487 |
+| Idem, NKS 16 | 300 | 350 | 917 | 396 |
+| Reproducir, hilo principal por cuadro, NKS 17 | 10,1 | 13,4 | 24,9 | 13,5 |
+| Idem, NKS 16 | 9,6 | 12,5 | 20,4 | 12,7 |
+| Reproducir, GPU por cuadro, NKS 17 | 3,1 | 3,2 | 3,2 | 3,1 |
+| Idem, NKS 16 | 3,0 | 3,1 | 3,2 | 3,1 |
+| Editar otro clip, material sintetico, NKS 17 (medido con un solo bloque) | 124 | 132 | 152 | |
 
-Medido antes con el prototipo de esta misma estructura, NKS 17:
+Medido antes con el prototipo, que tenia un solo bloque (3 Text2), NKS 17:
 
 | Caso | Sin efecto | Este | El anterior | BurnIn nativo |
 |---|---|---|---|---|
@@ -358,8 +361,11 @@ Medido antes con el prototipo de esta misma estructura, NKS 17:
 - **Que pesaba**: la cantidad de nodos y de expresiones, no el cuerpo de las
   funciones. Con respuestas guardadas en vez de nuestras funciones el gizmo
   anterior solo bajaba de 1.254 a 1.170 ms.
-- **GPU** por cuadro al reproducir, NKS 17: 2,9 ms sin efecto, 3,6 este, 3,1 el
-  anterior y 3,1 el nativo. Este gasta 0,5 mas que el anterior. No se probo en una
+- **GPU**: con cuatro efectos apilados, para que la diferencia supere al ruido,
+  cada uno suma 0,18 ms por cuadro en NKS 17 y 16; el anterior, 0,27 y 0,22. Con
+  un solo bloque sumaba 0,34: por eso lo de arriba va aparte. El costo de
+  separarlo son tres Text2 mas: prender suma 78 ms al piso en NKS 17 (antes 45) y
+  51 en NKS 16 (antes 24), y cada cuadro ~1 ms mas de hilo. No se probo en una
   placa mala de verdad (poca memoria, drivers viejos, integrada).
 - **Opciones**: ninguna sale cara. Hilo por cuadro, material sintetico: fabrica
   7,3; once campos 7,6; Edge girado 9,5; sin efecto 5,3.
