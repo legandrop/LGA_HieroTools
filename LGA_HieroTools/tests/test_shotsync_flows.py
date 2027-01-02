@@ -38,7 +38,7 @@ class _FakeSignal:
     def __init__(self, *types_sig):
         self._callbacks = []
 
-    def connect(self, cb):
+    def connect(self, cb, *_how):
         self._callbacks.append(cb)
 
     def emit(self, *args):

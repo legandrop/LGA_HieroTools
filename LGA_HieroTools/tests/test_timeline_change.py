@@ -255,11 +255,15 @@ class PanelTest(ChangeCase):
         qtcore.QCoreApplication.processEvents = lambda *args: seen.append(args)
         self.ui.activeSequence = lambda: None
         source = base.PACK / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
+        cancelled = mock.Mock()
         ensure = self.method("_ensure_pull_result_sequence_active", source=source, QtCore=qtcore,
-                             switch_to_sequence=lambda *_a, **_k: True)
+                             switch_to_sequence=lambda *_a, **_k: True,
+                             cancel_view_retry=cancelled)
         self.assertTrue(ensure({"sequence": types.SimpleNamespace(name=lambda: "101"),
                                 "project": self.project}))
         self.assertEqual(seen, [(qtcore.QEventLoop.ExcludeUserInputEvents,)])
+        # Si no, la vista guardada del timeline se lleva el playhead del shot.
+        cancelled.assert_called_once_with()
 
     def test_opening_or_updating_a_project_during_a_change_is_ignored(self):
         source = base.PACK / "LGA_NKS_Projects_Panel_py" / "LGA_NKS_ProjectHandler.py"

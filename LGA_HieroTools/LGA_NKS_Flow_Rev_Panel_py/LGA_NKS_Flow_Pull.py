@@ -1,12 +1,15 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_Flow_Pull v4.07 | Lega
+  LGA_NKS_Flow_Pull v4.08 | Lega
 
   Compara los estados de las task Comp de los shots del timeline de Hiero
   con los estados registrados en un archivo JSON basado en Flow PT
   Tambien aplica tags con los colores de los estados en xyplorer
 
+  v4.08: El click en una fila selecciona una sola vez, no activa NKS si despues el foco
+         vuelve al Pull, y con varios clicks seguidos se atiende solo el ultimo. En la
+         fila de otro timeline el playhead queda en el shot, no en el cuadro guardado.
   v4.07: Sin un timeline de un proyecto abierto avisa y no escribe nada. El undo lo
          abre FPT_Hiero() cuando ya sabe que hay datos para aplicar.
   v4.06: FPT_Hiero() avisa en que etapa esta (stage), y los resultados se muestran
@@ -423,10 +426,11 @@ if projects_panel_path.exists() and str(projects_panel_path) not in sys.path:
 
 try:
     from LGA_Projects_Panel_SwitchSequence import (
+        cancel_view_retry,
         switch_to_sequence_hybrid as switch_to_sequence,
     )
 except ImportError:
-    switch_to_sequence = None
+    switch_to_sequence = cancel_view_retry = None
 
 try:
     from LGA_NKS_ViewerTL_Panel_py.LGA_NKS_PrevNext_Rev import (
@@ -665,6 +669,9 @@ def _ensure_pull_result_sequence_active(nav_data):
     try:
         switched = bool(switch_to_sequence(seq.name(), target_project=target_project))
         if switched:
+            # El playhead va al shot de la fila, no al cuadro guardado del timeline.
+            if cancel_view_retry is not None:
+                cancel_view_retry()
             try:
                 QtCore.QCoreApplication.processEvents(
                     QtCore.QEventLoop.ExcludeUserInputEvents
@@ -685,8 +692,80 @@ def _mouse_clicks_waiting():
     return bool((ctypes.windll.user32.GetQueueStatus(QS_MOUSEBUTTON) >> 16) & QS_MOUSEBUTTON)
 
 
-def navigate_to_pull_result(nav_data):
-    """Abre/enfoca el timeline y ubica el playhead en el clip de la fila."""
+def _covered_by_other_app(window):
+    """True si una ventana comun de otra app esta arriba de esta y la pisa. Ante la duda, True."""
+    if not sys.platform.startswith("win"):
+        return True
+    try:
+        # Copia propia de user32: los argtypes de ctypes.windll son de todo el proceso.
+        user32 = ctypes.WinDLL("user32")
+        HWND, RECT = ctypes.wintypes.HWND, ctypes.wintypes.RECT
+        user32.GetWindow.restype = user32.GetAncestor.restype = HWND
+        user32.GetWindow.argtypes = [HWND, ctypes.wintypes.UINT]
+        user32.GetAncestor.argtypes = [HWND, ctypes.wintypes.UINT]
+        user32.IsWindowVisible.argtypes = user32.IsIconic.argtypes = [HWND]
+        user32.GetWindowLongW.argtypes = [HWND, ctypes.c_int]
+        user32.GetWindowRect.argtypes = [HWND, ctypes.POINTER(RECT)]
+        user32.GetWindowThreadProcessId.argtypes = [HWND, ctypes.POINTER(ctypes.wintypes.DWORD)]
+        cloaked_of = ctypes.WinDLL("dwmapi").DwmGetWindowAttribute
+        cloaked_of.argtypes = [HWND, ctypes.c_uint, ctypes.c_void_p, ctypes.c_uint]
+        own, other = RECT(), RECT()
+        pid, cloaked = ctypes.wintypes.DWORD(), ctypes.wintypes.DWORD()
+        # El window() de un timeline es su panel, no la ventana de NKS: se parte de la raiz.
+        hwnd = user32.GetAncestor(int(window.winId()), 2)  # GA_ROOT
+        user32.GetWindowRect(hwnd, ctypes.byref(own))
+        for _ in range(1000):
+            hwnd = user32.GetWindow(hwnd, 3)  # GW_HWNDPREV: la de mas arriba
+            if not hwnd:
+                return False
+            # Una "always on top" queda arriba igual, se active NKS o no.
+            if (not user32.IsWindowVisible(hwnd) or user32.IsIconic(hwnd)
+                    or user32.GetWindowLongW(hwnd, -20) & 0x8):  # GWL_EXSTYLE, WS_EX_TOPMOST
+                continue
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value == os.getpid():
+                continue
+            # "Visible" para Windows pero sin dibujar: otro escritorio virtual, app suspendida.
+            cloaked.value = 0
+            cloaked_of(hwnd, 14, ctypes.byref(cloaked), 4)  # DWMWA_CLOAKED
+            if cloaked.value:
+                continue
+            user32.GetWindowRect(hwnd, ctypes.byref(other))
+            if (max(own.left, other.left) < min(own.right, other.right)
+                    and max(own.top, other.top) < min(own.bottom, other.bottom)):
+                return True
+    except Exception as e:
+        debug_print(f"No se pudo mirar si NKS esta tapado: {e}")
+    return True
+
+
+def _zoom_timeline_to_fit(window):
+    """
+    Zoom to Fit sobre la seleccion del timeline de esa ventana.
+
+    La accion del menu esta apagada si NKS no es la ventana activa, y activarla
+    cuesta unos 50 ms de repintado. El slot de la vista hace lo mismo sin foco.
+    """
+    try:
+        view = without_gc(window.findChild, QWidget, "timelineView")
+        if view is not None and QtCore.QMetaObject.invokeMethod(
+            view, "zoomToFit", Qt.DirectConnection
+        ):
+            return
+    except Exception as e:
+        debug_print(f"zoomToFit directo no disponible: {e}")
+    window.activateWindow()
+    QtCore.QTimer.singleShot(
+        0, lambda: hiero.ui.findMenuAction("Zoom to Fit").trigger()
+    )
+
+
+def navigate_to_pull_result(nav_data, keep_focus=False):
+    """Abre/enfoca el timeline y ubica el playhead en el clip de la fila.
+
+    keep_focus: no activa la ventana de NKS si ya esta a la vista (el timeline igual
+    queda con el foco adentro de ella).
+    """
     from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress, same_sequence
 
     if in_progress():
@@ -720,11 +799,12 @@ def navigate_to_pull_result(nav_data):
         if not timeline_editor:
             timeline_editor = hiero.ui.getTimelineEditor(seq)
 
-        if timeline_editor:
-            window = timeline_editor.window()
-            if window:
+        window = timeline_editor.window() if timeline_editor else None
+        if window:
+            # Tapada por otra app se activa igual, para traerla adelante.
+            if not keep_focus or _covered_by_other_app(window):
                 window.activateWindow()
-                window.setFocus()
+            window.setFocus()
 
         reference_clip = target_clip
         clip_position = target_clip.timelineIn()
@@ -769,9 +849,8 @@ def navigate_to_pull_result(nav_data):
         if viewer:
             viewer.setTime(in_point)
 
-        QtCore.QTimer.singleShot(
-            0, lambda: hiero.ui.findMenuAction("Zoom to Fit").trigger()
-        )
+        if window:
+            _zoom_timeline_to_fit(window)
         debug_print(
             f"Navegacion desde tabla: clip='{reference_clip.name()}' "
             f"track='{reference_clip.parentTrack().name() if reference_clip.parentTrack() else ''}' "
@@ -822,7 +901,7 @@ from LGA_NKS_Shared.LGA_UI_CustomTooltip_HieroTools import (
     set_custom_tooltip,
 )
 from LGA_NKS_Shared import LGA_QtAdapter_HieroTools as _qt_adapter
-from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt
+from LGA_NKS_Shared.LGA_QtAdapter_HieroTools import QtWidgets, QtGui, QtCore, Qt, without_gc
 
 _is_widget_alive = getattr(
     _qt_adapter, "is_widget_alive", lambda widget: widget is not None
@@ -2606,17 +2685,24 @@ class GUI_Table(QtWidgets.QDialog):
             # Los clicks hechos mientras Nuke estaba ocupado entran primero.
             QtCore.QTimer.singleShot(0, self._navigate_to_clicked_row)
             return
+        from LGA_NKS_Shared.LGA_NKS_TimelineChange import in_progress
+
+        if in_progress():
+            # Click hecho durante un cambio de timeline: se atiende cuando termina.
+            QtCore.QTimer.singleShot(50, self._navigate_to_clicked_row)
+            return
         row, self._clicked_row = self._clicked_row, None
         if row < 0 or row >= len(self.row_navigation_data):
             debug_print(f"Fila sin datos de navegacion: {row}")
             return
         nav_data = self.row_navigation_data[row]
-        if navigate_to_pull_result(nav_data):
-            opens = self._row_opens_shot_info(nav_data)
+        opens = self._row_opens_shot_info(nav_data)
+        # Con Shot Info el foco termina en el Pull: no hace falta pasarlo por NKS.
+        if navigate_to_pull_result(nav_data, keep_focus=opens):
             self._pending_shot_info = (nav_data.get("task_name"),) if opens else None
         if self._pending_shot_info is not None:
-            # navigate_to_pull_result deja encolado el Zoom to Fit con un
-            # singleShot(0); este va detras y lee el playhead ya movido.
+            # En el ciclo siguiente: el cuadro nuevo se ve antes que el texto, y son
+            # dos pausas cortas en vez de una larga.
             QtCore.QTimer.singleShot(0, self._open_pending_shot_info)
 
     def _row_opens_shot_info(self, nav_data):

@@ -46,6 +46,16 @@ Reglas, iguales para las tres (Lega, 2026-11-24):
 - Una ventana minimizada o maximizada no se reusa: se cierra y se abre una nueva al costado.
 - Log de cada pedido: `LGA_HieroTools/logs/DebugPy_ShotInfoOnReview.log`.
 
+## Que se arma y cuando
+
+Objetivo: el texto enseguida, y nada que trabe a NKS. Vale para todas las entradas.
+
+- **El modulo se carga una vez** (`_shot_info_module()`), y de nuevo solo si cambio el archivo. Los datos no se guardan: cada apertura lee la base (unos 4 ms en el shot mas cargado), asi una nota nueva se ve al instante.
+- **Las imagenes se leen en otro hilo** (`ThumbnailLoader`), ya achicadas. El boton nace del tamaño final y la imagen entra despues; las ultimas 300 quedan en memoria, por ruta, fecha y tamaño del archivo. Al cambiar de shot o cerrar se cancelan, y una que llega tarde no encuentra boton: nunca se ve la de otro shot. Mientras ese hilo trabaja el recolector de Python esta en pausa (`pause_gc()`), y lo suelta el hilo principal: si corriera en el otro destruiria widgets ahi y Nuke se puede cerrar.
+- **Las versiones que no entran en la ventana se arman despues**, de a `PENDING_WIDGETS_SLICE` (`_add_pending_widgets`). La primera tanda se mide al agregarla (`_section_height`) y corta cuando la ventana ya esta llena: nunca se ve un hueco. Lo que crece mientras se completa es la barra.
+- **El tamaño del contenido lo pone `_resize_content()`**, no `QScrollArea`: con `widgetResizable` Qt vuelve a medir todo varias veces por cambio. Por lo mismo las secciones se muestran con el layout apagado (`_show_sections`), y pasado el tope no se mide el alto (`_surely_overflows`).
+- Leer el shot no llama a `processEvents()`: un click que entraba ahi podia dejar en pantalla el shot anterior.
+
 ## Tamaño y ubicacion de la ventana
 
 ### Alto automatico

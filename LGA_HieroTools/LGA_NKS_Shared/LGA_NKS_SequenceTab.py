@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_SequenceTab v1.00 | Lega
+  LGA_NKS_SequenceTab v1.01 | Lega
 
   Asegura que una secuencia este abierta en el timeline antes de tocarla.
 
@@ -15,6 +15,8 @@ ____________________________________________________________________
   devolviendo los objetos viejos despues de cerrar la pestaña o el proyecto.
   Medido con +Building_Blocks/explore_inout_seq_cerrada.py.
 
+  v1.01: has_timeline_tab() mira primero la ultima pestaña encontrada, en vez de
+         recorrer todos los widgets de Nuke en cada pedido.
   v1.00: Version inicial.
 ____________________________________________________________________
 """

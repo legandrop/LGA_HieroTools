@@ -18,7 +18,7 @@ def function(name, scope):
 
 
 class NavigationTest(unittest.TestCase):
-    def navigate(self, edit_ref):
+    def navigate(self, edit_ref, slot=True, covered=False, **options):
         """Lo que se le pide a Nuke en un click, en orden."""
         calls = []
 
@@ -32,7 +32,12 @@ class NavigationTest(unittest.TestCase):
             videoTracks=lambda: [types.SimpleNamespace(name=lambda: "EditRef")] if edit_ref else [],
             setInTime=lambda v: calls.append(("in", v)),
             setOutTime=lambda v: calls.append(("out", v)))
+        def invoke(view, name, _how):
+            calls.append((view, name))
+            return slot
+
         window = types.SimpleNamespace(
+            findChild=lambda _kind, name: name,
             activateWindow=lambda: calls.append("activa"), setFocus=lambda: calls.append("foco"))
         editor = types.SimpleNamespace(
             window=lambda: window, setSelection=lambda s: calls.append(("elige", s[0].name())))
@@ -42,24 +47,41 @@ class NavigationTest(unittest.TestCase):
             findMenuAction=lambda name: types.SimpleNamespace(trigger=lambda: calls.append(name)))
         change = types.ModuleType("LGA_NKS_Shared.LGA_NKS_TimelineChange")
         change.in_progress, change.same_sequence = (lambda: False), (lambda a, b: a is b)
-        go = function("navigate_to_pull_result", {
+        scope = {
             "hiero": types.SimpleNamespace(ui=ui), "debug_print": lambda *_a: None,
             "_ensure_pull_result_sequence_active": lambda _n: True,
             "_find_clip_for_navigation": lambda _n: (target, seq),
             "find_editref_clip_at_position": lambda _p: reference,
+            "_covered_by_other_app": lambda _w: covered,
             "show_warning": lambda *a: calls.append(a),
+            "without_gc": lambda call, *args: call(*args), "QWidget": object, "Qt": types.SimpleNamespace(DirectConnection=1),
             "QtCore": types.SimpleNamespace(
+                QMetaObject=types.SimpleNamespace(invokeMethod=invoke),
                 QTimer=types.SimpleNamespace(singleShot=lambda _ms, call: call())),
-        })
+        }
+        function("_zoom_timeline_to_fit", scope)
+        go = function("navigate_to_pull_result", scope)
         with mock.patch.dict("sys.modules", {change.__name__: change}):
-            self.assertTrue(go({"sequence": seq}))
+            self.assertTrue(go({"sequence": seq}, **options))
         return calls
 
     def test_selects_once_and_ends_on_the_same_clip(self):
         for edit_ref, name, start, end in ((True, "ref", 8, 25), (False, "comp", 10, 20)):
             self.assertEqual(self.navigate(edit_ref), [
                 "activa", "foco", ("elige", name), ("in", start), ("out", end), ("va", start),
-                "Zoom to Fit"])
+                ("timelineView", "zoomToFit")])
+
+    def test_shot_info_keeps_the_focus_on_the_pull(self):
+        calls = self.navigate(True, keep_focus=True)
+        self.assertNotIn("activa", calls)
+        self.assertEqual((calls[0], calls[-1]), ("foco", ("timelineView", "zoomToFit")))
+
+    def test_if_another_app_covers_nks_it_comes_to_the_front(self):
+        self.assertEqual(self.navigate(True, keep_focus=True, covered=True)[:2], ["activa", "foco"])
+
+    def test_without_the_slot_it_uses_the_menu_as_before(self):
+        calls = self.navigate(True, slot=False, keep_focus=True)
+        self.assertEqual(calls[-2:], ["activa", "Zoom to Fit"])
 
     def test_the_context_is_read_once_and_the_first_match_wins(self):
         entered = []

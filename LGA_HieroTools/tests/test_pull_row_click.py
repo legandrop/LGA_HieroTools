@@ -4,6 +4,7 @@ import ast
 import types
 import unittest
 from pathlib import Path
+from unittest import mock
 
 PULL = Path(__file__).resolve().parents[1] / "LGA_NKS_Flow_Rev_Panel_py" / "LGA_NKS_Flow_Pull.py"
 TREE = ast.parse(PULL.read_text(encoding="utf-8"))
@@ -24,9 +25,16 @@ def table(scope):
 class RowClickTest(unittest.TestCase):
     def setUp(self):
         self.queue, self.went, self.opened = [], [], []
-        self.waiting, self.fails = [], set()
+        self.waiting, self.fails, self.changing = [], set(), []
+        change = types.ModuleType("LGA_NKS_Shared.LGA_NKS_TimelineChange")
+        change.in_progress = lambda: bool(self.changing and self.changing.pop())
+        patch = mock.patch.dict("sys.modules", {
+            "LGA_NKS_Shared": types.ModuleType("LGA_NKS_Shared"), change.__name__: change})
+        patch.start()
+        self.addCleanup(patch.stop)
 
-        def go(nav):
+        def go(nav, keep_focus):
+            self.assertEqual(keep_focus, nav["task_name"] != "t5")
             self.went.append(nav["task_name"])
             return nav["task_name"] not in self.fails
 
@@ -90,6 +98,14 @@ class RowClickTest(unittest.TestCase):
         self.table.navigate_to_table_row(5, 0)
         self.run_queue()
         self.assertEqual((self.went, self.opened), (["t0", "t5"], []))
+
+    def test_a_click_during_a_timeline_change_waits_for_it(self):
+        self.changing = [True, True]
+        self.table.navigate_to_table_row(1, 0)
+        self.queue.pop(0)()
+        self.table.navigate_to_table_row(3, 0)
+        self.run_queue()
+        self.assertEqual((self.went, self.opened), (["t3"], ["t3"]))
 
     def test_closing_the_window_drops_the_click(self):
         self.table.navigate_to_table_row(0, 0)

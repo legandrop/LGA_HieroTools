@@ -17,6 +17,7 @@ ____________________________________________________________________
 
   Usado por runtime activo:
   - LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Push.py
+  - LGA_NKS_Flow_Rev_Panel_py/LGA_NKS_Flow_Shot_info.py
   - LGA_NKS_Edit_Panel_py/LGA_NKS_CreateV000.py
 ____________________________________________________________________
 """

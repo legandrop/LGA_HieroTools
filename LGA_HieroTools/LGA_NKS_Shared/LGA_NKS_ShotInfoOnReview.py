@@ -1,7 +1,7 @@
 """
 ____________________________________________________________________
 
-  LGA_NKS_ShotInfoOnReview v1.03 | Lega
+  LGA_NKS_ShotInfoOnReview v1.04 | Lega
 
   Punto de entrada UNICO del Shot Info del Flow Review Panel. Todas las
   formas de abrirlo pasan por open_shot_info():
@@ -23,6 +23,7 @@ ____________________________________________________________________
   REVIEWERS_WITH_AUTO_SHOT_INFO. Las claves son las normalizadas que ya usan
   ViewerTL y Pull: lega, sebas, juano, javi, charly.
 
+  v1.04: El modulo del Shot Info se carga una vez, y de nuevo solo si cambia el archivo.
   v1.03: Ventana unica para todas las entradas (tambien el boton y
          Shift+T, que antes abrian una ventana suelta y centrada). Si esta
          abierta se recarga en su lugar con GUIWindow.reload() en vez de

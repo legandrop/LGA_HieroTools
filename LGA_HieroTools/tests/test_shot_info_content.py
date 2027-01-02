@@ -1,5 +1,6 @@
 """El contenido del Shot Info: imagenes en otro hilo y versiones por partes, sin mezclar shots."""
 
+import gc
 import types
 import unittest
 from unittest import mock
@@ -47,6 +48,11 @@ class ThumbnailsTest(unittest.TestCase):
             patch = mock.patch.object(info, name, value)
             patch.start()
             self.addCleanup(patch.stop)
+        # En Qt la senal "done" vuelve en cola al hilo principal; aca es directa.
+        connect = mock.patch.object(info.Qt, "QueuedConnection", 2, create=True)
+        connect.start()
+        self.addCleanup(connect.stop)
+        self.addCleanup(lambda: [loader.signals.release() for loader in self.started])
 
     def test_each_image_goes_to_the_buttons_of_its_file(self):
         w = window()
@@ -57,7 +63,7 @@ class ThumbnailsTest(unittest.TestCase):
         self.assertEqual(len(self.started), 1)
         self.started[0].run()
         self.assertEqual([x.shown for x in (a, a2, b)], [["pix img a"]] * 2 + [["pix img b"]])
-        self.assertTrue(self.started[0].finished)
+        self.assertTrue(self.started[0].signals.finished)
 
     def test_a_late_image_of_the_previous_shot_is_dropped(self):
         w = window()
@@ -92,6 +98,38 @@ class ThumbnailsTest(unittest.TestCase):
         self.assertEqual(w._active_refresh_workers, {7: refresh})
         self.assertTrue(self.started[0]._cancelled)
 
+    def test_python_does_not_collect_while_the_thread_works(self):
+        for cancel in (False, True):
+            w = window()
+            w._waiting_thumbnails = {("a", 1, 1): [Button(("a", 1, 1))]}
+            self.assertTrue(gc.isenabled())
+            w._load_waiting_thumbnails()
+            self.assertFalse(gc.isenabled())
+            if cancel:
+                w._cancel_thumbnails()
+                self.assertFalse(gc.isenabled())  # el hilo todavia puede estar leyendo
+            self.started[-1].run()
+            self.assertTrue(gc.isenabled())
+
+    def test_a_finished_reading_does_not_block_a_new_one(self):
+        w = window()
+        for _again in range(2):  # Shift+Click deja el mismo archivo, y no quedo en la memoria
+            w._waiting_thumbnails = {("a", 1, 1): [Button(("a", 1, 1))]}
+            w._load_waiting_thumbnails()
+            self.started[-1].run()
+        self.assertEqual(len(self.started), 2)
+
+    def test_if_the_thread_does_not_start_python_collects_again(self):
+        def fail(_loader):
+            raise RuntimeError("sin hilos")
+
+        pool = types.SimpleNamespace(globalInstance=lambda: types.SimpleNamespace(start=fail))
+        w = window()
+        w._waiting_thumbnails = {("a", 1, 1): [Button(("a", 1, 1))]}
+        with mock.patch.object(info, "QThreadPool", pool), self.assertRaises(RuntimeError):
+            w._load_waiting_thumbnails()
+        self.assertTrue(gc.isenabled())
+
     def test_the_memory_has_a_limit_and_follows_the_file(self):
         with mock.patch.object(info, "_THUMBNAIL_CACHE", info.OrderedDict()), \
              mock.patch.object(info, "_THUMBNAIL_CACHE_MAX", 2):
@@ -101,22 +139,24 @@ class ThumbnailsTest(unittest.TestCase):
 
 
 class VersionsTest(unittest.TestCase):
-    def show(self, versions, height=300, slices=0.0):
+    def show(self, versions, height=300, slices=0.0, section=130):
         """Abre un shot de esas versiones. Devuelve la ventana, la cola de Qt y lo agregado."""
         queue, added = [], []
         layout = types.SimpleNamespace(count=lambda: 0, addWidget=added.append)
         w = window(
             scroll_layout=layout, scroll_content=None, height=lambda: height, fits=[],
             windowFlags=lambda: 0, setWindowFlags=lambda _f: None,
+            _auto_height_cap=lambda: 700, _section_height=lambda _s: section,
             _set_window_title=lambda *_a: None, _open_fitted=lambda: added.append("SE VE"),
-            _update_wrapping_widths=lambda: None,
+            _update_wrapping_widths=lambda: None, _show_sections=lambda _sections: None,
             create_task_description_widget=lambda *_a: "task",
             create_version_widget=lambda v: v)
         w._schedule_fit = lambda: w.fits.append(w._pending_widgets)
         timer = types.SimpleNamespace(singleShot=lambda _ms, call: queue.append(call))
         for target, name, value in (
             (info, "build_assignment_history_band", lambda *_a, **_k: None),
-            (info, "PENDING_WIDGETS_SLICE", slices), (info.Qt, "Window", 1),
+            (info, "PENDING_WIDGETS_SLICE", slices),
+            (info.Qt, "Window", 1),
             (info.QtCore, "QTimer", timer),
         ):
             patch = mock.patch.object(target, name, value, create=True)
@@ -126,21 +166,41 @@ class VersionsTest(unittest.TestCase):
         return w, queue, added
 
     def test_a_short_shot_is_complete_when_it_shows(self):
-        w, queue, added = self.show(6)
-        self.assertEqual(added, ["task", 0, 1, 2, 3, 4, 5, "SE VE"])
+        w, queue, added = self.show(4)
+        self.assertEqual(added, ["task", 0, 1, 2, 3, "SE VE"])
         self.assertEqual((queue, w._pending_widgets), ([], None))
 
     def test_a_long_shot_ends_complete_and_in_order(self):
         w, queue, added = self.show(45)
-        self.assertEqual(added, ["task", 0, 1, 2, 3, 4, 5, "SE VE"])
+        self.assertEqual(added, ["task", 0, 1, 2, 3, 4, "SE VE"])
         while queue:
             queue.pop(0)()
-        self.assertEqual(added[8:], list(range(6, 45)))
+        self.assertEqual(added[7:], list(range(5, 45)))
+        self.assertEqual((w._pending_widgets, w.fits), (None, [None]))
+
+    def test_tall_versions_fill_the_window_sooner_but_never_leave_a_gap(self):
+        w, queue, added = self.show(45, section=300)
+        self.assertEqual(added, ["task", 0, 1, "SE VE"])  # 900 px en una ventana de 700
+        while queue:
+            queue.pop(0)()
+        self.assertEqual(added[4:], list(range(2, 45)))
+
+    def test_a_version_that_fails_does_not_leave_the_window_waiting(self):
+        w, queue, added = self.show(45)
+
+        def fail(_version):
+            raise ValueError("dato raro")
+
+        w.create_version_widget = fail
+        with mock.patch.object(info, "debug_print") as log:
+            while queue:
+                queue.pop(0)()
+        self.assertIn("dato raro", log.call_args[0][0])
         self.assertEqual((w._pending_widgets, w.fits), (None, [None]))
 
     def test_a_taller_window_shows_more_at_once(self):
         _w, _queue, added = self.show(45, height=1400)
-        self.assertEqual(added.index("SE VE"), 12)
+        self.assertEqual(added.index("SE VE"), 11)
 
     def test_showing_a_shot_cancels_the_images_of_the_previous_one(self):
         w, _queue, _added = self.show(2)
@@ -159,6 +219,45 @@ class VersionsTest(unittest.TestCase):
             while queue:
                 queue.pop(0)()
             self.assertEqual(len(added), before)
+
+
+class OverflowTest(unittest.TestCase):
+    def test_long_content_is_not_measured(self):
+        def overflows(sections, pending=None):
+            w = types.SimpleNamespace(
+                scroll_layout=types.SimpleNamespace(count=lambda: sections), _pending_widgets=pending)
+            return info.GUIWindow._surely_overflows(w, 700)
+
+        self.assertEqual([overflows(n) for n in (1, 7, 8, 46)], [False, False, True, True])
+        self.assertTrue(overflows(3, pending=iter(())))
+
+
+class WidthTest(unittest.TestCase):
+    def test_before_showing_the_texts_use_the_width_of_the_window(self):
+        def width(visible):
+            margins = types.SimpleNamespace(left=lambda: 12, right=lambda: 12)
+            viewport = types.SimpleNamespace(width=lambda: 892 if visible else 98)
+            w = types.SimpleNamespace(
+                isVisible=lambda: visible, width=lambda: 900,
+                scroll_area=types.SimpleNamespace(viewport=lambda: viewport),
+                scroll_layout=types.SimpleNamespace(contentsMargins=lambda: margins))
+            return info.GUIWindow._wrapping_base_width(w)
+
+        self.assertEqual((width(False), width(True)), (872, 864))
+
+
+class ShowSectionsTest(unittest.TestCase):
+    def test_a_section_has_its_width_before_it_shows(self):
+        log = []
+        margins = types.SimpleNamespace(left=lambda: 12, right=lambda: 12)
+        w = types.SimpleNamespace(
+            scroll_content=types.SimpleNamespace(width=lambda: 899),
+            scroll_layout=types.SimpleNamespace(
+                contentsMargins=lambda: margins, setEnabled=lambda on: log.append(on)))
+        section = types.SimpleNamespace(
+            height=lambda: 30, resize=lambda *size: log.append(size), show=lambda: log.append("show"))
+        info.GUIWindow._show_sections(w, [section])
+        self.assertEqual(log, [False, (875, 30), "show", True])
 
 
 class EventsTest(unittest.TestCase):
