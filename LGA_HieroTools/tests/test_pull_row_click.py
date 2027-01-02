@@ -52,8 +52,11 @@ class RowClickTest(unittest.TestCase):
         self.table._open_shot_info = self.opened.append
 
     def run_queue(self):
-        while self.queue:
+        for _turn in range(100):
+            if not self.queue:
+                return
             self.queue.pop(0)()
+        self.fail("la cola no se vacia: un click quedo esperando para siempre")
 
     def test_one_click(self):
         self.table.navigate_to_table_row(2, 0)
