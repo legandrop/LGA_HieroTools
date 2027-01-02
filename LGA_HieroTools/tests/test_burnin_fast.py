@@ -663,6 +663,68 @@ class Changes(Base):
         self.assertIn("Linear", self.shown(g)[0])
         self.assertFalse(self.fast.aplica(g, (3840, 2160), table, partes=self.fast.PARTES))
 
+    def test_going_back_to_a_look_never_shows_what_it_had_before_an_edit(self):
+        other = "PROJA_020_0010_comp_v001"
+        state = self.layout.default_state()
+        hidden = self.layout.dump(state)
+        for knob, away in (("bi_layout", hidden), ("bi_mask_aspect", 2.39), ("bi_labels", True)):
+            with self.subTest(knob):
+                near, far = Clip(META["hiero/clip"], "ACES"), Clip(other, "ACES")
+                track = Track("_comp_", Item(near, 0, 99), Item(far, 100, 199))
+                seq, g, cache = Seq(knob, track), self.full(), {}
+
+                def seen(frame, clip):
+                    """Como Nuke: con los mismos valores en todos los knobs, el cuadro guardado."""
+                    key = (frame, repr([(k, v.v) for k, v in g.items()]),
+                           repr([(n, k, str(v.v)) for n, x in g.inner.items() for k, v in x.items()]))
+                    if key not in cache:
+                        cache[key] = self.shown(g, frame, hiero__clip=clip)[0]
+                    return cache[key]
+
+                self.sync(g, seq)
+                seen(50, near.n), seen(150, other)
+                home, g[knob].v = g[knob].v, away
+                self.fast.aplica(g, (3840, 2160))
+                seen(50, near.n)
+                far.cs = "Linear"  # nada de lo que este look dibujo
+                track.n = "_nuevo_" if knob == "bi_layout" else track.n
+                self.assertFalse(self.sync(g, seq))
+                seen(50, near.n)
+                g[knob].v = home
+                self.assertTrue(self.fast.aplica(g, (3840, 2160)))
+                self.assertIn(track.n, " ".join(seen(50, near.n)))
+                self.assertIn("Linear", seen(150, other))
+                self.assertFalse(self.sync(g, seq), "y nada mas")
+
+    def test_a_look_never_drawn_is_written_once(self):
+        seq, g = Seq("a", Track("_comp_", Item(Clip(META["hiero/clip"]), 0, 99))), self.full()
+        self.sync(g, seq)
+        self.shown(g)
+        rev, g["bi_labels"].v = g["bi_rev"].v, True
+        self.assertTrue(self.fast.aplica(g, (3840, 2160)))
+        self.assertEqual(g["bi_rev"].v, rev)
+
+    def test_the_silent_check_looks_at_each_clip_and_survives_a_dead_track(self):
+        name = META["hiero/clip"]
+        up, down = Clip(name, "ACES"), Clip(name, "Linear")
+        top = Track("alto", Item(up, 0, 99))
+        seq = Seq("a", Track("bajo", Item(down, 0, 99)), top)
+        self.table(seq)
+        self.assertFalse(self.fast.cambio_sin_aviso(50), "mismo nombre, cada uno con su colorspace: nada cambio")
+        down.cs = "Rec709"
+        self.assertTrue(self.fast.cambio_sin_aviso(50))
+        self.table(seq)
+        self.assertFalse(self.fast.cambio_sin_aviso(50))
+
+        def dead():
+            raise RuntimeError("track borrado")
+
+        top.name = dead
+        self.assertTrue(self.fast.cambio_sin_aviso(50))
+        seq.t = (seq.t[0],)
+        self.table(seq)
+        self.assertFalse(self.fast.cambio_sin_aviso(50))
+
     def test_a_forgotten_message_is_drawn_again(self):
         seq, g = Seq("a", Track("_comp_", Item(Clip(META["hiero/clip"]), 0, 99))), gizmo()
         self.sync(g, seq)

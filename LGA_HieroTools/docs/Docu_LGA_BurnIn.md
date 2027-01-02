@@ -203,6 +203,8 @@ dibujo solo consulta.
   edicion, `lga_bi_revisa` hace las mismas preguntas a la tabla nueva y solo si
   alguna respuesta es otra se escribe `bi_rev`. Mover, agregar o borrar clips,
   cambiar versiones (un Pull) o tocar plates en otra parte no escribe nada.
+  Volver a un look anterior (mostrar un campo, sacar la mascara) hace la misma
+  revision: NKS puede tener guardados cuadros de antes de una edicion.
   Cuando algo si cambia se escribe un solo knob y NKS vuelve a dibujar los
   cuadros guardados: renombrar el track a la vista traba 59 ms en NKS 17.
 - **Costo**, con 340 clips y 340 plates, fuera de Nuke: 2 ms si la edicion no
@@ -352,8 +354,9 @@ Medido antes con el prototipo de esta misma estructura, NKS 17:
 - **Que pesaba**: la cantidad de nodos y de expresiones, no el cuerpo de las
   funciones. Con respuestas guardadas en vez de nuestras funciones el gizmo
   anterior solo bajaba de 1.254 a 1.170 ms.
-- **GPU**: 0,59 ms por cuadro contra 0,57 sin efecto. No se probo en una placa
-  mala de verdad (poca memoria, drivers viejos, integrada).
+- **GPU** por cuadro al reproducir, NKS 17: 2,9 ms sin efecto, 3,6 este, 3,1 el
+  anterior y 3,1 el nativo. Este gasta 0,5 mas que el anterior. No se probo en una
+  placa mala de verdad (poca memoria, drivers viejos, integrada).
 - **Opciones**: ninguna sale cara. Hilo por cuadro, material sintetico: fabrica
   7,3; once campos 7,6; Edge girado 9,5; sin efecto 5,3.
 

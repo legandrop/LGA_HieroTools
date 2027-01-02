@@ -41,8 +41,8 @@ BASE_FS = 0.2
 # Partes de una tabla: colorspace, track y TC de aPlate.
 PARTES = ("cs", "tk", "pl")
 # tablas: {secuencia: nombre de su tabla}; datos: {tabla: sus partes}; activa: la ultima secuencia pedida;
-# clips: (secuencia, sus clips, colorspaces, sus tracks con el nombre leido).
-_state = {"tcl": False, "tablas": {}, "datos": {}, "activa": "", "clips": ("", [], {}, []), "n": 0}
+# clips: (secuencia, sus clips con el colorspace leido, sus tracks con el nombre leido).
+_state = {"tcl": False, "tablas": {}, "datos": {}, "activa": "", "clips": ("", [], []), "n": 0}
 _PM = re.compile(r"[0-9a-f]{10}\.([0-9a-f]{10})")
 
 
@@ -258,9 +258,9 @@ def lee_tablas(seq):
             except Exception:
                 continue
             tk.setdefault(clip, []).append((nombre, a, z))
-            if clip not in cs:
-                cs[clip] = _cspace(src)
-            clips.append((a, z, clip, src))
+            color = _cspace(src)
+            cs.setdefault(clip, color)
+            clips.append((a, z, src, color))
             if not ref:
                 continue
             try:
@@ -312,7 +312,7 @@ def tablas(seq, releer=True, pedida=""):
     if vieja and not releer:
         return nombre, ()
     datos, clips, tracks = lee_tablas(seq)
-    _state["clips"] = (k, clips, datos[0], tracks)
+    _state["clips"] = (k, clips, tracks)
     cambio = tuple(p for i, p in enumerate(PARTES) if vieja is None or vieja[i] != datos[i])
     if cambio:
         textos = (
@@ -331,7 +331,7 @@ def tablas(seq, releer=True, pedida=""):
 
 def suelta_cerrados():
     """Al cerrar un proyecto: no quedan en memoria ni sus clips ni sus tablas."""
-    _state["clips"] = ("", [], {}, [])
+    _state["clips"] = ("", [], [])
     for k, nombre in list(_state["tablas"].items()):
         if _abierto(k):
             continue
@@ -349,11 +349,15 @@ def cambio_sin_aviso(frame):
     envoltorios nuevos cada vez (Docu_Fuga_Handles.md)."""
     if not _state["activa"] or frame is None:
         return False
-    duena, clips, cs, tracks = _state["clips"]
+    duena, clips, tracks = _state["clips"]
     if duena != _state["activa"]:
         return True
-    return any(t.name() != nombre for t, nombre in tracks) or any(
-        a <= frame <= z and _cspace(src) != cs.get(clip) for a, z, clip, src in clips)
+    try:
+        if any(t.name() != nombre for t, nombre in tracks):
+            return True
+    except Exception:
+        return True  # un track que ya no existe: se vuelve a leer la secuencia
+    return any(a <= frame <= z and _cspace(src) != color for a, z, src, color in clips)
 
 
 def _cuenta():
@@ -535,12 +539,15 @@ def aplica(g, fmt, tabla=None, forzar=False, partes=()):
                 if q["blob"]:
                     pasos.append(_pon_giro(n, q["blob"]))
             cambio = any(pasos) or cambio
-    # bi_pm y bi_rev estan en los mensajes: con escribir uno alcanza para que Nuke vuelva a dibujar.
-    if g["bi_pm"].getText() != pm:
-        g["bi_pm"].setValue(pm)
-        return True
+    # bi_pm y bi_rev estan en los mensajes: con escribir uno alcanza para que Nuke vuelva a dibujar. Salvo al volver a
+    # una configuracion de antes: Nuke puede tener esos cuadros guardados, con datos anteriores a una edicion.
     rev = int(g["bi_rev"].value())
-    if cambio or forzar or _quedo_viejo(pm, rev, partes):
+    otro = g["bi_pm"].getText() != pm
+    if otro:
+        g["bi_pm"].setValue(pm)
+        if not _quedo_viejo(pm, rev, PARTES):
+            return True
+    if otro or cambio or forzar or _quedo_viejo(pm, rev, partes):
         g["bi_rev"].setValue((rev + 1.0) % 100000.0)
         return True
     return False
