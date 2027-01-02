@@ -395,8 +395,8 @@ icono del bin Markers de los Tag Presets de NKS (`icons:TagGreen.png`, etc.):
   pone el panel al dia. El log dice cuantos modelos se callaron: 2 en el 17 y 4 en el 16; 0 quiere decir
   que no actuo.
 - **El 16 no tiene `hiero.ui.getProjectBinView()`**: el panel se busca en `windowManager().windows()` por
-  el nombre `uk.co.thefoundry.project.N`. Ahi tambien aparece el panel Tags, que emite solo `dataChanged`
-  como el otro y se calla igual. Apagar el orden de los proxies (`setDynamicSortFilter`), no pintar el
+  el nombre `uk.co.thefoundry.project.N`. Ahi tambien aparece el panel Tags, que se calla
+  igual: ninguno de los dos emitio otra señal que `dataChanged`. Apagar el orden de los proxies (`setDynamicSortFilter`), no pintar el
   panel u ocultarlo no sirve: de 18 ms por tag quedan 16 o mas, contra 1,2 callando los modelos.
 - Deshacer lo hace Nuke, con el panel atento: tarda unos 15 ms por tag que entra o sale.
 
